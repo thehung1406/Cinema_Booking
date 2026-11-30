@@ -31,7 +31,8 @@ from test_saga import new_order, capture, deliver
 from booking_service import facts as booking_facts
 from booking_service.models import Booking
 
-KEY = "isolated-internal-service-key-32-characters-test-only"
+KEY = "isolated-reporting-service-key-32-characters-test-only"
+AI_KEY = "isolated-ai-service-key-32-characters-test-only"
 
 
 def seed(db):
@@ -245,6 +246,7 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
         )
         return httpx.Response(response.status_code, json=response.json())
 
+    assert pair.bc.post("/internal/v1/reporting/snapshots", headers={"X-Service-Key": AI_KEY}).status_code == 403
     with httpx.Client(transport=httpx.MockTransport(transport)) as http:
         for source in ["booking", "payment"]:
             assert bootstrap(reporting_store, cfg, source, http)["verified"]

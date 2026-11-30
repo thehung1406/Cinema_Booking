@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import hashlib
 import json
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -33,6 +34,23 @@ def client_for(store, settings, *, permissions=None, read=None, cache=None):
 
 
 HEADERS = {"Authorization": "Bearer test-token"}
+
+
+@pytest.mark.parametrize("bad_map", ['{"ai":', '{"ai":42}', '["ai"]'])
+def test_invalid_internal_caller_env_keeps_ai_available(monkeypatch, bad_map):
+    monkeypatch.setenv("AI_DATABASE_URL", "sqlite://")
+    monkeypatch.setenv("AI_REDIS_URL", "redis://localhost:6379/0")
+    monkeypatch.setenv("AI_CALLER_KEY_HASHES", bad_map)
+    key = "isolated-ai-caller-key-for-testing"
+    headers = {"X-Service-Key": key}
+
+    with TestClient(create_app()) as client:
+        assert client.get("/health/live").status_code == 200
+        assert client.get("/internal/v1/migration/state", headers=headers).status_code == 503
+
+    monkeypatch.setenv("AI_CALLER_KEY_HASHES", json.dumps({"ai": hashlib.sha256(key.encode()).hexdigest()}))
+    with TestClient(create_app()) as client:
+        assert client.get("/internal/v1/migration/state", headers=headers).status_code == 200
 
 
 @pytest.mark.parametrize(("message", "scheduled"), [

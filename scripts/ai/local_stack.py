@@ -10,10 +10,11 @@ SERVICES=['identity-service','catalog-service','cinema-service','booking-service
 
 def prepare():
     env=ROOT/'.env.microservices'
-    if env.exists():
-        print('Existing private configuration preserved. Review docs/AI_PORTABLE_SETUP.md before changing its project or volumes.')
-        return
+    existing_env=env.exists()
     subprocess.run([sys.executable,str(ROOT/'scripts/dev/prepare_messaging.py')],cwd=ROOT,check=True)
+    if existing_env:
+        print('Updated service credentials and kept existing flags and passwords. Review docs/AI_PORTABLE_SETUP.md before changing its project or volumes.')
+        return
     flags={name+'_WRITES_ENABLED':'true' for name in ('IDENTITY','CATALOG','CINEMA','BOOKING','REVIEW','AI')}
     flags.update(PAYMENT_WRITES_ENABLED='false',REPORTING_WRITES_ENABLED='false',REVIEW_SENTIMENT_BACKEND='disabled')
     with env.open('a',encoding='utf-8') as stream:

@@ -255,6 +255,11 @@ def test_api_auth_accepted_state_and_open_validation(cinema_store):
         assert client.get('/admin/cinema-operations/'+result.json()["operation_id"],headers=headers).json()["status"]=="PENDING"
         state["permissions"]=[]
         assert client.get('/admin/cinema-operations',headers=headers).status_code==403
+        import os
+        ai_headers={"X-Service-Key":os.environ["AI_SERVICE_KEY"]}
+        assert client.post('/internal/v1/theaters/matches',headers=ai_headers,json={"message":"CGV"}).status_code==200
+        assert client.get('/internal/v1/migration/state',headers=ai_headers).status_code==403
+        assert client.post('/internal/v1/reporting/snapshots',headers=ai_headers).status_code==403
 
 
 @pytest.mark.parametrize("reply",[{"acknowledged":True},{"acknowledged":False},{"acknowledged":True,"epoch":2,"digest":"bad","sales_version":1}])

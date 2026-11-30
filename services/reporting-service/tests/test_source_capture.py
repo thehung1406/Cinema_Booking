@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event, text
 
 from cinema_platform import reporting
+from cinema_platform.auth import hash_service_key
 from cinema_platform.outbox import relay_one
 
 FACT = "ReportFactChanged.v1"
@@ -190,7 +191,7 @@ def test_on_demand_snapshot_repairs_missing_key_and_pages_frozen_manifest(ready)
     manifest = reporting.snapshot(ready, "booking")
     key = "isolated-report-export-key-for-test"
     app = FastAPI()
-    app.include_router(reporting.source_router(ready, key, "booking"))
+    app.include_router(reporting.source_router(ready, {"reporting": hash_service_key(key)}, "booking"))
     path = f"/internal/v1/reporting/snapshots/{manifest['snapshot_id']}"
     with TestClient(app, headers={"X-Service-Key": key}) as client:
         first = client.get(path, params={"limit": 1}).json()

@@ -16,12 +16,12 @@ from sqlalchemy import select, text
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from cinema_platform.auth import require_service_caller
 from cinema_platform.events import ReplayAudit
 
 from ..dependencies import (
     get_session,
     get_current_user,
-    private,
     writes,
     require_permission,
 )
@@ -53,7 +53,16 @@ def create_router(app, engine, settings):
             )
         return dict(status="ready", service="payment")
 
-    @router.get("/internal/v1/migration/state", dependencies=[Depends(private)])
+    @router.get(
+        "/internal/v1/migration/state",
+        dependencies=[
+            Depends(
+                require_service_caller(
+                    lambda: settings.caller_key_hashes, {"payment", "operator"}
+                )
+            )
+        ],
+    )
     def migration():
         return dict(writes_enabled=settings.writes_enabled)
 
@@ -291,5 +300,7 @@ def create_router(app, engine, settings):
 
     from cinema_platform.reporting import source_router
 
-    router.include_router(source_router(engine, settings.service_key, "payment"))
+    router.include_router(
+        source_router(engine, lambda: settings.caller_key_hashes, "payment")
+    )
     return router

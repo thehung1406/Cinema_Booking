@@ -6,9 +6,8 @@ used: dirty keys persist across outages and snapshots overlap versioned events.
 
 import argparse, hashlib, json, os, time
 from datetime import timezone
-from secrets import compare_digest
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
@@ -286,18 +285,13 @@ def snapshot(engine, source):
     )
 
 
-def source_router(engine, key, source):
-    def private(x_service_key: str = Header(default="")):
-        if len(key) < 32:
-            raise HTTPException(503, "Reporting export credential missing")
-        if not compare_digest(key.encode(), x_service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
-
+def source_router(engine, caller_key_hashes, source):
     from fastapi import Depends
+    from .auth import require_service_caller
 
     router = APIRouter(
         prefix="/internal/v1/reporting",
-        dependencies=[Depends(private)],
+        dependencies=[Depends(require_service_caller(caller_key_hashes, {"reporting"}))],
         include_in_schema=False,
     )
 

@@ -41,10 +41,11 @@ def test_logout_revokes_access_and_refresh_immediately(identity_client, identity
 
 
 def test_dynamic_grants_role_lock_and_unlock_do_not_trust_old_claims(identity_client, identity_settings):
+    import os
     user = register(identity_client)
     pair = login(identity_client)
     admin = bearer(login(identity_client, "admin"))
-    private = {"X-Service-Key": identity_settings.service_key}
+    private = {"X-Service-Key": os.environ["BOOKING_SERVICE_KEY"]}
     def introspect():
         return identity_client.post("/internal/v1/auth/introspect", headers=private, json={"token": pair["access_token"]})
     assert introspect().json()["permissions"] == []
@@ -124,15 +125,25 @@ def test_key_rotation_overlap_then_retirement(identity_client, identity_settings
 
 
 def test_private_credentials_profile_allowlist_and_freeze(identity_client, identity_settings):
+    import os
     user = register(identity_client)
     pair = login(identity_client)
+    ai_headers = {"X-Service-Key": os.environ["AI_SERVICE_KEY"]}
+    booking_headers = {"X-Service-Key": os.environ["BOOKING_SERVICE_KEY"]}
+    review_headers = {"X-Service-Key": os.environ["REVIEW_SERVICE_KEY"]}
+    operator_headers = {"X-Service-Key": os.environ["OPERATOR_SERVICE_KEY"]}
     path = "/internal/v1/auth/introspect"
     assert identity_client.post(path, json={"token": pair["access_token"]}).status_code == 401
-    headers = {"X-Service-Key": identity_settings.service_key}
-    response = identity_client.post(path, headers=headers, json={"token": pair["access_token"]})
+    # AI key can introspect tokens, but is forbidden from reading user profiles or legacy auth context.
+    response = identity_client.post(path, headers=ai_headers, json={"token": pair["access_token"]})
+    assert response.status_code == 200
     assert set(response.json()) == {"user_id", "role", "permissions", "is_active"}
-    profiles = identity_client.post("/internal/v1/users/profiles", headers=headers, json={"user_ids": [user["id"]]}).json()
-    assert set(profiles[0]) == {"id", "username", "email", "full_name", "phone", "role", "avatar"}
+    assert identity_client.post("/internal/v1/users/profiles", headers=ai_headers, json={"user_ids": [user["id"]]}).status_code == 403
+    assert identity_client.post("/internal/v1/auth/context", headers=ai_headers, json={"token": pair["access_token"]}).status_code == 403
+    assert identity_client.post("/internal/v1/auth/context", headers=operator_headers, json={"token": pair["access_token"]}).status_code == 200
+    for allowed_headers in (booking_headers, review_headers):
+        profiles = identity_client.post("/internal/v1/users/profiles", headers=allowed_headers, json={"user_ids": [user["id"]]}).json()
+        assert set(profiles[0]) == {"id", "username", "email", "full_name", "phone", "role", "avatar"}
     identity_settings.writes_enabled = False
     assert identity_client.post("/auth/logout", headers=bearer(pair)).status_code == 503
     assert identity_client.post("/auth/refresh", json={"refresh_token": pair["refresh_token"]}).status_code == 503

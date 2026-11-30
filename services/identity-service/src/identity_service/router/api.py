@@ -2,8 +2,6 @@
 
 from datetime import timedelta
 
-from secrets import compare_digest
-
 from fastapi import Depends, Header, HTTPException, Query
 
 from fastapi.security import OAuth2PasswordRequestForm
@@ -16,7 +14,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from sqlalchemy.orm import Session
 
-from cinema_platform.auth import Principal
+from cinema_platform.auth import Principal, require_service_caller
 
 from ..models import User, Role, Permission, RolePermission, LoginSession, utcnow
 
@@ -86,11 +84,8 @@ def create_router(app, engine, settings, logger):
         if not settings.writes_enabled:
             raise HTTPException(503, "Identity đang chuyển dữ liệu")
 
-    def private(x_service_key: str = Header(default="")):
-        if len(settings.service_key) < 32:
-            raise HTTPException(503, "Service credential is not configured")
-        if not compare_digest(x_service_key.encode(), settings.service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
+    def allow(*callers: str):
+        return Depends(require_service_caller(lambda: settings.caller_key_hashes, callers))
 
     def bearer(authorization: str = Header(default="")):
         scheme, _, token = authorization.partition(" ")
@@ -147,7 +142,7 @@ def create_router(app, engine, settings, logger):
 
     @router.get(
         "/internal/v1/migration/state",
-        dependencies=[Depends(private)],
+        dependencies=[allow("identity", "operator")],
         include_in_schema=False,
     )
     def migration_state():
@@ -156,7 +151,19 @@ def create_router(app, engine, settings, logger):
     @router.post(
         "/internal/v1/auth/introspect",
         response_model=Principal,
-        dependencies=[Depends(private)],
+        dependencies=[
+            allow(
+                "ai",
+                "booking",
+                "catalog",
+                "cinema",
+                "notification",
+                "payment",
+                "review",
+                "reporting",
+                "operator",
+            )
+        ],
         include_in_schema=False,
     )
     def introspect(body: IntrospectionRequest, db=Depends(database)):
@@ -170,7 +177,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/auth/context",
-        dependencies=[Depends(private)],
+        dependencies=[allow("operator")],
         include_in_schema=False,
     )
     def auth_context(body: IntrospectionRequest, db=Depends(database)):
@@ -179,7 +186,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/users/profiles",
-        dependencies=[Depends(private)],
+        dependencies=[allow("booking", "review")],
         include_in_schema=False,
     )
     def profiles(body: ProfileRequest, db=Depends(database)):

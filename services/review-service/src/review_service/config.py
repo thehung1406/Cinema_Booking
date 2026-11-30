@@ -2,12 +2,15 @@ import httpx
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from cinema_platform.auth import CallerKeyHashes
+
 
 class Settings(BaseSettings):
     database_url: str
     identity_origin: str = "http://fastapi:8000"
     read_origin: str = "http://fastapi:8000"
     service_key: str = ""
+    caller_key_hashes: CallerKeyHashes = Field(default_factory=dict, repr=False)
     direct_reads_enabled: bool = False
     catalog_origin: str = "http://catalog-service:8085"
     booking_origin: str = "http://booking-service:8087"

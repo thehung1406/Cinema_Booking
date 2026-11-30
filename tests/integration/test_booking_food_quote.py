@@ -22,8 +22,10 @@ from booking_service.booking_repo import BookingRepository
 
 
 def test_booking_keeps_combo_snapshot_after_menu_edit_and_quote_purge(ready,catalog_client,catalog_store,catalog_settings,monkeypatch):
+    import os
+    booking_key=os.environ['BOOKING_SERVICE_KEY']
     def call(method,path,**kwargs):
-        response=catalog_client.request(method,path,headers={'X-Service-Key':catalog_settings.service_key},**kwargs)
+        response=catalog_client.request(method,path,headers={'X-Service-Key':booking_key},**kwargs)
         if response.status_code!=200: raise HTTPException(response.status_code,response.text)
         return response.json()
     monkeypatch.setattr(catalog,'call',call)
@@ -43,7 +45,7 @@ def test_booking_keeps_combo_snapshot_after_menu_edit_and_quote_purge(ready,cata
             catalog_db.get(FoodQuote, booking.food_quote_id).expires_at = utcnow() - timedelta(days=8)
         assert purge_expired_quotes(catalog_store, catalog_settings) == 1
         assert catalog_client.get('/internal/v1/food-quotes/'+booking.food_quote_id,
-                                  headers={'X-Service-Key':catalog_settings.service_key}).status_code == 404
+                                  headers={'X-Service-Key':booking_key}).status_code == 404
         payment=PaymentRepository.create_attempt(db,booking)
         monkeypatch.setattr(catalog,'call',lambda *a,**kw:(_ for _ in ()).throw(AssertionError('Callback/history cannot call Catalog')))
         assert PaymentService.confirm_vnpay_payment(db,booking.id,'00',params(payment))['status']=='success'

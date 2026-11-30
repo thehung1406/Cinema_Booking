@@ -1,10 +1,13 @@
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from cinema_platform.auth import CallerKeyHashes
+
 
 class Settings(BaseSettings):
     database_url: str = "sqlite:///./identity.db"
     service_key: str = ""
+    caller_key_hashes: CallerKeyHashes = Field(default_factory=dict, repr=False)
     writes_enabled: bool = False
     issuer: str = "cinema-identity"
     audience: str = "cinema-api"

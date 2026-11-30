@@ -123,7 +123,7 @@ def test_health_uses_own_database():
         assert client.get("/health/live").status_code == 200
         assert client.get("/health/ready").status_code == 200
 ''',
-        ".env.example": '__PREFIX___DATABASE_URL=postgresql+psycopg2://replace:replace@own-db:5432/cinema___PACKAGE__\n__PREFIX___IDENTITY_ORIGIN=http://fastapi:8000\n__PREFIX___SERVICE_KEY=\n',
+        ".env.example": '__PREFIX___DATABASE_URL=postgresql+psycopg2://replace:replace@own-db:5432/cinema___PACKAGE__\n__PREFIX___IDENTITY_ORIGIN=http://fastapi:8000\n__PREFIX___SERVICE_KEY=\n__PREFIX___CALLER_KEY_HASHES={}\n',
         "Dockerfile": '''FROM python:3.11-slim
 WORKDIR /app/service
 COPY packages/python-platform /tmp/python-platform

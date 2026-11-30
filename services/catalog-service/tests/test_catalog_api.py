@@ -14,8 +14,11 @@ from catalog_service.schemas import BindingRequest, FoodWrite, QuoteRequest
 from catalog_support import HEADERS, film_body, binding_body
 
 
-def private(settings):
-    return {"X-Service-Key": settings.service_key}
+import os
+
+
+def caller_headers(caller):
+    return {"X-Service-Key": os.environ[f"{caller.upper()}_SERVICE_KEY"]}
 
 
 def test_public_films_menu_search_and_authorization(catalog_client, catalog_settings):
@@ -32,8 +35,10 @@ def test_public_films_menu_search_and_authorization(catalog_client, catalog_sett
     assert client.get("/admin/catalog", headers=HEADERS).status_code == 200
     assert client.post("/admin/films", headers=HEADERS, json=film_body()).status_code == 403
     assert client.post("/internal/v1/films/batch", json={"ids": [1]}).status_code == 401
-    facts = client.post("/internal/v1/films/batch", headers=private(catalog_settings), json={"ids": [1]}).json()
+    facts = client.post("/internal/v1/films/batch", headers=caller_headers("ai"), json={"ids": [1]}).json()
     assert facts[0]["catalog_version"] == 1
+    assert client.post("/internal/v1/schedule-bindings", headers=caller_headers("ai"), json=binding_body()).status_code == 403
+    assert client.post("/internal/v1/food-quotes", headers=caller_headers("ai"), json={"selections": []}).status_code == 403
 
 
 def test_upcoming_search_only_returns_future_releases_in_date_order(catalog_client, catalog_settings):
@@ -44,7 +49,7 @@ def test_upcoming_search_only_returns_future_releases_in_date_order(catalog_clie
             end_date=(today + timedelta(days=days + 30)).isoformat(),
         ))
         assert response.status_code == 201
-    result = catalog_client.post("/internal/v1/films/search", headers=private(catalog_settings),
+    result = catalog_client.post("/internal/v1/films/search", headers=caller_headers("ai"),
                                  json={"upcoming": True, "genre": "Drama", "limit": 2})
     assert [film["title"] for film in result.json()] == ["Next release", "Later release"]
 
@@ -67,7 +72,7 @@ def test_film_create_edit_soft_retire_preserves_id_and_no_auth_role_escalation(c
 def test_binding_idempotency_snapshot_and_metadata_lifecycle(catalog_client, catalog_store, catalog_settings):
     client = catalog_client
     body = binding_body()
-    headers = private(catalog_settings)
+    headers = caller_headers("cinema")
     result = client.post("/internal/v1/schedule-bindings", headers=headers, json=body)
     assert result.status_code == 200
     assert result.json()["film_snapshot"]["format_name"] == "2D"
@@ -87,7 +92,7 @@ def test_binding_idempotency_snapshot_and_metadata_lifecycle(catalog_client, cat
 @pytest.mark.parametrize("changes,status", [({"format_id": 999}, 400), ({"end_time": "19:00"}, 400),
     ({"show_date": "2020-01-01"}, 400), ({"end_time": "17:00"}, 422)])
 def test_binding_validates_format_date_duration(catalog_client, catalog_settings, changes, status):
-    response = catalog_client.post('/internal/v1/schedule-bindings', headers=private(catalog_settings), json=binding_body(**changes))
+    response = catalog_client.post('/internal/v1/schedule-bindings', headers=caller_headers("cinema"), json=binding_body(**changes))
     assert response.status_code == status
 
 
@@ -115,7 +120,7 @@ def test_concurrent_bind_and_retire_cannot_both_succeed(catalog_client, catalog_
 
 def test_quote_preserves_price_components_and_versions_after_menu_edit(catalog_client, catalog_store, catalog_settings):
     client = catalog_client
-    headers = private(catalog_settings)
+    headers = caller_headers("booking")
     body = {"selections": [{"food_item_id": 3, "quantity": 2}]}
     first = client.post('/internal/v1/food-quotes', headers=headers, json=body).json()
     assert Decimal(first["total"]) == Decimal("50000")
@@ -178,7 +183,7 @@ def test_quote_waits_for_exclusive_food_write(catalog_client, catalog_store, cat
 
 def test_quote_validation_server_price_and_component_availability(catalog_client, catalog_settings):
     client = catalog_client
-    headers = private(catalog_settings)
+    headers = caller_headers("booking")
     # Any submitted price is ignored; only ID and quantity are business input.
     result = client.post('/internal/v1/food-quotes', headers=headers, json={"selections": [{"food_item_id": 1, "quantity": 2, "unit_price": "0.01"}]}).json()
     assert Decimal(result["total"]) == Decimal("40000")
@@ -193,20 +198,21 @@ def test_quote_validation_server_price_and_component_availability(catalog_client
 
 def test_expiry_and_maintenance_block_new_quotes_and_bindings(catalog_client, catalog_store, catalog_settings):
     client = catalog_client
-    headers = private(catalog_settings)
-    result = client.post('/internal/v1/food-quotes', headers=headers, json={"selections": [{"food_item_id": 1, "quantity": 1}]}).json()
+    booking_headers = caller_headers("booking")
+    cinema_headers = caller_headers("cinema")
+    result = client.post('/internal/v1/food-quotes', headers=booking_headers, json={"selections": [{"food_item_id": 1, "quantity": 1}]}).json()
     with Session(catalog_store) as db:
         db.get(FoodQuote, result["id"]).expires_at = utcnow()-timedelta(seconds=1)
         db.commit()
-    assert client.get('/internal/v1/food-quotes/'+result["id"], headers=headers).status_code == 409
+    assert client.get('/internal/v1/food-quotes/'+result["id"], headers=booking_headers).status_code == 409
     catalog_settings.writes_enabled = False
-    assert client.post('/internal/v1/food-quotes', headers=headers, json={"selections": []}).status_code == 503
-    assert client.post('/internal/v1/schedule-bindings', headers=headers, json=binding_body()).status_code == 503
+    assert client.post('/internal/v1/food-quotes', headers=booking_headers, json={"selections": []}).status_code == 503
+    assert client.post('/internal/v1/schedule-bindings', headers=cinema_headers, json=binding_body()).status_code == 503
     assert client.get('/films/').status_code == 200
 
 
 def test_expired_quote_lookup_returns_404_after_purge(catalog_client, catalog_store, catalog_settings):
-    headers = private(catalog_settings)
+    headers = caller_headers("booking")
     response = catalog_client.post('/internal/v1/food-quotes', headers=headers,
                                   json={"selections": [{"food_item_id": 1, "quantity": 1}]})
     assert response.status_code == 200

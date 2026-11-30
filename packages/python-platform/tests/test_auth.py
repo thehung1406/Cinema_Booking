@@ -50,3 +50,70 @@ def test_identity_http_errors_are_not_treated_as_authenticated(status, expected)
                 await AuthClient(client, "http://identity", KEY).introspect("token")
             assert failure.value.status_code == expected
     asyncio.run(run())
+
+
+def test_verify_service_caller_enforces_hash_identity_allowlist_and_fail_closed():
+    from cinema_platform.auth import hash_service_key, verify_service_caller
+
+    ai_key = "isolated-ai-service-key-32-characters-test-only"
+    booking_key = "isolated-booking-service-key-32-characters-test"
+    unknown_key = "isolated-unknown-service-key-32-characters-test"
+    hashes = {
+        "ai": hash_service_key(ai_key),
+        "booking": hash_service_key(booking_key),
+    }
+
+    assert len(hashes["ai"]) == 64 and hashes["ai"] == hashes["ai"].lower()
+    assert verify_service_caller(booking_key, hashes, {"booking", "review"}) == "booking"
+
+    # Recognized caller not in endpoint allowlist -> 403
+    with pytest.raises(AuthError) as forbidden:
+        verify_service_caller(ai_key, hashes, {"booking", "review"})
+    assert forbidden.value.status_code == 403
+
+    # Missing, short, oversized, or unrecognized key -> 401
+    for bad in ("", "short-key", "x" * 513, unknown_key):
+        with pytest.raises(AuthError) as unauth:
+            verify_service_caller(bad, hashes, {"booking"})
+        assert unauth.value.status_code == 401
+
+    # Misconfigured caller hash maps fail closed -> 503
+    dup_hash = hashes["ai"]
+    for bad_map in (
+        {},
+        {"ai": "not-a-sha256"},
+        {"ai": hashes["ai"].upper()},
+        {"": hashes["ai"]},
+        {"ai": dup_hash, "booking": dup_hash},
+    ):
+        with pytest.raises(AuthError) as misconf:
+            verify_service_caller(ai_key, bad_map, {"ai"})
+        assert misconf.value.status_code == 503
+
+    # Programming error: empty allowlist -> ValueError
+    with pytest.raises(ValueError):
+        verify_service_caller(ai_key, hashes, set())
+
+
+def test_require_service_caller_fastapi_dependency_maps_status_codes_and_dynamic_hashes():
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+    from cinema_platform.auth import hash_service_key, require_service_caller
+
+    ai_key = "isolated-ai-service-key-32-characters-test-only"
+    booking_key = "isolated-booking-service-key-32-characters-test"
+    state = {"hashes": {"ai": hash_service_key(ai_key), "booking": hash_service_key(booking_key)}}
+
+    app = FastAPI()
+
+    @app.get("/profiles")
+    def profiles(caller: str = Depends(require_service_caller(lambda: state["hashes"], {"booking"}))):
+        return {"caller": caller}
+
+    with TestClient(app) as client:
+        assert client.get("/profiles").status_code == 401
+        assert client.get("/profiles", headers={"X-Service-Key": ai_key}).status_code == 403
+        ok = client.get("/profiles", headers={"X-Service-Key": booking_key})
+        assert ok.status_code == 200 and ok.json() == {"caller": "booking"}
+        state["hashes"] = {}
+        assert client.get("/profiles", headers={"X-Service-Key": booking_key}).status_code == 503

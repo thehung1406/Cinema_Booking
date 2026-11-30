@@ -11,6 +11,7 @@ from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
 from cinema_platform import reporting_retention as retention
+from cinema_platform.auth import hash_service_key
 from cinema_platform.events import EventEnvelope, InboxRecord, OutboxRecord, ReplayAudit
 from cinema_platform.reporting import Fact, digest_facts, source_router
 from reporting_service.models import Projection, SourceState
@@ -276,7 +277,7 @@ def test_snapshot_page_stays_consistent_when_cleanup_races(booking_store):
 
     app = FastAPI()
     key = "test-retention-key-with-at-least-32-characters"
-    app.include_router(source_router(booking_store, key, "booking"))
+    app.include_router(source_router(booking_store, {"reporting": hash_service_key(key)}, "booking"))
     client = TestClient(app, headers={"X-Service-Key": key})
     prefix = "/internal/v1/reporting/snapshots/"
     cleaned = False

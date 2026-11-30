@@ -1,7 +1,16 @@
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
 import pytest
 
 from scripts.ai.bootstrap_chat_model import provision
-from scripts.ai import local_stack
+from scripts.dev.prepare_messaging import SERVICE_KEY_CALLERS
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_cached_wrong_model_is_not_warmed_or_silently_replaced():
@@ -26,10 +35,32 @@ def test_fresh_model_is_verified_before_warmup():
     assert result['status']=='verified-and-warmed'
 
 
-def test_prepare_never_replaces_existing_machine_credentials(tmp_path,monkeypatch):
-    monkeypatch.setattr(local_stack,'ROOT',tmp_path)
-    private=tmp_path/'.env.microservices'
-    private.write_text('TEST_ONLY_SECRET=keep-this-local\n')
-    monkeypatch.setattr(local_stack.subprocess,'run',lambda *a,**k:pytest.fail('Must not regenerate credentials'))
-    local_stack.prepare()
-    assert private.read_text()=='TEST_ONLY_SECRET=keep-this-local\n'
+def test_portable_prepare_upgrades_existing_credentials_and_preserves_local_flags(tmp_path):
+    for relative_path in ("scripts/ai/local_stack.py", "scripts/dev/prepare_messaging.py"):
+        script = tmp_path / relative_path
+        script.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / relative_path, script)
+
+    env_file = tmp_path / ".env.microservices"
+    saved = {
+        "IDENTITY_WRITES_ENABLED": "false",
+        "IDENTITY_DB_PASSWORD": "portable-test-password",
+        "AI_SERVICE_KEY": "existing-isolated-ai-service-test-key",
+    }
+    env_file.write_text(
+        "INTERNAL_SERVICE_KEY=legacy-shared-test-key\n" + "".join(f"{key}={value}\n" for key, value in saved.items()),
+        encoding="utf-8",
+    )
+    command = [sys.executable, str(tmp_path / "scripts/ai/local_stack.py"), "prepare"]
+    subprocess.run(command, check=True, capture_output=True)
+
+    first_run = env_file.read_text(encoding="utf-8")
+    values = dict(line.split("=", 1) for line in first_run.splitlines() if line and not line.startswith("#"))
+    assert "INTERNAL_SERVICE_KEY" not in values
+    assert {key: values[key] for key in saved} == saved
+    for caller in SERVICE_KEY_CALLERS:
+        key_var = f"{caller.upper()}_SERVICE_KEY"
+        assert values[f"{key_var}_SHA256"] == hashlib.sha256(values[key_var].encode("utf-8")).hexdigest()
+
+    subprocess.run(command, check=True, capture_output=True)
+    assert env_file.read_text(encoding="utf-8") == first_run

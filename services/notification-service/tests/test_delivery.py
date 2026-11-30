@@ -162,6 +162,7 @@ def test_message_id_is_stable_and_uses_configured_sender_domain(smtp_from, domai
 
 
 def test_delivery_api_needs_service_key_user_token_and_current_permission(store, notification_settings):
+    import os
     event = email_event()
     insert_job(store, event)
     with Session(store) as db, db.begin():
@@ -173,12 +174,16 @@ def test_delivery_api_needs_service_key_user_token_and_current_permission(store,
         return httpx.Response(200, json=principal)
     app = create_app(notification_settings, engine=store, transport=httpx.MockTransport(identity))
     path = f"/internal/v1/deliveries/{event.event_id}/retry"
-    headers = {"X-Service-Key": notification_settings.service_key, "Authorization": "Bearer test-token"}
+    operator_headers = {"X-Service-Key": os.environ["OPERATOR_SERVICE_KEY"], "Authorization": "Bearer test-token"}
+    ai_headers = {"X-Service-Key": os.environ["AI_SERVICE_KEY"], "Authorization": "Bearer test-token"}
+    own_headers = {"X-Service-Key": notification_settings.service_key, "Authorization": "Bearer test-token"}
     with TestClient(app) as client:
         assert client.post(path, json={"reason": "repair"}).status_code == 401
-        assert client.post(path, headers=headers, json={"reason": "repair"}).status_code == 200
+        assert client.get("/internal/v1/deliveries/summary", headers=ai_headers).status_code == 401
+        assert client.get("/internal/v1/deliveries/summary", headers=own_headers).status_code == 401
+        assert client.post(path, headers=operator_headers, json={"reason": "repair"}).status_code == 200
         principal["permissions"] = []
-        assert client.get("/internal/v1/deliveries/summary", headers=headers).status_code == 403
+        assert client.get("/internal/v1/deliveries/summary", headers=operator_headers).status_code == 403
     assert len(calls) == 2
 
 

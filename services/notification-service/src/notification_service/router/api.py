@@ -1,7 +1,5 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from secrets import compare_digest
-
 from fastapi import Depends, Header, HTTPException
 
 from fastapi.responses import JSONResponse
@@ -12,7 +10,7 @@ from sqlalchemy import func, select, text
 
 from sqlalchemy.orm import Session
 
-from cinema_platform.auth import AuthError
+from cinema_platform.auth import AuthError, require_service_caller
 
 from ..delivery import retry_job
 
@@ -24,13 +22,14 @@ from fastapi import APIRouter
 def create_router(app, engine, settings, logger):
     router = APIRouter()
 
+    require_operator = require_service_caller(
+        lambda: settings.caller_key_hashes, {"operator"}
+    )
+
     async def operator(
-        authorization: str = Header(default=""), x_service_key: str = Header(default="")
+        _caller: str = Depends(require_operator),
+        authorization: str = Header(default=""),
     ):
-        if len(settings.service_key) < 32:
-            raise HTTPException(503, "Service credential is not configured")
-        if not compare_digest(x_service_key.encode(), settings.service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() != "bearer" or not token:
             raise HTTPException(401, "Bearer token required")

@@ -1,6 +1,5 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from secrets import compare_digest
 from threading import Lock
 
 from fastapi import Depends, Header, HTTPException, Query, Response
@@ -11,7 +10,7 @@ from sqlalchemy import and_, func, text
 
 from sqlmodel import Session, select
 
-from cinema_platform.auth import AuthError
+from cinema_platform.auth import AuthError, require_service_caller
 
 from .. import service
 
@@ -114,11 +113,8 @@ def create_router(app, engine, settings, logger):
         if not settings.writes_enabled:
             raise HTTPException(503, "Review đang chuyển dữ liệu; chưa mở quyền ghi")
 
-    def private(x_service_key: str = Header(default="")):
-        if len(settings.service_key) < 32:
-            raise HTTPException(503, "Service credential is not configured")
-        if not compare_digest(x_service_key.encode(), settings.service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
+    def allow(*callers: str):
+        return Depends(require_service_caller(lambda: settings.caller_key_hashes, callers))
 
     @router.get("/health/live")
     def live():
@@ -137,7 +133,7 @@ def create_router(app, engine, settings, logger):
 
     @router.get(
         "/internal/v1/migration/state",
-        dependencies=[Depends(private)],
+        dependencies=[allow("review", "operator")],
         include_in_schema=False,
     )
     def migration_state():
@@ -404,7 +400,7 @@ def create_router(app, engine, settings, logger):
 
     @router.get(
         "/internal/v1/positive-films",
-        dependencies=[Depends(private)],
+        dependencies=[allow("ai")],
         include_in_schema=False,
     )
     def positive(
@@ -419,7 +415,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/report-sentiments",
-        dependencies=[Depends(private)],
+        dependencies=[allow("reporting", "operator")],
         include_in_schema=False,
     )
     def report(body: ReportInput, db=Depends(db_session)):
@@ -427,5 +423,7 @@ def create_router(app, engine, settings, logger):
 
     from cinema_platform.reporting import source_router
 
-    router.include_router(source_router(engine, settings.service_key, "review"))
+    router.include_router(
+        source_router(engine, lambda: settings.caller_key_hashes, "review")
+    )
     return router

@@ -8,6 +8,18 @@ from pathlib import Path
 import secrets
 
 ROOT = Path(__file__).resolve().parents[2]
+SERVICE_KEY_CALLERS = (
+    "ai",
+    "booking",
+    "catalog",
+    "cinema",
+    "identity",
+    "notification",
+    "payment",
+    "review",
+    "reporting",
+    "operator",
+)
 REPORTING_SOURCES = ("booking", "payment", "catalog", "cinema", "review")
 REPORTING_QUEUE = "reporting.bootstrap.v1"
 REPORTING_PUBLISHERS = {
@@ -23,6 +35,25 @@ REPORTING_ROUTES = (
     for source in REPORTING_SOURCES
     for suffix in REPORTING_EVENT_SUFFIXES
 )
+
+
+def ensure_service_keys(values, *, test_mode):
+    values.pop("INTERNAL_SERVICE_KEY", None)
+    key_owners = {}
+    for caller in SERVICE_KEY_CALLERS:
+        key_var = f"{caller.upper()}_SERVICE_KEY"
+        if test_mode:
+            values[key_var] = f"isolated-{caller}-service-key-32-characters-test-only"
+        else:
+            values.setdefault(key_var, secrets.token_hex(32))
+        key = values[key_var]
+        if not 32 <= len(key) <= 512:
+            raise ValueError(f"{key_var} must be between 32 and 512 characters.")
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        if digest in key_owners:
+            raise ValueError(f"{key_var} and {key_owners[digest]} must have distinct values.")
+        key_owners[digest] = key_var
+        values[f"{key_var}_SHA256"] = digest
 
 
 def rabbit_hash(password):
@@ -143,14 +174,13 @@ def main():
     values = {}
     if args.test:
         values = {
-            "INTERNAL_SERVICE_KEY": "isolated-internal-service-key-32-characters-test-only",
             "NOTIFICATION_DB_PASSWORD": "notification-test-only",
             "BROKER_PUBLISHER_PASSWORD": "isolated-publisher-test-only",
             "BROKER_NOTIFICATION_PASSWORD": "isolated-consumer-test-only",
             "BROKER_OPERATOR_PASSWORD": "isolated-operator-test-only",
         }
     if env_file.exists() and not args.test:
-        values = dict(line.split("=", 1) for line in env_file.read_text().splitlines() if line and not line.startswith("#"))
+        values = dict(line.split("=", 1) for line in env_file.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#"))
     if args.test:
         values["PAYMENT_DB_PASSWORD"] = "payment-test-only"
         values["BROKER_PAYMENT_PASSWORD"] = "isolated-payment-test-only"
@@ -162,7 +192,11 @@ def main():
         values["AI_DB_PASSWORD"] = "ai-test-only"
         values["REVIEW_DB_PASSWORD"] = "review-test-only"
         values["BROKER_REVIEW_PASSWORD"] = "isolated-review-publisher-test-only"
-    for key in ("PAYMENT_DB_PASSWORD", "BROKER_PAYMENT_PASSWORD", "BROKER_BOOKING_CONSUMER_PASSWORD", "INTERNAL_SERVICE_KEY", "NOTIFICATION_DB_PASSWORD", "AI_DB_PASSWORD", "IDENTITY_DB_PASSWORD", "CATALOG_DB_PASSWORD", "CINEMA_DB_PASSWORD", "BOOKING_DB_PASSWORD", "REVIEW_DB_PASSWORD", "BROKER_REVIEW_PASSWORD", "BROKER_PUBLISHER_PASSWORD", "BROKER_NOTIFICATION_PASSWORD", "BROKER_OPERATOR_PASSWORD"):
+    try:
+        ensure_service_keys(values, test_mode=args.test)
+    except ValueError as exc:
+        parser.error(str(exc))
+    for key in ("PAYMENT_DB_PASSWORD", "BROKER_PAYMENT_PASSWORD", "BROKER_BOOKING_CONSUMER_PASSWORD", "NOTIFICATION_DB_PASSWORD", "AI_DB_PASSWORD", "IDENTITY_DB_PASSWORD", "CATALOG_DB_PASSWORD", "CINEMA_DB_PASSWORD", "BOOKING_DB_PASSWORD", "REVIEW_DB_PASSWORD", "BROKER_REVIEW_PASSWORD", "BROKER_PUBLISHER_PASSWORD", "BROKER_NOTIFICATION_PASSWORD", "BROKER_OPERATOR_PASSWORD"):
         values.setdefault(key, secrets.token_hex(32))
     for name in REPORTING_SOURCES:
         values.setdefault('BROKER_REPORTING_'+name.upper()+'_PASSWORD','isolated-reporting-'+name+'-test-only' if args.test else secrets.token_hex(32))

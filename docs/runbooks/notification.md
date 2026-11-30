@@ -46,7 +46,7 @@ Kiểm tra log consumer/dispatcher/relay bằng `docker compose ... logs --tail 
 ```powershell
 $runtimeKeys = Get-Content .env.microservices -Raw | ConvertFrom-StringData
 $headers = @{
-  'X-Service-Key' = $runtimeKeys.INTERNAL_SERVICE_KEY
+  'X-Service-Key' = $runtimeKeys.OPERATOR_SERVICE_KEY
   Authorization = "Bearer $env:CINEMA_ADMIN_TOKEN"
 }
 Invoke-RestMethod -Uri 'http://127.0.0.1:8081/internal/v1/deliveries/summary' -Headers $headers
