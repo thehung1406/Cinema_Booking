@@ -19,6 +19,7 @@ from sqlalchemy.engine import make_url
 from .config import Settings
 from .models import Model,SalesBase
 from cinema_platform.events import MessagingBase
+from cinema_platform.reporting_v2 import seed_missing_keys
 TABLE_MAP={**Model.metadata.tables,**SalesBase.metadata.tables,**MessagingBase.metadata.tables}
 
 TABLES = ("booking_sales_configurations","booking_sales_gates","bookings","booking_details","booking_food_items","payments","tickets","seat_status","outbox_events","inbox_events","message_replay_audits")
@@ -120,6 +121,7 @@ def transfer(source,target,*,apply=False,frozen=False):
                 bootstrap(db); db.commit()
             if snapshot(dst,TABLE_MAP,columns)!=before: raise ValueError("Bootstrap changed original financial/history facts")
             for name in TABLES: dst.execute(text(f'ALTER TABLE {name} ENABLE TRIGGER USER'))
+            seed_missing_keys(dst)
             reseed(src,dst)
     return dict(verified=True,copied=True,tables=before)
 

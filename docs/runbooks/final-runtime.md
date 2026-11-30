@@ -48,12 +48,14 @@ Broker đang chạy với binding Reporting cũ cần cập nhật riêng bởi 
 
 ## Nâng cấp outbox và tuyến Reporting trên runtime hiện có
 
-1. Build image mới theo đúng cấu hình Compose và profile hiện dùng. Trong cửa sổ nâng cấp, dừng `booking-relay`, `payment-relay`, `review-relay` và năm tiến trình `*-report-source`. Dừng `payment-worker` và các thao tác replay cũ. Tạm dừng nhận thao tác retry qua Payment API cho đến khi API mới sẵn sàng.
+1. Build image mới theo đúng cấu hình Compose và profile hiện dùng. Trong cửa sổ nâng cấp, dừng `booking-relay`, `payment-relay`, `review-relay` và năm tiến trình `*-report-source`. Dừng `payment-worker` và các thao tác replay cũ. Tạm dừng nhận thao tác retry qua Payment API và yêu cầu tạo snapshot Reporting cho đến khi API mới sẵn sàng.
 2. Áp dụng migration đến `head` ở Booking, Payment, Review, Catalog, Cinema, Notification và Reporting. Migration Booking đánh dấu fact có tên phim để tiến trình report-source phát lại với version mới trong cùng source generation. Các bản sao fact cũ được thay thế theo version trong lúc worker bắt kịp.
-3. Áp dụng tuyến RabbitMQ trước khi khởi động lại publisher. Xác minh binding mới rồi gỡ binding `#` của queue Reporting theo quy trình dành cho broker hiện có. [Reporting runbook](reporting.md)
-4. Khởi động API, consumer, relay và report-source mới. Kiểm tra tuổi backlog outbox, số bản ghi `BLOCKED`, queue depth và các hồ sơ đối soát Payment. Chờ Reporting kiểm chứng lại đủ năm nguồn trước khi dùng số liệu để đối soát.
+3. Áp dụng tuyến RabbitMQ trước khi khởi động lại publisher. Xác minh binding mới và quyền publish heartbeat của năm nguồn. Gỡ binding `#` cũ của queue Reporting nếu còn. [Reporting runbook](reporting.md)
+4. Khởi động API, Reporting consumer và relay mới trước khi bật năm tiến trình `*-report-source`. Kiểm tra tuổi backlog outbox, số bản ghi `BLOCKED`, queue depth và các hồ sơ đối soát Payment. Chờ Reporting kiểm chứng lại đủ năm nguồn trước khi dùng số liệu để đối soát. Xác nhận watermark tiếp tục cập nhật khi các nguồn idle.
 
 Nếu cần quay về relay cũ, dừng tiến trình đang claim và đối soát các hàng `PUBLISHING` trước khi đổi binary. Sau khi xác nhận lease cũ đã hết, xóa lease và đưa những hàng cần gửi lại về `PENDING` với cùng event ID. Broker có thể đã nhận event trước khi relay mất confirm, nên consumer vẫn cần dedup theo event ID.
+
+Nếu cần quay về Reporting consumer cũ, dừng publisher heartbeat và để consumer mới xử lý hết heartbeat còn chờ trước khi đổi binary.
 
 ## Cấu hình và quyền
 

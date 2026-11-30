@@ -2,8 +2,11 @@ from pathlib import Path
 from decimal import Decimal
 from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import text,select,func
 from sqlmodel import Session
+from cinema_platform.reporting_retention_v1 import drop_source_indexes
 import pytest
 from booking_service import reservations,bookings
 from booking_service.models import Booking,Payment as OldPayment
@@ -25,6 +28,8 @@ def test_real_legacy_boundary_upgrade_and_payment_copy_preserve_all_original_fac
     # against issued historical tickets rather than manually inventing receipts.
     with ready.begin() as conn:
         # Reconstruct booking_001 before exercising the actual later migrations.
+        drop_source_indexes(Operations(MigrationContext.configure(conn)))
+        conn.execute(text('DROP INDEX ix_reporting_unpublished_facts'))
         conn.execute(text('ALTER TABLE outbox_events DROP COLUMN lease_token, DROP COLUMN lease_until'))
         conn.execute(text('DROP VIEW reporting_export; DROP TABLE report_snapshot_rows,report_snapshots,report_source_facts,report_dirty,report_source_state;'))
         names=conn.execute(text("SELECT proname FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname LIKE 'report_touch%'" )).scalars().all()
