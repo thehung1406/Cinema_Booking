@@ -578,3 +578,15 @@ def test_payment_runtime_has_no_booking_orm_or_foreign_db_credential():
         assert 'SOURCE_DATABASE_URL' not in code and 'BOOKING_DATABASE_URL' not in code
     from payment_service.models import Base
     assert all(fk.column.table.name in Base.metadata.tables for table in Base.metadata.tables.values() for fk in table.foreign_keys)
+
+
+def test_vnpay_url_uses_trusted_x_real_ip_and_falls_back_cleanly(pair):
+    bid=new_order(pair)
+    def ip_for(extra_headers):
+        res=pair.pc.post('/payment/vnpay-url',headers={**AUTH,**extra_headers},json={'bookingId':bid})
+        assert res.status_code==200,res.text
+        return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(res.json()['paymentUrl']).query))['vnp_IpAddr']
+    assert ip_for({'X-Real-IP':'203.0.113.42'})=='203.0.113.42'
+    assert ip_for({'X-Real-IP':'::ffff:203.0.113.42'})=='203.0.113.42'
+    assert ip_for({'X-Real-IP':'not-an-ip'})=='127.0.0.1'
+    assert ip_for({})=='127.0.0.1'

@@ -71,6 +71,8 @@ async def proxy_request(request: Request, settings: GatewaySettings):
     )
     headers = filtered_headers(request.headers.raw, incoming=True)
     headers.append((b"x-request-id", request.state.request_id.encode("ascii")))
+    if request.client and request.client.host:
+        headers.append((b"x-real-ip", request.client.host.encode("ascii")))
     timeout = settings.timeout()
     if ("review" in settings.enabled_domains and request.method == "POST"
             and request_path.rstrip("/") == "/reviews/sentiment/demo"):

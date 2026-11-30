@@ -567,6 +567,20 @@ services:
     networks:
       backend: null
     image: cinema-identity:local
+  identity-redis:
+    healthcheck:
+      interval: 3s
+      retries: 20
+      test:
+      - CMD
+      - redis-cli
+      - ping
+      timeout: 3s
+    image: redis:7-alpine
+    networks:
+      backend: null
+    environment: {}
+    restart: 'no'
   identity-service:
     build:
       context: .
@@ -575,10 +589,14 @@ services:
       identity-migrate:
         condition: service_completed_successfully
         required: true
+      identity-redis:
+        condition: service_healthy
+        required: true
     environment:
       IDENTITY_ACCESS_MINUTES: ${IDENTITY_ACCESS_MINUTES:-15}
       IDENTITY_CURRENT_KID: ${IDENTITY_CURRENT_KID}
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_owner:${IDENTITY_DB_PASSWORD}@identity-db:5432/cinema_identity
+      IDENTITY_REDIS_URL: ${IDENTITY_REDIS_URL:-redis://identity-redis:6379/0}
       IDENTITY_REFRESH_COOKIE_PATH: ${IDENTITY_REFRESH_COOKIE_PATH:-/api/auth}
       IDENTITY_REFRESH_COOKIE_SECURE: ${IDENTITY_REFRESH_COOKIE_SECURE:-true}
       IDENTITY_REFRESH_DAYS: ${IDENTITY_REFRESH_DAYS:-7}

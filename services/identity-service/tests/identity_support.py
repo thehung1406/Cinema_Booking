@@ -55,6 +55,50 @@ def roles_with_permission(db, code):
     return set(db.scalars(grants))
 
 
+class FakeRedis:
+    def __init__(self, *, fail=False):
+        self.fail = fail
+        self.counts: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
+
+    def _guard(self):
+        if self.fail:
+            raise RuntimeError("redis unavailable")
+
+    def ping(self):
+        self._guard()
+        return True
+
+    def get(self, key: str):
+        self._guard()
+        value = self.counts.get(key)
+        return str(value) if value is not None else None
+
+    def ttl(self, key: str):
+        self._guard()
+        return self.ttls.get(key, -2)
+
+    def eval(self, script: str, numkeys: int, key: str, window: int):
+        self._guard()
+        assert numkeys == 1
+        n = self.counts.get(key, 0) + 1
+        self.counts[key] = n
+        if n == 1 or self.ttls.get(key, -1) < 0:
+            self.ttls[key] = int(window)
+        return [n, self.ttls[key]]
+
+    def delete(self, key: str):
+        self._guard()
+        self.counts.pop(key, None)
+        self.ttls.pop(key, None)
+        return 1
+
+
+@pytest.fixture
+def identity_cache():
+    return FakeRedis()
+
+
 @pytest.fixture
 def identity_settings():
     return Settings(
@@ -67,7 +111,7 @@ def identity_settings():
 
 
 @pytest.fixture
-def identity_client(identity_store, identity_settings):
+def identity_client(identity_store, identity_settings, identity_cache):
     with Session(identity_store) as db:
         db.add_all([Role(id=1, code="USER", name="User"), Role(id=2, code="ADMIN", name="Admin"),
                     Role(id=3, code="STAFF", name="Staff")])
@@ -85,7 +129,7 @@ def identity_client(identity_store, identity_settings):
         db.add(User(username="admin", email="admin@example.com", full_name="Admin", role_id=2,
                     password=passwords.hash("Strong-test-password")))
         db.commit()
-    with TestClient(create_app(identity_settings, engine=identity_store)) as client:
+    with TestClient(create_app(identity_settings, engine=identity_store, cache=identity_cache)) as client:
         yield client
 
 

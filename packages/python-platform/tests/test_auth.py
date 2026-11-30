@@ -117,3 +117,22 @@ def test_require_service_caller_fastapi_dependency_maps_status_codes_and_dynamic
         assert ok.status_code == 200 and ok.json() == {"caller": "booking"}
         state["hashes"] = {}
         assert client.get("/profiles", headers={"X-Service-Key": booking_key}).status_code == 503
+
+
+def test_extract_client_ip_normalizes_real_ip_and_rejects_invalid_values():
+    from types import SimpleNamespace
+    from cinema_platform.auth import extract_client_ip
+
+    def req(real_ip=None, peer="172.18.0.2"):
+        headers = {"x-real-ip": real_ip} if real_ip is not None else {}
+        client = SimpleNamespace(host=peer) if peer is not None else None
+        return SimpleNamespace(headers=headers, client=client)
+
+    assert extract_client_ip(req("203.0.113.42")) == "203.0.113.42"
+    assert extract_client_ip(req("::ffff:203.0.113.42")) == "203.0.113.42"
+    assert extract_client_ip(req("2001:0db8::0001")) == "2001:db8::1"
+    assert extract_client_ip(req("not-an-ip", peer="198.51.100.7")) == "198.51.100.7"
+    assert extract_client_ip(req(None, peer="testclient"), require_valid_ip=True) == "127.0.0.1"
+    assert extract_client_ip(req(None, peer="testclient"), require_valid_ip=False) == "testclient"
+    assert extract_client_ip(req(None, peer=None), require_valid_ip=True) == "127.0.0.1"
+    assert extract_client_ip(req(None, peer=None), require_valid_ip=False, fallback="unknown") == "unknown"

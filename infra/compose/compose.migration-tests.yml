@@ -117,6 +117,13 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  identity-redis-test:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
   rabbitmq-test:
     image: rabbitmq:4.1-management
     volumes:
@@ -218,6 +225,7 @@ services:
       CATALOG_SERVICE_KEY: isolated-catalog-service-key-32-characters-test-only
       CATALOG_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_test:identity-test-only@identity-db-test:5432/cinema_identity_test
+      IDENTITY_REDIS_URL: redis://identity-redis-test:6379/0
       IDENTITY_SERVICE_KEY: isolated-identity-service-key-32-characters-test-only
       IDENTITY_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","identity":"8431669ce9f7f2e468b50d039328b73b2ecb39127ee08c05801c948e19a3c102","notification":"23087bd0d41510a4ac07fada8e182d632e3106213b58cc1854b6700536b11e19","payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       IDENTITY_CURRENT_KID: test-key
@@ -244,6 +252,8 @@ services:
       catalog-db-test:
         condition: service_healthy
       identity-db-test:
+        condition: service_healthy
+      identity-redis-test:
         condition: service_healthy
       review-db-test:
         condition: service_healthy
