@@ -9,7 +9,7 @@ from identity_service.config import Settings
 from identity_service.main import create_app
 from identity_service.models import User, LoginSession, utcnow
 from identity_service.tokens import digest, mint
-from identity_support import register, login, login_with_cookie, bearer
+from identity_support import FakeRedis, register, login, login_with_cookie, bearer
 
 
 def test_register_login_public_payload_cannot_choose_role_or_leak_hash(identity_client, identity_store):
@@ -111,7 +111,7 @@ def test_refresh_cookie_defaults_and_missing_or_oversized_cookie(identity_client
         current_kid="test-key",
         signing_keys={"test-key": "isolated-signing-key-32-characters-test-only"},
     )
-    with TestClient(create_app(prod_settings, engine=identity_store), base_url="https://testserver") as secure_client:
+    with TestClient(create_app(prod_settings, engine=identity_store, cache=FakeRedis()), base_url="https://testserver") as secure_client:
         login_resp = secure_client.post("/auth/login", data={"username": "customer", "password": "Strong-test-password"})
         assert login_resp.status_code == 200
         cookie_header = login_resp.headers["set-cookie"].lower()
@@ -292,3 +292,221 @@ def test_session_deadline_and_legacy_jwt_rejected(identity_client, identity_stor
     legacy = jwt.encode(dict(sub="1", type="access", exp=utcnow()+timedelta(minutes=15)),
         identity_settings.signing_keys["test-key"], algorithm="HS256")
     assert identity_client.get("/auth/me", headers={"Authorization": "Bearer " + legacy}).status_code == 401
+
+
+def test_login_rate_limits_by_username_and_ip_and_fails_closed_on_redis_error(identity_client, identity_cache):
+    register(identity_client)
+
+    for _ in range(5):
+        resp = identity_client.post(
+            "/auth/login",
+            data={"username": "customer", "password": "wrong-password"},
+            headers={"X-Real-IP": "203.0.113.10"},
+        )
+        assert resp.status_code == 401
+
+    blocked = identity_client.post(
+        "/auth/login",
+        data={"username": "customer", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.11"},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) > 0
+
+    # Independent IP quota across unknown usernames hits 429 on attempt 21.
+    for i in range(20):
+        resp = identity_client.post(
+            "/auth/login",
+            data={"username": f"nobody-{i}", "password": "wrong-password"},
+            headers={"X-Real-IP": "203.0.113.50"},
+        )
+        assert resp.status_code == 401
+    ip_blocked = identity_client.post(
+        "/auth/login",
+        data={"username": "admin", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.50"},
+    )
+    assert ip_blocked.status_code == 429
+    # Another IP can still log in as admin.
+    ok = identity_client.post(
+        "/auth/login",
+        data={"username": "admin", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.51"},
+    )
+    assert ok.status_code == 200
+
+    # Redis outage fails closed on /auth/login and /health/ready, while /auth/me still works.
+    identity_cache.fail = True
+    assert identity_client.get("/health/ready").status_code == 503
+    assert identity_client.post(
+        "/auth/login",
+        data={"username": "admin", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.52"},
+    ).status_code == 503
+    assert identity_client.get("/auth/me", headers=bearer(ok.json())).status_code == 200
+    identity_cache.fail = False
+
+
+def test_login_runs_dummy_bcrypt_and_defers_for_update_lock_until_after_verify(
+    identity_client, identity_store, monkeypatch
+):
+    from sqlalchemy import event
+    from identity_service import tokens
+
+    user = register(identity_client)
+    admin = bearer(login(identity_client, "admin"))
+
+    verify_calls = []
+    real_verify = tokens.passwords.verify
+
+    def spy_verify(secret, hash_value):
+        verify_calls.append(hash_value)
+        return real_verify(secret, hash_value)
+
+    monkeypatch.setattr(tokens.passwords, "verify", spy_verify)
+
+    # Unknown user and oversized password both execute dummy bcrypt.
+    assert identity_client.post(
+        "/auth/login",
+        data={"username": "missing-user", "password": "wrong-password"},
+        headers={"X-Real-IP": "203.0.113.60"},
+    ).status_code == 401
+    assert identity_client.post(
+        "/auth/login",
+        data={"username": "customer", "password": "x" * 80},
+        headers={"X-Real-IP": "203.0.113.61"},
+    ).status_code == 401
+    assert verify_calls == [tokens.DUMMY_PASSWORD_HASH, tokens.DUMMY_PASSWORD_HASH]
+
+    # Track SQL statements around bcrypt verification on a valid login.
+    statements_before_verify = []
+    statements_after_verify = []
+    seen_verify = False
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        if "FROM users" in statement:
+            (statements_after_verify if seen_verify else statements_before_verify).append(statement)
+
+    def lock_checked_verify(secret, hash_value):
+        nonlocal seen_verify
+        seen_verify = True
+        return real_verify(secret, hash_value)
+
+    event.listen(identity_store, "before_cursor_execute", before_cursor_execute)
+    monkeypatch.setattr(tokens.passwords, "verify", lock_checked_verify)
+    try:
+        resp = identity_client.post(
+            "/auth/login",
+            data={"username": "customer", "password": "Strong-test-password"},
+            headers={"X-Real-IP": "203.0.113.62"},
+        )
+        assert resp.status_code == 200
+    finally:
+        event.remove(identity_store, "before_cursor_execute", before_cursor_execute)
+
+    assert statements_before_verify and all("FOR UPDATE" not in s for s in statements_before_verify)
+    assert any("FOR UPDATE" in s for s in statements_after_verify)
+
+    # TOCTOU: if account is locked while bcrypt runs, deferred lock re-checks is_active and rejects login.
+    def lock_account_during_verify(secret, hash_value):
+        result = real_verify(secret, hash_value)
+        with Session(identity_store) as side_db:
+            row = side_db.get(User, user["id"])
+            row.is_active = False
+            side_db.commit()
+        return result
+
+    monkeypatch.setattr(tokens.passwords, "verify", lock_account_during_verify)
+    raced = identity_client.post(
+        "/auth/login",
+        data={"username": "customer", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.63"},
+    )
+    assert raced.status_code == 401
+    # Locked account still executes dummy bcrypt on subsequent login attempts.
+    verify_calls.clear()
+    monkeypatch.setattr(tokens.passwords, "verify", spy_verify)
+    assert identity_client.post(
+        "/auth/login",
+        data={"username": "customer", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.64"},
+    ).status_code == 401
+    assert verify_calls == [tokens.DUMMY_PASSWORD_HASH]
+    assert identity_client.put(
+        f'/admin/employees/{user["id"]}/status', headers=admin, json={"is_active": True}
+    ).status_code == 200
+
+
+def test_users_manage_only_cannot_modify_or_lock_privileged_accounts(identity_client):
+    admin = bearer(login(identity_client, "admin"))
+    hr_manager = register(identity_client, "hr_manager")
+    peer_manager = register(identity_client, "peer_manager")
+    regular_user = register(identity_client, "regular_user")
+
+    # Role 3 (STAFF) gets ONLY users.manage (permission id 1), NOT roles.manage (id 2).
+    assert identity_client.put(
+        "/access-control/roles/3/permissions", headers=admin, json={"permission_ids": [1]}
+    ).status_code == 200
+    assert identity_client.put(
+        f'/access-control/users/{hr_manager["id"]}/role', headers=admin, json={"role_id": 3}
+    ).status_code == 200
+    assert identity_client.put(
+        f'/access-control/users/{peer_manager["id"]}/role', headers=admin, json={"role_id": 3}
+    ).status_code == 200
+
+    hr_headers = bearer(login(identity_client, "hr_manager"))
+
+    # Can edit and lock a non-privileged account.
+    assert identity_client.put(
+        f'/admin/employees/{regular_user["id"]}',
+        headers=hr_headers,
+        json={"email": "regular.updated@example.com", "full_name": "Updated", "phone": None},
+    ).status_code == 200
+    assert identity_client.put(
+        f'/admin/employees/{regular_user["id"]}/status',
+        headers=hr_headers,
+        json={"is_active": False},
+    ).status_code == 200
+
+    # Cannot edit or lock ADMIN (has roles.manage & users.manage).
+    assert identity_client.put(
+        "/admin/employees/1",
+        headers=hr_headers,
+        json={"email": "hijack@example.com", "full_name": "Hijacked", "phone": None},
+    ).status_code == 403
+    assert identity_client.put(
+        "/admin/employees/1/status",
+        headers=hr_headers,
+        json={"is_active": False},
+    ).status_code == 403
+
+    # Cannot edit or lock another employee who has users.manage.
+    assert identity_client.put(
+        f'/admin/employees/{peer_manager["id"]}',
+        headers=hr_headers,
+        json={"email": "peer.hijack@example.com", "full_name": "Peer", "phone": None},
+    ).status_code == 403
+    assert identity_client.put(
+        f'/admin/employees/{peer_manager["id"]}/status',
+        headers=hr_headers,
+        json={"is_active": False},
+    ).status_code == 403
+
+    # Self-lock still returns 409.
+    assert identity_client.put(
+        f'/admin/employees/{hr_manager["id"]}/status',
+        headers=hr_headers,
+        json={"is_active": False},
+    ).status_code == 409
+
+    # Admin with roles.manage can still edit and lock hr_manager.
+    assert identity_client.put(
+        f'/admin/employees/{hr_manager["id"]}',
+        headers=admin,
+        json={"email": "hr.updated@example.com", "full_name": "HR", "phone": None},
+    ).status_code == 200
+    assert identity_client.put(
+        f'/admin/employees/{hr_manager["id"]}/status',
+        headers=admin,
+        json={"is_active": False},
+    ).status_code == 200

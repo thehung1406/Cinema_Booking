@@ -18,7 +18,7 @@ for owner in ["booking", "payment", "identity", "notification"]:
 from payment_support import booking_store, ready, payment_store
 from test_saga import pair, signed, deliver, event_from
 from test_booking import request as booking_request
-from identity_support import identity_client, identity_schema, identity_settings, identity_store
+from identity_support import identity_cache, identity_client, identity_schema, identity_settings, identity_store
 from notification_test_support import store
 from cinema_platform.auth import AuthClient
 from notification_service.delivery import receive

@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from cinema_platform.auth import require_service_caller
+from cinema_platform.auth import extract_client_ip, require_service_caller
 from cinema_platform.events import ReplayAudit
 
 from ..dependencies import (
@@ -96,7 +96,7 @@ def create_router(app, engine, settings):
             "vnp_ExpireDate": min(
                 fact.deadline.astimezone(stamp.tzinfo), stamp + timedelta(minutes=10)
             ).strftime("%Y%m%d%H%M%S"),
-            "vnp_IpAddr": request.client.host if request.client else "127.0.0.1",
+            "vnp_IpAddr": extract_client_ip(request, require_valid_ip=True),
         }
         encoded = "&".join(
             f"{k}={urllib.parse.quote_plus(str(v))}" for k, v in sorted(params.items())

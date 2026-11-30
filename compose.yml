@@ -15,6 +15,7 @@ services:
         "payment": "http://payment-service:8088", "reporting": "http://reporting-service:8089"}'
       GATEWAY_REQUIRED_DOMAINS: '["identity","booking","payment","reporting"]'
       GATEWAY_LEGACY_ENABLED: 'false'
+      FORWARDED_ALLOW_IPS: ${WEB_PROXY_IPV4:-172.31.248.2}
     healthcheck:
       interval: 10s
       retries: 3
@@ -28,6 +29,7 @@ services:
       timeout: 8s
     networks:
       backend: null
+      web-edge: null
     ports:
     - host_ip: 127.0.0.1
       mode: ingress
@@ -567,6 +569,20 @@ services:
     networks:
       backend: null
     image: cinema-identity:local
+  identity-redis:
+    healthcheck:
+      interval: 3s
+      retries: 20
+      test:
+      - CMD
+      - redis-cli
+      - ping
+      timeout: 3s
+    image: redis:7-alpine
+    networks:
+      backend: null
+    environment: {}
+    restart: 'no'
   identity-service:
     build:
       context: .
@@ -575,10 +591,14 @@ services:
       identity-migrate:
         condition: service_completed_successfully
         required: true
+      identity-redis:
+        condition: service_healthy
+        required: true
     environment:
       IDENTITY_ACCESS_MINUTES: ${IDENTITY_ACCESS_MINUTES:-15}
       IDENTITY_CURRENT_KID: ${IDENTITY_CURRENT_KID}
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_owner:${IDENTITY_DB_PASSWORD}@identity-db:5432/cinema_identity
+      IDENTITY_REDIS_URL: ${IDENTITY_REDIS_URL:-redis://identity-redis:6379/0}
       IDENTITY_REFRESH_COOKIE_PATH: ${IDENTITY_REFRESH_COOKIE_PATH:-/api/auth}
       IDENTITY_REFRESH_COOKIE_SECURE: ${IDENTITY_REFRESH_COOKIE_SECURE:-true}
       IDENTITY_REFRESH_DAYS: ${IDENTITY_REFRESH_DAYS:-7}
@@ -1217,11 +1237,18 @@ services:
       gateway:
         condition: service_healthy
     networks:
-    - backend
+      web-edge:
+        ipv4_address: ${WEB_PROXY_IPV4:-172.31.248.2}
     restart: 'no'
 networks:
   backend:
     driver: bridge
+  web-edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${WEB_EDGE_SUBNET:-172.31.248.0/28}
+          ip_range: ${WEB_EDGE_DYNAMIC_RANGE:-172.31.248.8/29}
 volumes:
   aidata:
   bookingdata:

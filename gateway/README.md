@@ -17,6 +17,8 @@ python scripts/dev/audit_runtime.py
 
 Web dùng `VITE_API_BASE_URL=/api`; Nginx hoặc Vite proxy chuyển đến gateway. Sau chuyển owner không đổi proxy về Backend cũ để rollback; giữ writer fences, sửa theo runbook owner.
 
+Trong Docker Compose, Gateway chỉ tin header chuyển tiếp từ IP Nginx trên mạng `web-edge`. Nginx gán `X-Forwarded-For` bằng IP của kết nối đến. Nếu subnet mặc định trùng mạng hiện có, cấu hình cả `WEB_EDGE_SUBNET`, `WEB_EDGE_DYNAMIC_RANGE` và `WEB_PROXY_IPV4`. IP Nginx phải nằm trong subnet và ngoài dải cấp phát động.
+
 Phát triển gateway bằng Python 3.11: `python -m pip install -r gateway/requirements-dev.txt`, cấu hình fixed origins đến các API local và tắt legacy, rồi `python -m uvicorn gateway.app.main:app --host 127.0.0.1 --port 8080 --no-proxy-headers --no-access-log`. File `.env.example` của gateway giữ default tương thích test lịch sử; cấu hình runtime cuối được khai báo rõ ở root Compose.
 
 Kiểm tra host: `python -m pytest gateway/tests -q`. Kiểm tra PostgreSQL/RabbitMQ và contracts dùng project `cinema-migration-tests` trong README root. Regression hiện không chấp nhận lỗi được miễn trừ. Browser tests intercept fixture; smoke trước/sau cutover gọi API thật được ghi riêng ở [M10](../docs/migration/reporting-phase.md).

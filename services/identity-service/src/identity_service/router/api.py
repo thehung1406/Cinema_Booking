@@ -1,6 +1,6 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from fastapi import Cookie, Depends, Header, HTTPException, Query, Response
+from fastapi import Cookie, Depends, Header, HTTPException, Query, Request, Response
 
 from fastapi.security import OAuth2PasswordRequestForm
 
@@ -12,9 +12,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from sqlalchemy.orm import Session
 
-from cinema_platform.auth import Principal, require_service_caller
+from cinema_platform.auth import Principal, extract_client_ip, require_service_caller
 
 from ..models import User, Role, Permission, RolePermission, LoginSession, utcnow
+
+from ..rate_limit import LoginRateLimiter
 
 from ..schemas import (
     RegisterRequest,
@@ -67,6 +69,7 @@ MANAGEMENT = {
     "reports.view",
     "payments.reconcile",
 }
+PRIVILEGED_ACCOUNT_PERMISSIONS = frozenset({"users.manage", "roles.manage"})
 
 
 def profile(user):
@@ -95,8 +98,15 @@ def permissions(db, user):
     )
 
 
-def create_router(app, engine, settings, logger):
+def create_router(app, engine, settings, logger, cache=None):
     router = APIRouter()
+    limiter = LoginRateLimiter(
+        cache,
+        window_seconds=settings.login_rate_window_seconds,
+        max_per_user=settings.login_max_attempts_per_user,
+        max_per_ip=settings.login_max_attempts_per_ip,
+        logger=logger,
+    )
 
     def database():
         with Session(engine) as db:
@@ -156,7 +166,11 @@ def create_router(app, engine, settings, logger):
         try:
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1 FROM login_sessions LIMIT 0"))
-        except SQLAlchemyError:
+            if cache is not None or settings.writes_enabled:
+                if cache is None:
+                    raise RuntimeError("Identity rate-limit store is not configured")
+                cache.ping()
+        except Exception:
             return JSONResponse(
                 {"status": "not_ready", "service": "identity"}, status_code=503
             )
@@ -240,23 +254,37 @@ def create_router(app, engine, settings, logger):
 
     @router.post("/auth/login", dependencies=[Depends(writes)])
     def login(
+        request: Request,
         response: Response,
         form: OAuth2PasswordRequestForm = Depends(),
         db=Depends(database),
     ):
-        user = db.scalar(
-            select(User).where(User.username == form.username).with_for_update(of=User)
-        )
-        if not user or not user.is_active or len(form.password.encode()) > 72:
-            raise HTTPException(401, "Invalid username or password")
+        client_ip = extract_client_ip(request, require_valid_ip=False, fallback="unknown")
+        reservation = limiter.reserve(client_ip, form.username)
+        outcome = "aborted"
         try:
-            valid = tokens.passwords.verify(form.password, user.password)
-        except (ValueError, TypeError):
-            valid = False
-        if not valid:
-            raise HTTPException(401, "Invalid username or password")
-        access, refresh, max_age = tokens.login(db, settings, user)
-        commit(db)
+            user = db.scalar(select(User).where(User.username == form.username))
+            user_id = user.id if (user and user.is_active) else None
+            candidate_hash = user.password if user_id is not None else None
+            # Release the read transaction before bcrypt.
+            db.rollback()
+            if not tokens.verify_password(form.password, candidate_hash):
+                outcome = "failure"
+                raise HTTPException(401, "Invalid username or password")
+            locked = db.scalar(
+                select(User)
+                .where(User.id == user_id)
+                .with_for_update(of=User)
+                .execution_options(populate_existing=True)
+            )
+            if not locked or not locked.is_active:
+                outcome = "failure"
+                raise HTTPException(401, "Invalid username or password")
+            access, refresh, max_age = tokens.login(db, settings, locked)
+            commit(db)
+            outcome = "success"
+        finally:
+            limiter.finish(client_ip, form.username, reservation, outcome=outcome)
         set_refresh_cookie(response, settings, refresh, max_age)
         return {"access_token": access, "token_type": "bearer"}
 
@@ -354,6 +382,15 @@ def create_router(app, engine, settings, logger):
         commit(db)
         return employee(row)
 
+    def require_target_manage_authority(db, actor, target):
+        if (
+            PRIVILEGED_ACCOUNT_PERMISSIONS.intersection(permissions(db, target))
+            and "roles.manage" not in permissions(db, actor)
+        ):
+            raise HTTPException(
+                403, "Bạn cần quyền quản lý vai trò để thay đổi tài khoản quản trị"
+            )
+
     @router.put("/admin/employees/{user_id}", dependencies=[Depends(writes)])
     def update_employee(
         user_id: int,
@@ -362,6 +399,7 @@ def create_router(app, engine, settings, logger):
         db=Depends(database),
     ):
         row = get_user(db, user_id)
+        require_target_manage_authority(db, user, row)
         for key, value in body.model_dump().items():
             setattr(row, key, value)
         commit(db)
@@ -377,6 +415,7 @@ def create_router(app, engine, settings, logger):
         row = get_user(db, user_id)
         if row.id == user.id and not body.is_active:
             raise HTTPException(409, "Không thể tự khóa tài khoản đang đăng nhập")
+        require_target_manage_authority(db, user, row)
         row.is_active = body.is_active
         if not body.is_active:
             db.execute(

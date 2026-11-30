@@ -7,7 +7,7 @@ from identity_service.bootstrap import initialize, PERMISSIONS
 from identity_service.models import Permission, Role, RolePermission, User
 from identity_service.main import create_app
 from identity_service.tokens import passwords
-from identity_support import roles_with_permission
+from identity_support import FakeRedis, roles_with_permission
 
 BODY = dict(
     username="first-admin",
@@ -40,7 +40,7 @@ def test_fresh_bootstrap_login_rbac_and_register_without_legacy(
         assert roles_with_permission(db, "bookings.manage") == {"MANAGER", "ADMIN"}
         assert roles_with_permission(db, "payments.reconcile") == {"ADMIN"}
         original_hash = user.password
-    with TestClient(create_app(identity_settings, engine=identity_schema)) as client:
+    with TestClient(create_app(identity_settings, engine=identity_schema, cache=FakeRedis())) as client:
         pair = client.post(
             "/auth/login",
             data={"username": BODY["username"], "password": BODY["password"]},

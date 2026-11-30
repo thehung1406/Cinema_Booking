@@ -9,6 +9,19 @@ from sqlalchemy import select
 from .models import User, LoginSession, utcnow
 
 passwords = CryptContext(schemes=["bcrypt"], deprecated="auto")
+DUMMY_PASSWORD_HASH = passwords.hash("cinema-dummy-timing-guard-not-a-real-password")
+
+
+def verify_password(plain: str, hashed: str | None) -> bool:
+    """Always run one bcrypt verification so missing/locked/oversized attempts match real timing."""
+    if not hashed or len(plain.encode("utf-8")) > 72:
+        passwords.verify("cinema-timing-dummy", DUMMY_PASSWORD_HASH)
+        return False
+    try:
+        return bool(passwords.verify(plain, hashed))
+    except (ValueError, TypeError):
+        passwords.verify("cinema-timing-dummy", DUMMY_PASSWORD_HASH)
+        return False
 
 
 def digest(token):

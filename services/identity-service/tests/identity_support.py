@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from identity_service.config import Settings
 from identity_service.main import create_app
 from identity_service.models import Base, Role, Permission, RolePermission, User
+from identity_service.rate_limit import FINISH_SCRIPT, RESERVE_SCRIPT
 from identity_service.tokens import passwords
 
 
@@ -55,6 +56,59 @@ def roles_with_permission(db, code):
     return set(db.scalars(grants))
 
 
+class FakeRedis:
+    def __init__(self, *, fail=False):
+        self.fail = fail
+        self.counts: dict[str, int] = {}
+        self.ttls: dict[str, int] = {}
+        self.pending: dict[str, set[str]] = {}
+
+    def _guard(self):
+        if self.fail:
+            raise RuntimeError("redis unavailable")
+
+    def ping(self):
+        self._guard()
+        return True
+
+    def eval(self, script, numkeys, ip, user, pending_ip, pending_user, *args):
+        self._guard()
+        assert numkeys == 4
+        buckets = [(ip, pending_ip), (user, pending_user)]
+        if script == RESERVE_SCRIPT:
+            max_ip, max_user, window, reservation = args
+            retry_after = 0
+            for (key, pending), limit in zip(buckets, (max_ip, max_user)):
+                failures = self.counts.get(key, 0)
+                if failures >= limit:
+                    retry_after = max(retry_after, self.ttls[key])
+                elif failures + len(self.pending.get(pending, ())) >= limit:
+                    retry_after = max(retry_after, 1)
+            if not retry_after:
+                for _, pending in buckets:
+                    self.pending.setdefault(pending, set()).add(reservation)
+            return retry_after
+
+        assert script == FINISH_SCRIPT
+        reservation, outcome, window = args
+        for key, pending in buckets:
+            active = self.pending.get(pending, set())
+            if reservation not in active:
+                continue
+            active.remove(reservation)
+            if outcome == "failure":
+                self.counts[key] = self.counts.get(key, 0) + 1
+                self.ttls.setdefault(key, window)
+            elif outcome == "success" and key == user:
+                self.counts.pop(key, None)
+                self.ttls.pop(key, None)
+
+
+@pytest.fixture
+def identity_cache():
+    return FakeRedis()
+
+
 @pytest.fixture
 def identity_settings():
     return Settings(
@@ -67,7 +121,7 @@ def identity_settings():
 
 
 @pytest.fixture
-def identity_client(identity_store, identity_settings):
+def identity_client(identity_store, identity_settings, identity_cache):
     with Session(identity_store) as db:
         db.add_all([Role(id=1, code="USER", name="User"), Role(id=2, code="ADMIN", name="Admin"),
                     Role(id=3, code="STAFF", name="Staff")])
@@ -85,7 +139,7 @@ def identity_client(identity_store, identity_settings):
         db.add(User(username="admin", email="admin@example.com", full_name="Admin", role_id=2,
                     password=passwords.hash("Strong-test-password")))
         db.commit()
-    with TestClient(create_app(identity_settings, engine=identity_store)) as client:
+    with TestClient(create_app(identity_settings, engine=identity_store, cache=identity_cache)) as client:
         yield client
 
 

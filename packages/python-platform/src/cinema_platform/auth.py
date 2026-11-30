@@ -3,6 +3,7 @@
 from collections.abc import Callable, Collection, Mapping
 import hashlib
 import hmac
+import ipaddress
 import json
 import re
 from typing import Annotated
@@ -52,6 +53,31 @@ class AuthError(Exception):
 
 def hash_service_key(raw_key: str) -> str:
     return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def _normalize_ip(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        addr = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+    return str(addr.ipv4_mapped) if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped else str(addr)
+
+
+def extract_client_ip(
+    request, *, require_valid_ip: bool = False, fallback: str = "127.0.0.1"
+) -> str:
+    forwarded = _normalize_ip(request.headers.get("x-real-ip"))
+    if forwarded is not None:
+        return forwarded
+    peer = request.client.host if request.client and request.client.host else None
+    normalized_peer = _normalize_ip(peer)
+    if normalized_peer is not None:
+        return normalized_peer
+    if not require_valid_ip and peer:
+        return peer
+    return fallback
 
 
 def verify_service_caller(

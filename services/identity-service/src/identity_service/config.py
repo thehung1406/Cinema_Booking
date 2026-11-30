@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     refresh_days: int = Field(default=7, ge=1, le=30)
     refresh_cookie_secure: bool = True
     refresh_cookie_path: str = "/api/auth"
+    redis_url: str = ""
+    login_rate_window_seconds: int = Field(default=900, ge=60, le=3600)
+    login_max_attempts_per_user: int = Field(default=5, ge=1, le=100)
+    login_max_attempts_per_ip: int = Field(default=20, ge=1, le=500)
     read_origin: str = "http://fastapi:8000"
     model_config = SettingsConfigDict(env_prefix="IDENTITY_", extra="ignore", hide_input_in_errors=True)
 

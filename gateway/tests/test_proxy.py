@@ -76,17 +76,20 @@ def test_client_cannot_spoof_identity_or_forwarded_context(upstream):
         "X-User-ID": "1", "X-Role": "ADMIN", "X-Permissions": "all",
         "X-Auth-User": "1", "X-Internal-Token": "secret", "X-Service-Key": "secret",
         "Forwarded": "host=evil.example", "X-Forwarded-For": "127.0.0.1",
+        "X-Real-IP": "198.51.100.99",
         "X-Request-ID": "fake", "Connection": "X-Drop-Me", "X-Drop-Me": "secret",
     }
     with gateway_client(upstream) as client:
         result = client.get("/api/auth/me", headers=headers)
     forwarded = result.json()["headers"]
     for key in headers:
-        if key != "X-Request-ID":
+        if key not in {"X-Request-ID", "X-Real-IP"}:
             assert key.lower() not in forwarded
     UUID(forwarded["x-request-id"])
     assert forwarded["x-request-id"] == result.headers["x-request-id"]
     assert forwarded["x-request-id"] != "fake"
+    assert forwarded["x-real-ip"] == "testclient"
+    assert forwarded["x-real-ip"] != "198.51.100.99"
 
 
 @pytest.mark.parametrize("status", [201, 204, 400, 401, 403, 404, 409, 422, 500])
