@@ -151,16 +151,24 @@
       "post": {
         "summary": "Refresh",
         "operationId": "refresh_auth_refresh_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RefreshRequest"
-              }
+        "parameters": [
+          {
+            "name": "refresh_token",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Refresh Token"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -923,22 +931,6 @@
           "permission_ids"
         ],
         "title": "PermissionAssignment"
-      },
-      "RefreshRequest": {
-        "properties": {
-          "refresh_token": {
-            "type": "string",
-            "maxLength": 8192,
-            "minLength": 1,
-            "title": "Refresh Token"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "refresh_token"
-        ],
-        "title": "RefreshRequest"
       },
       "RegisterRequest": {
         "properties": {

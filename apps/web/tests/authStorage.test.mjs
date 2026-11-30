@@ -6,6 +6,8 @@ import {
   getAccessToken,
   getCurrentUser,
   setSession,
+  updateAccessToken,
+  updateCurrentUser,
 } from '../src/services/authStorage.js';
 
 const createStorage = () => {
@@ -17,19 +19,20 @@ const createStorage = () => {
   };
 };
 
-test('setSession persists userInfo with access token and exposes current user', () => {
+test('setSession persists userInfo with access token and never stores refresh_token', () => {
   const storage = createStorage();
 
   setSession(
     {
       access_token: 'access-123',
-      refresh_token: 'refresh-123',
+      refresh_token: 'refresh-should-never-be-stored',
       token_type: 'bearer',
     },
     {
       id: 42,
       username: 'alice',
       full_name: 'Alice Tran',
+      refresh_token: 'also-ignored',
     },
     { storage, notify: false },
   );
@@ -40,7 +43,38 @@ test('setSession persists userInfo with access token and exposes current user', 
     username: 'alice',
     full_name: 'Alice Tran',
     access_token: 'access-123',
-    refresh_token: 'refresh-123',
+    token_type: 'bearer',
+  });
+  assert.equal('refresh_token' in getCurrentUser({ storage }), false);
+});
+
+test('updateAccessToken and updateCurrentUser update fields and strip legacy refresh_token', () => {
+  const storage = createStorage();
+  storage.setItem(
+    'userInfo',
+    JSON.stringify({
+      id: 42,
+      username: 'alice',
+      access_token: 'access-old',
+      refresh_token: 'legacy-refresh',
+      token_type: 'bearer',
+    }),
+  );
+
+  updateAccessToken('access-new', 'bearer', { storage, notify: false });
+  assert.deepEqual(getCurrentUser({ storage }), {
+    id: 42,
+    username: 'alice',
+    access_token: 'access-new',
+    token_type: 'bearer',
+  });
+
+  updateCurrentUser({ full_name: 'Alice Tran', refresh_token: 'ignored' }, { storage, notify: false });
+  assert.deepEqual(getCurrentUser({ storage }), {
+    id: 42,
+    username: 'alice',
+    full_name: 'Alice Tran',
+    access_token: 'access-new',
     token_type: 'bearer',
   });
 });

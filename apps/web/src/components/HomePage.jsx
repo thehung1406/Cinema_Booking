@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ArrowUpRight, LogOut, Menu, UserRound, X } from "lucide-react";
+import api from "../config/api";
 import { AUTH_SESSION_CHANGED_EVENT, clearSession, getAccessToken, getCurrentUser } from "../services/authStorage";
 import { Button } from "./ui/Primitives";
 
@@ -29,7 +30,11 @@ export default function HomePage() {
   const navigation = links.map(([to, label]) => <NavLink key={to} to={to} className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>{label}</NavLink>);
   const account = user ? <>
     <Link to="/user-info" className="account-link"><UserRound size={19} aria-hidden="true" /><span>{user.full_name || user.username}</span></Link>
-    <button aria-label="Đăng xuất" title="Đăng xuất" className="btn btn-icon" onClick={() => { clearSession(); navigate("/"); }}><LogOut size={18} aria-hidden="true" /></button>
+    <button aria-label="Đăng xuất" title="Đăng xuất" className="btn btn-icon" onClick={async () => {
+      try { await api.post("/auth/logout"); }
+      catch { /* Local sign-out remains available when the server cannot be reached. */ }
+      finally { clearSession(); navigate("/"); }
+    }}><LogOut size={18} aria-hidden="true" /></button>
   </> : <Link to="/login" className="account-link"><UserRound size={19} aria-hidden="true" /><span>Đăng nhập</span></Link>;
   const staffLinks = <>
     {["ADMIN", "MANAGER", "STAFF"].includes(user?.role) && <Link to="/admin" className="staff-link">Quản trị rạp chiếu <ArrowUpRight size={16} /></Link>}
