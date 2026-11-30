@@ -155,6 +155,7 @@ export default function AIAssistant() {
   const userId = loggedIn ? getCurrentUser()?.id : null;
   const [bookingDraft, setBookingDraft] = useState(() => readDraft(getCurrentUser()?.id));
   const bookingDraftRef = useRef(bookingDraft);
+  const pendingSeatHolds = useRef(new Map());
   const composer = useRef(null);
   const messageViewport = useRef(null);
   const historyScroll = useRef(null);
@@ -262,6 +263,13 @@ export default function AIAssistant() {
     setError('');
     updateBooking({ ...current, showtimeId: card.showtime_id, partySize: card.party_size ?? current?.partySize,
       command: seatNames.length ? seatNames : current?.command });
+    return true;
+  }
+
+  function consumeBookingCommand(command) {
+    const current = bookingDraftRef.current;
+    if (current?.command !== command || getCurrentUser()?.id !== userId) return false;
+    updateBooking({ ...current, command: undefined });
     return true;
   }
 
@@ -552,6 +560,7 @@ export default function AIAssistant() {
                 {chatNotice && <AssistantMessage message={{ answer: chatNotice }} />}
                 {busy && <p className="assistant-loading" role="status"><span aria-hidden="true" />{pendingQuestion ? 'Đang tìm thông tin…' : 'Đang xử lý…'}</p>}
                 {userId && bookingDraft && <ChatBooking key={`${userId}:${bookingDraft.showtimeId}`} draft={bookingDraft} userId={userId}
+                  consumeCommand={consumeBookingCommand} pendingSeatHolds={pendingSeatHolds.current}
                   onReservation={reservationId => updateBooking({ ...bookingDraftRef.current, reservationId })}
                   onDiscard={() => updateBooking(null)} />}
               </div>

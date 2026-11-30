@@ -24,14 +24,19 @@ RAG v3 đã chạy thêm BGE reranker pinned trên GPU và so sánh đủ năm c
 | --- | --- | --- |
 | Trích xuất nhu cầu, ngày/giờ, thể loại, số vé, ngân sách; thiếu thông tin thì hỏi lại | `services/ai-service/src/ai_service/{llm,chat,schemas,recommendations}.py` | `tests/ai/test_knowledge_and_planner.py`; `scripts/ai/smoke_chat.py` gọi Ollama thật với owner/DB/cache riêng |
 | Lọc suất theo ghế còn bán, giá từng vé và tổng nhóm trước phân trang | `services/booking-service/src/booking_service/{options,schemas/options}.py`, private router | `tests/ai/test_booking_options.py`; không dùng ghế BOOKED để tính phương án; không bảo đảm ghế liền nhau |
-| Thẻ suất chiếu và đường dẫn chọn ghế | `apps/web/src/components/AIAssistant.jsx` | `apps/web/tests/ai-flow.mjs`: mobile 375px, đúng URL và tiền nhóm |
+| Thẻ suất chiếu và đường dẫn chọn ghế | `apps/web/src/components/AIAssistant.jsx` | `apps/web/tests/ai-flow.mjs` kiểm tra URL và giá nhóm trên màn hình 375 px |
+| Giữ và nhả ghế, chọn đồ ăn, xác nhận tạo đơn trong chat | `apps/web/src/components/ChatBooking.jsx`, `services/ai-service/src/ai_service/{router/api,booking_tools}.py` | `apps/web/tests/chat-booking-flow.mjs` kiểm tra luồng giao diện với API giả lập. `services/ai-service/tests/test_chat_booking.py` kiểm tra Bearer token và `Idempotency-Key` khi chuyển tiếp |
 | Xác nhận/sửa nhãn cảm xúc, CAS/idempotency/audit, giữ điểm model | Review `service.py`, `router/api.py`, `models.py`, `worker.py`; `ReviewModeration.jsx` | `tests/ai/test_sentiment_decisions.py`; UI thử lỗi mạng rồi gửi lại đúng request ID |
 | Nguồn KB, checksum, phạm vi, provenance PDF theo trang | AI `models.py`, `schemas.py`, `rag.py`, `documents.py`; `scripts/ai/prepare_knowledge.py` | PDF thật đã tải và trích xuất; test scope/thu hồi duyệt; UI mở đúng `#page=N` |
 | BM25/dense/hybrid, tùy chọn reranker, màn hình xem truy xuất | AI `rag.py`, `router/api.py`; `pipelines/ml/serve_retrieval.py`; `AdminKnowledgeReports.jsx` | Dense E5 đã chạy thật; replay lưu từng source/điểm/page/latency; reranker chưa nạp weights |
 | Migration bổ sung giữ dữ liệu cũ | AI `002_knowledge_provenance.py`, Review `003_sentiment_decisions.py` | `tests/ai/test_owner_migrations.py` nâng schema cũ có dữ liệu trên PostgreSQL riêng |
 | Hợp đồng và gateway | `contracts/openapi/{ai,review}.v1.json`, schema owner, `gateway/app/routing.py` | Export bằng script hiện hành; không đổi source schema lịch sử |
 
-Trợ lý chỉ đọc dữ liệu và dẫn người dùng tới màn hình chọn ghế; chưa tự tạo đơn, giữ ghế hoặc thanh toán. Khi model không khả dụng, phần tra cứu xác định vẫn chạy hoặc báo thiếu dữ liệu; không tạo giá/suất từ câu trả lời của model.
+LLM hỗ trợ hiểu câu hỏi và trả lời dựa trên dữ liệu tra cứu. Khi model không khả dụng, phần tra cứu theo quy tắc vẫn chạy hoặc báo thiếu dữ liệu. Giá vé và suất chiếu lấy từ API nghiệp vụ.
+
+Khách có thể đặt vé ngay trong chat. Với suất đã xác định, lệnh có mã ghế như `ghế A5 A6` kích hoạt **Giữ ghế** ngay trên giao diện. Khách chọn ghế trên sơ đồ có thể bấm **Giữ ghế** để gửi cả nhóm. Khi Booking Service xác nhận, giao diện hiển thị ghế, giá vé, thời gian còn lại và hai lựa chọn. **Thanh toán** xác nhận tạo đơn chỉ gồm vé. **Chọn đồ ăn** mở thực đơn để khách chọn món, kiểm tra tổng tiền và bấm **Xác nhận đặt vé**. Cả hai luồng tạo đơn xong đều mở trang thanh toán.
+
+Giao diện gọi `POST /ai/booking/hold`, `/ai/booking/release` khi khách đổi hoặc hủy giữ ghế, và `/ai/booking/checkout` khi khách xác nhận tạo đơn. Các tuyến này có tiền tố `/api` qua gateway và cần bật `AI_WRITES_ENABLED`. AI Service xác thực phiên, lấy danh tính từ phiên và chuyển tiếp Bearer token của khách tới Booking Service. Booking Service kiểm tra tình trạng ghế, quyền sở hữu lượt giữ, thời hạn và giá. Yêu cầu checkout dùng `Idempotency-Key` để có thể thử lại cùng yêu cầu. Các thao tác ghi đặt vé do giao diện kích hoạt từ lệnh hoặc nút bấm của khách. LLM chỉ có công cụ tra cứu.
 
 ## Dữ liệu và công cụ cho nhóm
 
@@ -118,7 +123,15 @@ flowchart LR
   C -->|Thông tin còn thiếu| Q[Hỏi lại]
   C -->|Tra cứu dữ liệu động| B[Booking read API]
   B --> S[Sales snapshot và ghế còn bán]
-  S --> T[Thẻ suất và link chọn ghế]
+  S --> T[Thẻ suất chiếu]
+  T --> J[Giao diện đặt vé trong chat]
+  U -->|Gửi mã ghế hoặc bấm nút| J
+  J -->|Giữ hoặc nhả ghế bằng Bearer token| AIB["AI Service /ai/booking/hold và /release"]
+  AIB --> O[Booking Service]
+  O -->|Xác nhận giữ ghế| F[Thanh toán hoặc Chọn đồ ăn]
+  F -->|Khách bấm Thanh toán hoặc Xác nhận đặt vé| CO["AI Service /ai/booking/checkout"]
+  CO -->|Bearer token và Idempotency-Key| O
+  O -->|Trả mã đơn cho giao diện| PAY[Trang thanh toán]
   C -->|Câu hỏi tri thức| R[Retriever theo scope]
   P[Nguồn nội bộ, web, PDF] --> X[Extract và page provenance]
   X --> A[Nhóm duyệt phiên bản]
