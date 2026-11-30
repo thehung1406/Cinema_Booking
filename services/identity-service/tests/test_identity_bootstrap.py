@@ -38,6 +38,7 @@ def test_fresh_bootstrap_login_rbac_and_register_without_legacy(
             == PERMISSIONS
         )
         assert roles_with_permission(db, "bookings.manage") == {"MANAGER", "ADMIN"}
+        assert roles_with_permission(db, "payments.reconcile") == {"ADMIN"}
         original_hash = user.password
     with TestClient(create_app(identity_settings, engine=identity_schema)) as client:
         pair = client.post(

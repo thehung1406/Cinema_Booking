@@ -34,6 +34,8 @@ docker compose @identityCompose --profile migration run --rm identity-backfill
 
 Copy kiểm tra cả source fence và destination writer false, copy bốn bảng trong transaction, SHA256/count và high-water sequences; từ chối ghi đè target khác nguồn/target đã có phiên đăng nhập. Manifest không chứa password/profile. Source DB trigger chặn mọi INSERT/UPDATE/DELETE vào users/RBAC và đợi transaction writer cũ kết thúc khi freeze. Đừng khởi tạo user mới trước copy.
 
+Khi chuyển dữ liệu lịch sử sang runtime hiện tại, giữ DB đích ở `identity_001` cho đến khi copy và đối chiếu checksum xong. Sau đó chạy `alembic upgrade head` trên DB đích trước khi mở lại writer. Các revision cấp quyền mới cho dữ liệu đã chuyển tại bước nâng cấp này.
+
 4. Backup/restore target trước mở ghi: `./scripts/migration/backup-restore.ps1 -Container backend-identity-db-1`, lưu manifest riêng. Kiểm tra count/checksum copy và login bằng hash cũ trong DB test.
 5. Chuyển persistent ownership và cập nhật `.env.microservices` (không in nội dung secret):
 

@@ -50,10 +50,13 @@ REQUIRES_REVIEW. `provider_status=PAID` alone never means a ticket exists.
 Return carries `booking:null`; personal order details and ticket codes require
 the existing authenticated Booking endpoints. The UI renders only those codes.
 
-`GET /admin/payment-reconciliation` and audited POST `/{case_id}/retry` require
-`reports.view`. Lists include the booking/payment IDs, expected money and provider
-references. Retry preserves the same capture ID; it cannot issue an artificial
-provider result, close a money case or refund a customer.
+`GET /admin/payment-reconciliation` accepts `reports.view` or
+`payments.reconcile`. Lists include the booking/payment IDs, expected money and
+provider references. `POST /admin/payment-reconciliation/{case_id}/retry`
+requires `payments.reconcile`, preserves the same capture ID, and records the
+actor and reason. The retry queues delivery of an existing capture event.
+Signed provider callbacks supply provider results. Closing money cases and
+refunding customers require their respective workflows.
 
 Public RabbitMQ queues: `booking.payment.v1` (PaymentCaptured) and
 `payment.booking.v1` (CheckoutCreated, BookingExpired, PaymentBookingResult).

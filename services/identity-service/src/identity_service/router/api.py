@@ -44,6 +44,7 @@ MANAGEMENT = {
     "roles.manage",
     "knowledge.manage",
     "reports.view",
+    "payments.reconcile",
 }
 
 

@@ -17,7 +17,7 @@ const sections = [
   ["roles", "Phân quyền", "roles.manage", <Shield size={19} aria-hidden="true" />],
   ["documents", "Tài liệu chatbot", "knowledge.manage", <BookOpen size={19} aria-hidden="true" />],
   ["reports", "Báo cáo thống kê", "reports.view", <ChartColumn size={19} aria-hidden="true" />],
-  ["payment-reconciliation", "Đối soát thanh toán", "reports.view", <ChartColumn size={19} aria-hidden="true" />],
+  ["payment-reconciliation", "Đối soát thanh toán", ["reports.view", "payments.reconcile"], <ChartColumn size={19} aria-hidden="true" />],
 ];
 
 export default function AdminLayout() {
@@ -54,10 +54,14 @@ export default function AdminLayout() {
       window.removeEventListener("storage", sync);
     };
   }, []);
-  const allowed = sections.filter(([, , permission]) => session?.permissions.includes(permission));
+  function hasSectionAccess(required) {
+    const permissions = Array.isArray(required) ? required : [required];
+    return permissions.some(permission => session?.permissions.includes(permission));
+  }
+  const allowed = sections.filter(([, , required]) => hasSectionAccess(required));
   const firstPath = allowed[0]?.[0];
   const current = sections.find(([path]) => location.pathname.split("/")[2] === path);
-  const permitted = !current || session?.permissions.includes(current[2]);
+  const permitted = !current || hasSectionAccess(current[2]);
   useEffect(() => {
     if (session && !error && location.pathname.replace(/\/$/, "") === "/admin" && firstPath) {
       navigate(`/admin/${firstPath}`, { replace: true });

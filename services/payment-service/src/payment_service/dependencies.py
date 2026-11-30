@@ -22,10 +22,14 @@ async def get_optional_current_user(request:Request,authorization:str=Header(def
         if exc.status_code in {401,403}: return None
         raise
 
-def require_permission(permission):
+def require_permission(permission: str, *alternatives: str):
+    allowed = {permission, *alternatives}
+
     def check(user=Depends(get_current_user)):
-        if permission not in user.permissions: raise HTTPException(403,'Bạn không có quyền thực hiện chức năng này')
+        if allowed.isdisjoint(user.permissions):
+            raise HTTPException(403, 'Bạn không có quyền thực hiện chức năng này')
         return user
+
     return check
 
 def writes(request:Request):
