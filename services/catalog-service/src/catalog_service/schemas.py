@@ -1,8 +1,12 @@
 from datetime import date, time
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from typing import Annotated, Literal
 from uuid import UUID
+
+from cinema_platform.web_urls import validate_trailer_url, validate_web_url
+
+MediaUrl = Annotated[str, StringConstraints(strip_whitespace=False)]
 
 class AdminInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -14,12 +18,20 @@ class FilmWrite(AdminInput):
     end_date: date
     genre_ids: list[int] = Field(min_length=1, max_length=50)
     format_ids: list[int] = Field(min_length=1, max_length=50)
-    image: str | None = Field(default=None, max_length=255)
+    image: MediaUrl | None = Field(default=None, max_length=255)
     rating: str | None = Field(default=None, max_length=10)
     language: str | None = Field(default=None, max_length=50)
     subtitle: str | None = Field(default=None, max_length=50)
     description: str | None = Field(default=None, max_length=20000)
-    trailer: str | None = Field(default=None, max_length=255)
+    trailer: MediaUrl | None = Field(default=None, max_length=255)
+
+    @field_validator("image", "trailer")
+    @classmethod
+    def media_url(cls, value, info):
+        if value is None or not value.strip(" "):
+            return None
+        validate = validate_trailer_url if info.field_name == "trailer" else validate_web_url
+        return validate(value)
 
     @model_validator(mode="after")
     def date_range(self):
@@ -134,7 +146,7 @@ class FoodWrite(AdminInput):
 from pydantic import BaseModel as SQLModel
 from typing import Optional, List, Any
 from datetime import date
-from pydantic import field_validator
+
 
 
 class FilmRead(SQLModel):

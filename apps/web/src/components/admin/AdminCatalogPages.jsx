@@ -71,7 +71,7 @@ export function FilmsPage() {
       <MultiChoice label="Định dạng *" items={catalog.formats || []} value={value.format_ids} onChange={(ids) => setValue((old) => ({ ...old, format_ids: ids }))} />
       <h3 className="admin-section-title">Hình ảnh & trailer</h3>
       <Field label="Đường dẫn ảnh poster" maxLength={255} value={value.image} onChange={set("image")} />
-      <Field label="Đường dẫn trailer" maxLength={255} value={value.trailer} onChange={set("trailer")} />
+      <Field label="Đường dẫn trailer YouTube hoặc URL nhúng Vimeo" maxLength={255} value={value.trailer} onChange={set("trailer")} />
       {value.image && <div className="admin-media-preview"><Poster src={value.image} title={value.title} /><p className="text-sm text-gray-600">Xem trước poster</p></div>}
       <Field label="Nội dung phim" type="textarea" maxLength={20000} value={value.description} onChange={set("description")} />
     </>} />;
