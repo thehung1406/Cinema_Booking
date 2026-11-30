@@ -32,6 +32,8 @@ flowchart LR
 
 AI không được cấp database credential của owner khác. Web tiếp tục đặt vé qua các API nghiệp vụ sau khi người dùng mở link chọn ghế; LLM không gọi thao tác giữ ghế/thanh toán. Runtime sentiment vẫn tắt trong khi chưa có model được nghiệm thu trên review phim. Model ngân hàng được lưu trong research runs, chưa được promote vào worker.
 
+Trong `ai-service/llm.py`, lượt gọi LLM bị giới hạn đồng thời theo từng tiến trình bằng `BoundedSemaphore` có chờ timeout ngắn: Ollama local tối đa 2 slot (chờ tối đa `0.5s`), OpenAI tối đa 16 slot (chờ tối đa `1.5s`), không vượt quá thời gian còn lại của request. Vì giới hạn nằm trong bộ nhớ tiến trình, `ai-service` mặc định chạy 1 worker `uvicorn` (tăng số worker sẽ nhân giới hạn đồng thời tương ứng). Về quyền riêng tư, cấu hình triển khai mặc định dùng Ollama local để giữ nội dung hội thoại và đoạn KB trong hạ tầng nội bộ; khi bật `AI_LLM_PROVIDER=openai`, tin nhắn chat, ngữ cảnh và đoạn bằng chứng được gửi qua HTTPS tới OpenAI dù đã đặt `store=False`, nên cần thông báo chính sách dữ liệu cho người dùng và không chuyển tiếp dữ liệu nhạy cảm ngoài phạm vi tra cứu.
+
 ## Huấn luyện và suy luận cảm xúc
 
 ```mermaid
@@ -56,6 +58,8 @@ Sơ đồ áp dụng cho nhánh transformer; model không cần tách từ đi t
 TF IDF LR là nhánh bổ sung: chuẩn hóa → char n gram 2–5 → TF IDF → Logistic Regression cân bằng lớp → chọn C trên validation. Đây không phải mạng nhiều layer, không có learning rate/epoch DL. Số tham số LR phụ thuộc vocabulary thực fit và được lưu riêng.
 
 Các seed 17/42/73 dùng cùng fingerprint dữ liệu. Batch hiệu dụng tính cả số thiết bị/tích lũy gradient. Epoch hoàn tất và checkpoint tốt nhất khác nhau: có thể chạy đủ ba epoch nhưng chọn checkpoint ở epoch trước. Không dùng final test để chọn checkpoint/ngưỡng.
+
+Chuỗi suy luận runtime của `review-worker` (`services/review-service/src/review_service/worker.py`) chạy model chính trước; nếu độ tin cậy cao nhất `max(scores) < sentiment_review_threshold` (mặc định `0.65`) và đã cấu hình model fallback, worker mới gọi fallback với `reject_truncation=True` và chỉ thay thế kết quả khi fallback hợp lệ có độ tin cậy cao hơn hẳn model chính (`max(fallback_scores) > max(scores)`). Worker không còn luật heuristic ghi đè nhãn (`decision_source="model"`). Bảng Macro-F1 trong báo cáo pilot đo từng model đơn lẻ, không phải phép đo end-to-end của chuỗi fallback kết hợp.
 
 ## RAG kết nối Knowledge Base
 

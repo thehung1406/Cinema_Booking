@@ -27,6 +27,8 @@ Script khởi động các API cần cho chatbot, Cinema worker, Ollama và web.
 - AI xác thực qua Identity và đọc dữ liệu động qua owner APIs của Catalog, Cinema, Booking và Review. Không truy vấn chéo database.
 - Web ở `apps/web`, gọi gateway tại `/api`. AI nhận các tuyến `/api/ai/*`, `/api/admin/documents*`, `/api/admin/knowledge*`.
 - Qwen3:4b chạy qua Ollama riêng; embedding/reranker là tiến trình suy luận riêng. Huấn luyện và đánh giá ở `pipelines/ml`, ngoài API image/request.
+- Giới hạn concurrency suy luận LLM áp theo từng tiến trình `ai-service`: Ollama local 2 slot (chờ tối đa `0.5s`), OpenAI 16 slot (chờ tối đa `1.5s`), bị chặn bởi deadline còn lại của request. Ảnh Docker chạy 1 worker `uvicorn`; nếu tăng `--workers`, tổng slot đồng thời sẽ nhân theo số worker.
+- Quyền riêng tư khi chọn provider: ưu tiên mặc định Ollama local để giữ nội dung chat và dữ liệu KB trong mạng nội bộ. Nếu bật `AI_LLM_PROVIDER=openai`, prompt chứa tin nhắn người dùng, ngữ cảnh hội thoại và đoạn bằng chứng truy xuất sẽ đi ra API bên thứ ba qua HTTPS (request đã bật `store=False` và không gửi DB credential/JWT/payment secret), nhưng vẫn phụ thuộc chính sách dữ liệu API của OpenAI và cần thông báo rõ khi triển khai.
 - Tài liệu KB nhập bằng `scripts/ai/import_knowledge.py` luôn ở trạng thái draft; người có quyền duyệt theo phiên bản. Giá, ghế và suất lấy từ owner API, không dùng KB tĩnh thay thế.
 
 ## Kiểm tra và khôi phục

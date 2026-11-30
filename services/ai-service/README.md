@@ -10,6 +10,8 @@ Cập nhật 12/11/2026. Owner của chatbot, lịch sử hội thoại, Knowled
 - PostgreSQL lưu lịch sử chính; Redis phục vụ rate limit và cache ngữ cảnh có TTL. Cập nhật hội thoại kiểm tra phiên bản và quyền sở hữu.
 - KB chỉ truy xuất tài liệu đã duyệt, đúng scope/ngày hiệu lực. Có lexical, BM25, dense, hybrid và tùy chọn reranker. Embedding/reranker chạy riêng, không truy cập DB.
 - Qwen3:4b qua Ollama đã được thử trong ứng dụng local. Mặc định source config vẫn tắt LLM; runtime private bật theo môi trường. Chưa có model chat fine-tune được nghiệm thu.
+- Giới hạn đồng thời LLM trong mỗi tiến trình `ai-service`: tối đa 2 slot chờ tối đa `0.5s` cho Ollama local và tối đa 16 slot chờ tối đa `1.5s` cho OpenAI (giới hạn thêm bởi ngân sách timeout còn lại của request). `Dockerfile` mặc định chạy 1 worker `uvicorn`; tăng `--workers N` sẽ nhân giới hạn đồng thời lên `N` lần theo tiến trình.
+- Quyền riêng tư theo provider: mặc định demo chạy Ollama local để nội dung hội thoại, ngữ cảnh và đoạn KB truy xuất ở trong hạ tầng nội bộ. Khi bật `AI_LLM_PROVIDER=openai`, tin nhắn người dùng, ngữ cảnh hội thoại và đoạn căn cứ/kết quả tool được gửi qua HTTPS tới endpoint OpenAI đã cấu hình (đã đặt `store=False`, khóa API giữ trên server và không ghi vào trace), nhưng vẫn chịu chính sách xử lý dữ liệu API của OpenAI — người vận hành cần thông báo cho người dùng và tránh gửi dữ liệu nhạy cảm/PII không cần thiết.
 
 ## Chạy và quản lý schema
 

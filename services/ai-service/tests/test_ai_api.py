@@ -346,6 +346,36 @@ def test_policy_never_displays_unverified_excerpt_when_model_fails(ai_store, ai_
         assert "qua giao diện" not in result["answer"]
 
 
+def test_invented_citation_returns_controlled_no_evidence_in_chat(ai_store, ai_settings, monkeypatch):
+    from ai_service import llm
+    from ai_service.schemas import AssistantPlan, GroundedAnswer
+
+    ai_settings.llm_provider = "ollama"
+    monkeypatch.setattr(llm, "plan", lambda *args, **kwargs: AssistantPlan(intent="knowledge"))
+    monkeypatch.setattr(llm, "structured", lambda *args, **kwargs: GroundedAnswer(
+        decision="answer", clarification="",
+        sentences=[{"source_id": "invented:span:99", "text": "Được đổi phương thức thanh toán."}],
+    ))
+    client, _ = client_for(ai_store, ai_settings, permissions=["knowledge.manage"])
+    with client:
+        doc = client.post("/admin/documents", headers=HEADERS, json={
+            "source_id": "payments", "title": "Hướng dẫn thanh toán", "version": "1",
+            "source_url": "/booking", "effective_at": (utcnow() - timedelta(days=1)).isoformat(),
+            "content": "Người dùng thực hiện thanh toán qua giao diện của hệ thống.",
+        }).json()
+        approved = client.put(f"/admin/documents/{doc['id']}/approval", headers=HEADERS, json={
+            "approved": True, "version": doc["version"], "expected_updated_at": doc["updated_at"],
+        })
+        assert approved.status_code == 200
+
+        response = client.post("/ai/chat", headers=HEADERS, json={"message": "Đổi phương thức thanh toán được không?"})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["status"] == "no_evidence" and result["sources"] == []
+        assert result["mode"] != "grounding_unavailable"
+        assert "đủ căn cứ" in result["answer"]
+
+
 @pytest.mark.parametrize('message,intent', [('Mã suất 1 còn ghế nào?', 'get_seat_availability'), ('Giá vé mã suất 1?', 'get_ticket_prices')])
 def test_explicit_live_fact_request_overrides_wrong_model_tool(ai_store, ai_settings, monkeypatch, message, intent):
     from ai_service.schemas import AssistantPlan

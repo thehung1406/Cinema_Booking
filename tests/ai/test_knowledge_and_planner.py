@@ -47,8 +47,9 @@ def test_generator_rejects_invented_citations(monkeypatch):
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"message": {
         "content": '{"decision":"answer","clarification":"","sentences":[{"source_id":"invented","text":"Unsupported claim"}]}'}}))
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: original(transport=transport, **kwargs))
-    with pytest.raises(ValueError, match="invented"):
-        grounded_answer(settings, "What?", [{"id": "doc:1", "text": "This is known evidence."}])
+    trace = {}
+    assert grounded_answer(settings, "What?", [{"id": "doc:1", "text": "This is known evidence."}], trace=trace) == ""
+    assert trace["grounding_validation"] == {"accepted": False, "reason": "unknown_support_span_id", "model_called": True}
 
 
 def test_unknown_budget_does_not_call_booking():

@@ -323,8 +323,7 @@ def grounded_reply(settings, question, sources, *, trace=None, extractive=False,
                        clarification=follow_up if follow_up.endswith("?") and
                        follow_up.rstrip("?").casefold() != question.strip().rstrip("?").casefold() else "")
     if any(sentence.source_id not in spans for sentence in result.sentences):
-        decline("unknown_support_span_id", model_called=True)
-        raise ValueError("Model invented a citation")
+        return decline("unknown_support_span_id", model_called=True)
     selected=[]
     for sentence in result.sentences:
         reason=None

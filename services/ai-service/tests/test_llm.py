@@ -150,3 +150,29 @@ def test_model_call_spends_only_the_budget_remaining_after_acquiring_a_slot(monk
         invoke()
         assert sent == [pytest.approx(0.5)]
     assert released == [True]
+
+
+def test_acquire_slot_waits_for_release_and_rejects_after_timeout(monkeypatch):
+    import threading
+    from ai_service import llm
+
+    slots = threading.BoundedSemaphore(2)
+    monkeypatch.setattr(llm, "_LOCAL_SLOTS", slots)
+    settings = Settings(database_url="sqlite://", redis_url="redis://localhost/0", llm_provider="ollama")
+
+    assert slots.acquire(blocking=False)
+    assert slots.acquire(blocking=False)
+    try:
+        with pytest.raises(RuntimeError, match="LLM concurrency limit"):
+            llm._acquire_slot(settings, timeout=0.02)
+
+        timer = threading.Timer(0.05, slots.release)
+        timer.start()
+        try:
+            acquired = llm._acquire_slot(settings, timeout=0.5)
+            assert acquired is slots
+            acquired.release()
+        finally:
+            timer.join()
+    finally:
+        slots.release()

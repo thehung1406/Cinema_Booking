@@ -22,7 +22,7 @@ Người có `reviews.moderate` dùng dashboard `/admin/reviews`; đường dẫ
 - `DELETE /api/reviews/{id}`: chủ nhận xét hoặc nhân viên có quyền trên được xóa; xóa nội dung và vô hiệu hóa phân tích trong cùng transaction.
 - `GET /api/reviews/{id}/sentiment-decisions`: lịch sử quyết định cũ, chỉ đọc.
 
-Đã bỏ API ghi duyệt nội dung và xác nhận nhãn. Bảng audit cũ được giữ nguyên. Mô hình trả điểm hợp lệ sẽ hoàn tất với nhãn có điểm cao nhất; ngưỡng tin cậy chỉ điều khiển fallback, không tạo hàng chờ nhân viên. Sửa/xóa/retry làm kết quả cũ mất hiệu lực; inference đang chạy không được ghi đè phiên bản mới.
+Đã bỏ API ghi duyệt nội dung và xác nhận nhãn. Bảng audit cũ được giữ nguyên. Mô hình trả điểm hợp lệ sẽ hoàn tất với nhãn có điểm cao nhất (`decision_source="model"`, không còn luật heuristic ghi đè); ngưỡng tin cậy chỉ kích hoạt model fallback khi điểm cao nhất của model chính thấp hơn ngưỡng, và chỉ nhận kết quả fallback nếu độ tin cậy cao hơn model chính. Số liệu Macro-F1 trong báo cáo pilot đo từng model đơn lẻ, không đại diện cho chuỗi fallback kết hợp. Sửa/xóa/retry làm kết quả cũ mất hiệu lực; inference đang chạy không được ghi đè phiên bản mới.
 
 Badge đã mua lấy bằng chứng booking PAID qua Booking API; không bắt buộc mua vé để viết review. Summary/ranking Wilson chỉ tính kết quả hợp lệ theo phiên bản, trạng thái công khai, cửa sổ thời gian và lịch chiếu phù hợp. `ReviewChanged.v1`, `ReviewSentimentUpdated.v1` ghi cùng transaction với state; consumer xử lý trùng và thứ tự version.
 
