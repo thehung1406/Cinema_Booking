@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from identity_service.config import Settings
 from identity_service.main import create_app
 from identity_service.models import Base, Role, Permission, RolePermission, User
+from identity_service.rate_limit import FINISH_SCRIPT, RESERVE_SCRIPT
 from identity_service.tokens import passwords
 
 
@@ -60,6 +61,7 @@ class FakeRedis:
         self.fail = fail
         self.counts: dict[str, int] = {}
         self.ttls: dict[str, int] = {}
+        self.pending: dict[str, set[str]] = {}
 
     def _guard(self):
         if self.fail:
@@ -69,29 +71,37 @@ class FakeRedis:
         self._guard()
         return True
 
-    def get(self, key: str):
+    def eval(self, script, numkeys, ip, user, pending_ip, pending_user, *args):
         self._guard()
-        value = self.counts.get(key)
-        return str(value) if value is not None else None
+        assert numkeys == 4
+        buckets = [(ip, pending_ip), (user, pending_user)]
+        if script == RESERVE_SCRIPT:
+            max_ip, max_user, window, reservation = args
+            retry_after = 0
+            for (key, pending), limit in zip(buckets, (max_ip, max_user)):
+                failures = self.counts.get(key, 0)
+                if failures >= limit:
+                    retry_after = max(retry_after, self.ttls[key])
+                elif failures + len(self.pending.get(pending, ())) >= limit:
+                    retry_after = max(retry_after, 1)
+            if not retry_after:
+                for _, pending in buckets:
+                    self.pending.setdefault(pending, set()).add(reservation)
+            return retry_after
 
-    def ttl(self, key: str):
-        self._guard()
-        return self.ttls.get(key, -2)
-
-    def eval(self, script: str, numkeys: int, key: str, window: int):
-        self._guard()
-        assert numkeys == 1
-        n = self.counts.get(key, 0) + 1
-        self.counts[key] = n
-        if n == 1 or self.ttls.get(key, -1) < 0:
-            self.ttls[key] = int(window)
-        return [n, self.ttls[key]]
-
-    def delete(self, key: str):
-        self._guard()
-        self.counts.pop(key, None)
-        self.ttls.pop(key, None)
-        return 1
+        assert script == FINISH_SCRIPT
+        reservation, outcome, window = args
+        for key, pending in buckets:
+            active = self.pending.get(pending, set())
+            if reservation not in active:
+                continue
+            active.remove(reservation)
+            if outcome == "failure":
+                self.counts[key] = self.counts.get(key, 0) + 1
+                self.ttls.setdefault(key, window)
+            elif outcome == "success" and key == user:
+                self.counts.pop(key, None)
+                self.ttls.pop(key, None)
 
 
 @pytest.fixture

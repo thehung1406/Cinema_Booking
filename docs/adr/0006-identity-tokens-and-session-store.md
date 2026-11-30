@@ -14,7 +14,7 @@ Key overlap/retirement, session expiry/logout and API details are in [Identity v
 
 ## Login rate limiting via dedicated `identity-redis` (Issue #82)
 
-`POST /auth/login` enforces per-username and per-client-IP failure rate limits using a dedicated Redis container (`identity-redis`, separate from `ai-redis` to preserve service store boundaries). Redis holds only ephemeral failure counters with bounded TTL (`INCR` + `EXPIRE`); PostgreSQL `login_sessions` remains the sole durable authority for sessions, refresh digests and revocation. If `identity-redis` is unavailable, `/auth/login` and `/health/ready` fail closed with `503`, while read-only verification (`/auth/me`, `/internal/v1/auth/introspect`) remains unaffected.
+`POST /auth/login` enforces per-username and per-client-IP failure rate limits using a dedicated Redis container (`identity-redis`, separate from `ai-redis` to preserve service store boundaries). Redis holds expiring failure counters and in-flight reservations. One Lua script reserves capacity for both buckets before bcrypt, and a second settles the reservation after the outcome. A successful login clears username failures while preserving other in-flight reservations and IP failures. PostgreSQL `login_sessions` remains the sole durable authority for sessions, refresh digests and revocation. If `identity-redis` is unavailable, `/auth/login` and `/health/ready` fail closed with `503`, while read-only verification (`/auth/me`, `/internal/v1/auth/introspect`) remains unaffected.
 
 ## Trade-off analysis & measured latency of uncached introspection (Issue #82)
 

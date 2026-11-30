@@ -15,6 +15,7 @@ services:
         "payment": "http://payment-service:8088", "reporting": "http://reporting-service:8089"}'
       GATEWAY_REQUIRED_DOMAINS: '["identity","booking","payment","reporting"]'
       GATEWAY_LEGACY_ENABLED: 'false'
+      FORWARDED_ALLOW_IPS: ${WEB_PROXY_IPV4:-172.31.248.2}
     healthcheck:
       interval: 10s
       retries: 3
@@ -28,6 +29,7 @@ services:
       timeout: 8s
     networks:
       backend: null
+      web-edge: null
     ports:
     - host_ip: 127.0.0.1
       mode: ingress
@@ -1235,11 +1237,18 @@ services:
       gateway:
         condition: service_healthy
     networks:
-    - backend
+      web-edge:
+        ipv4_address: ${WEB_PROXY_IPV4:-172.31.248.2}
     restart: 'no'
 networks:
   backend:
     driver: bridge
+  web-edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${WEB_EDGE_SUBNET:-172.31.248.0/28}
+          ip_range: ${WEB_EDGE_DYNAMIC_RANGE:-172.31.248.8/29}
 volumes:
   aidata:
   bookingdata:

@@ -14,20 +14,22 @@ def test_rate_limiter_blocks_username_after_threshold_and_clears_on_success():
     cache = FakeRedis()
     limiter = LoginRateLimiter(cache, window_seconds=900, max_per_user=5, max_per_ip=20)
 
-    for _ in range(5):
-        limiter.check("203.0.113.10", "Alice")
-        limiter.record_failure("203.0.113.10", "Alice")
+    ip = "203.0.113.10"
+    successful = limiter.reserve(ip, "Alice")
+    for _ in range(4):
+        attempt = limiter.reserve(ip, "Alice")
+        limiter.finish(ip, "Alice", attempt, outcome="failure")
 
     # Case/whitespace variants share the same username bucket.
     with pytest.raises(HTTPException) as blocked:
-        limiter.check("203.0.113.11", "  alice  ")
+        limiter.reserve("203.0.113.11", "  alice  ")
     assert blocked.value.status_code == 429
     assert int(blocked.value.headers["Retry-After"]) > 0
 
     # Successful login clears username failures, but preserves IP failures.
-    limiter.clear_user("Alice")
-    limiter.check("203.0.113.10", "alice")
-    assert len(cache.counts) == 1  # only the IP counter remains
+    limiter.finish(ip, "Alice", successful, outcome="success")
+    limiter.reserve(ip, "alice")
+    assert list(cache.counts.values()) == [4]  # only the IP failures remain
 
 
 def test_rate_limiter_blocks_ip_across_different_usernames():
@@ -35,48 +37,62 @@ def test_rate_limiter_blocks_ip_across_different_usernames():
     limiter = LoginRateLimiter(cache, window_seconds=900, max_per_user=5, max_per_ip=3)
 
     for i in range(3):
-        limiter.check("203.0.113.20", f"user-{i}")
-        limiter.record_failure("203.0.113.20", f"user-{i}")
+        username = f"user-{i}"
+        attempt = limiter.reserve("203.0.113.20", username)
+        limiter.finish("203.0.113.20", username, attempt, outcome="failure")
 
     with pytest.raises(HTTPException) as blocked:
-        limiter.check("203.0.113.20", "brand-new-user")
+        limiter.reserve("203.0.113.20", "brand-new-user")
     assert blocked.value.status_code == 429
     assert int(blocked.value.headers["Retry-After"]) > 0
 
     # Another IP is unaffected.
-    limiter.check("203.0.113.21", "brand-new-user")
+    limiter.reserve("203.0.113.21", "brand-new-user")
 
 
 def test_rate_limiter_fails_closed_when_redis_missing_or_unavailable():
     missing = LoginRateLimiter(None, window_seconds=900, max_per_user=5, max_per_ip=20)
     with pytest.raises(HTTPException) as err:
-        missing.check("203.0.113.1", "alice")
+        missing.reserve("203.0.113.1", "alice")
     assert err.value.status_code == 503
 
     broken = LoginRateLimiter(FakeRedis(fail=True), window_seconds=900, max_per_user=5, max_per_ip=20)
     with pytest.raises(HTTPException) as err:
-        broken.check("203.0.113.1", "alice")
+        broken.reserve("203.0.113.1", "alice")
     assert err.value.status_code == 503
 
 
-def test_rate_limiter_lua_script_runs_against_real_redis():
+def test_rate_limiter_reserves_and_settles_attempts_against_real_redis():
     url = os.environ.get("IDENTITY_REDIS_URL", "")
     if not url:
         pytest.skip("IDENTITY_REDIS_URL not configured")
     client = redis_module.Redis.from_url(url, decode_responses=True, socket_timeout=3)
     try:
         user = f"redis-user-{uuid4().hex}"
-        ip = f"203.0.113.{int(uuid4().hex[:2], 16) % 250 + 1}"
-        limiter = LoginRateLimiter(client, window_seconds=60, max_per_user=2, max_per_ip=5)
-        for _ in range(2):
-            limiter.check(ip, user)
-            limiter.record_failure(ip, user)
+        other_user = f"{user}-other"
+        ip = f"2001:db8::{uuid4().hex[:4]}:{uuid4().hex[:4]}"
+        other_ip = f"2001:db8:1::{uuid4().hex[:4]}:{uuid4().hex[:4]}"
+        limiter = LoginRateLimiter(client, window_seconds=60, max_per_user=2, max_per_ip=2)
+        successful = limiter.reserve(ip, user)
+        pending = limiter.reserve(ip, user)
         with pytest.raises(HTTPException) as blocked:
-            limiter.check(ip, user)
+            limiter.reserve(other_ip, user)
         assert blocked.value.status_code == 429
         assert 1 <= int(blocked.value.headers["Retry-After"]) <= 60
-        limiter.clear_user(user)
-        limiter.check(ip, user)
+        with pytest.raises(HTTPException) as blocked:
+            limiter.reserve(ip, other_user)
+        assert blocked.value.status_code == 429
+
+        limiter.finish(ip, user, successful, outcome="success")
+        failed = limiter.reserve(ip, user)
+        limiter.finish(ip, user, failed, outcome="failure")
+        with pytest.raises(HTTPException) as blocked:
+            limiter.reserve(ip, user)
+        assert blocked.value.status_code == 429
+
+        limiter.finish(ip, user, pending, outcome="aborted")
+        last = limiter.reserve(ip, user)
+        limiter.finish(ip, user, last, outcome="aborted")
     finally:
         client.close()
 

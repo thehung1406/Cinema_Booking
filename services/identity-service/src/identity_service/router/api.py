@@ -260,27 +260,31 @@ def create_router(app, engine, settings, logger, cache=None):
         db=Depends(database),
     ):
         client_ip = extract_client_ip(request, require_valid_ip=False, fallback="unknown")
-        limiter.check(client_ip, form.username)
-        user = db.scalar(select(User).where(User.username == form.username))
-        user_id = user.id if (user and user.is_active) else None
-        candidate_hash = user.password if user_id is not None else None
-        # Release the read transaction before slow bcrypt so no DB transaction or row lock stays open.
-        db.rollback()
-        if not tokens.verify_password(form.password, candidate_hash):
-            limiter.record_failure(client_ip, form.username)
-            raise HTTPException(401, "Invalid username or password")
-        locked = db.scalar(
-            select(User)
-            .where(User.id == user_id)
-            .with_for_update(of=User)
-            .execution_options(populate_existing=True)
-        )
-        if not locked or not locked.is_active:
-            limiter.record_failure(client_ip, form.username)
-            raise HTTPException(401, "Invalid username or password")
-        access, refresh, max_age = tokens.login(db, settings, locked)
-        commit(db)
-        limiter.clear_user(form.username)
+        reservation = limiter.reserve(client_ip, form.username)
+        outcome = "aborted"
+        try:
+            user = db.scalar(select(User).where(User.username == form.username))
+            user_id = user.id if (user and user.is_active) else None
+            candidate_hash = user.password if user_id is not None else None
+            # Release the read transaction before bcrypt.
+            db.rollback()
+            if not tokens.verify_password(form.password, candidate_hash):
+                outcome = "failure"
+                raise HTTPException(401, "Invalid username or password")
+            locked = db.scalar(
+                select(User)
+                .where(User.id == user_id)
+                .with_for_update(of=User)
+                .execution_options(populate_existing=True)
+            )
+            if not locked or not locked.is_active:
+                outcome = "failure"
+                raise HTTPException(401, "Invalid username or password")
+            access, refresh, max_age = tokens.login(db, settings, locked)
+            commit(db)
+            outcome = "success"
+        finally:
+            limiter.finish(client_ip, form.username, reservation, outcome=outcome)
         set_refresh_cookie(response, settings, refresh, max_age)
         return {"access_token": access, "token_type": "bearer"}
 
