@@ -25,7 +25,11 @@
       "checkpoint_version",
       "checkpoint_at",
       "verified_at",
-      "observed_at"
+      "observed_at",
+      "projection_count",
+      "projection_sha256",
+      "checkpoint_count",
+      "checkpoint_sha256"
     ],
     "foreign_keys": []
   }

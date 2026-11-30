@@ -29,13 +29,16 @@ def channel():
     return value
 
 
-def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch):
+@pytest.mark.parametrize(
+    "reporting_type", ["ReportFactChanged.v1", "ReportCheckpoint.v1", "ReportHeartbeat.v1"]
+)
+def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, reporting_type):
     public_channel, private_channel = channel(), channel()
     public, private = connection(public_channel), connection(private_channel)
     connect = Mock(side_effect=[public, private])
     monkeypatch.setattr(broker, "connect", connect)
     publisher = broker.Publisher("public-url", "notification-url")
-    fact = event("ReportFactChanged.v1")
+    fact = event(reporting_type)
     email = event("BookingConfirmationEmailRequested.v1")
 
     publisher("public", fact)
@@ -45,7 +48,7 @@ def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch):
 
     assert connect.call_args_list == [call("public-url"), call("notification-url")]
     for transport, publishing_channel, envelope, exchange, routing_key in [
-        (public, public_channel, fact, broker.PUBLIC_EXCHANGE, "ReportFactChanged.v1.reporting-source:booking"),
+        (public, public_channel, fact, broker.PUBLIC_EXCHANGE, f"{reporting_type}.reporting-source:booking"),
         (private, private_channel, email, broker.PRIVATE_EXCHANGE, email.event_type),
     ]:
         transport.channel.assert_called_once_with()

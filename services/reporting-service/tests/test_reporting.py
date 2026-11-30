@@ -20,6 +20,7 @@ from cinema_platform.reporting import (
 from cinema_platform.events import EventEnvelope, OutboxRecord, InboxRecord
 from cinema_platform.broker import Publisher, connect
 from cinema_platform.consume import RetryableEventError
+from cinema_platform.outbox import enqueue
 from reporting_service.models import Projection, SourceState
 from reporting_service.projection import apply, receive, source_digest
 from reporting_service.config import Settings, SOURCES
@@ -359,7 +360,46 @@ def test_booking_title_migration_revises_existing_facts(pair, reporting_store):
                 )
             ]
 
-    initial = snapshot(pair.book, "booking")
+    # Persist the pre-upgrade export using the historical capture tables.
+    with Session(pair.book) as db, db.begin():
+        generation = db.execute(
+            text("SELECT generation FROM report_source_state WHERE id=1")
+        ).scalar_one()
+        rows = db.execute(text("""
+            SELECT d.kind,d.key,d.version,d.changed_at,e.key IS NULL AS deleted,
+                   coalesce(e.payload,'{}'::jsonb) AS payload
+            FROM report_dirty d LEFT JOIN reporting_export e USING (kind,key)
+            ORDER BY d.kind,d.key
+        """)).mappings().all()
+        db.execute(
+            text("""
+                INSERT INTO report_source_facts(kind,key,version,changed_at,deleted,payload)
+                VALUES (:kind,:key,:version,:changed_at,:deleted,CAST(:payload AS jsonb))
+            """),
+            [{**row, "payload": json.dumps(row["payload"])} for row in rows],
+        )
+        initial_facts = [
+            Fact(source="booking", generation=generation, **row).model_dump(mode="json")
+            for row in rows
+        ]
+        for fact in initial_facts:
+            enqueue(
+                db,
+                EventEnvelope(
+                    event_type="ReportFactChanged.v1",
+                    producer="reporting-source:booking",
+                    aggregate_id=f"booking:{fact['kind']}:{fact['key']}",
+                    aggregate_version=fact["version"],
+                    correlation_id="reporting:booking",
+                    data=fact,
+                ),
+                "public",
+            )
+    initial = dict(
+        generation=str(generation),
+        count=len(initial_facts),
+        sha256=digest_facts(initial_facts),
+    )
     previous_events = streamed_facts()
     previous = {event.aggregate_id: event for event in previous_events}
     with Session(reporting_store) as db, db.begin():
@@ -558,10 +598,12 @@ def test_known_business_events_wait_for_all_snapshots_then_skip_inbox(reporting_
 
 def reporting_delivery(channel, event_id):
     queue = "reporting.bootstrap.v1"
-    ready = channel.queue_declare(queue, passive=True).method.message_count
-    for _ in range(ready):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
         method, properties, body = channel.basic_get(queue, auto_ack=False)
-        if method and properties.message_id == str(event_id):
+        if method is None:
+            time.sleep(0.02)
+        elif properties.message_id == str(event_id):
             return method, body
     pytest.fail(f"Expected delivery {event_id} on {queue}")
 
@@ -603,11 +645,46 @@ def test_real_reporting_transport_redelivery_and_owner_topic_permissions(
         with Session(reporting_store) as db, db.begin():
             assert receive(db, EventEnvelope.model_validate_json(body)) is False
         channel.basic_ack(method.delivery_tag)
-        with pytest.raises(pika.exceptions.ChannelClosedByBroker):
-            publisher(
-                "public",
-                envelope.model_copy(update={"producer": "reporting-source:payment"}),
+
+        with Session(reporting_store) as db:
+            count, digest = source_digest(db, "booking")
+        as_of = datetime.now(timezone.utc)
+        heartbeat = EventEnvelope(
+            event_type="ReportHeartbeat.v1",
+            producer=envelope.producer,
+            aggregate_id="booking:heartbeat",
+            aggregate_version=1,
+            correlation_id="test",
+            data=dict(
+                source="booking",
+                generation=str(gens["booking"]),
+                count=count,
+                sha256=digest,
+                as_of=as_of.isoformat(),
+            ),
+        )
+        publisher("public", heartbeat)
+        method, body = reporting_delivery(channel, heartbeat.event_id)
+        with Session(reporting_store) as db, db.begin():
+            receive(db, EventEnvelope.model_validate_json(body))
+        channel.basic_nack(method.delivery_tag, requeue=True)
+        method, body = reporting_delivery(channel, heartbeat.event_id)
+        assert method.redelivered
+        with Session(reporting_store) as db, db.begin():
+            receive(db, EventEnvelope.model_validate_json(body))
+            assert db.get(SourceState, "booking").verified_at == as_of
+            assert (
+                db.get(InboxRecord, ("reporting.facts.v1", str(heartbeat.event_id)))
+                is None
             )
+        channel.basic_ack(method.delivery_tag)
+
+        for message in (envelope, heartbeat):
+            with pytest.raises(pika.exceptions.ChannelClosedByBroker):
+                publisher(
+                    "public",
+                    message.model_copy(update={"producer": "reporting-source:payment"}),
+                )
         with Session(reporting_store) as db:
             assert (
                 db.get(Projection, ("booking", "booking", "1")).fact["payload"][
