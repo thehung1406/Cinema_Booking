@@ -31,7 +31,10 @@ class FilmWrite(AdminInput):
         if value is None or not value.strip(" "):
             return None
         validate = validate_trailer_url if info.field_name == "trailer" else validate_web_url
-        return validate(value)
+        result = validate(value)
+        if len(result) > 255:
+            raise ValueError("Đường dẫn tối đa 255 ký tự")
+        return result
 
     @model_validator(mode="after")
     def date_range(self):

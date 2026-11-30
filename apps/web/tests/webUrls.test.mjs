@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { safeTrailerUrl, safeWebUrl } from "../src/utils/webUrls.js";
+import { safeInternalUrl, safeTrailerUrl, safeWebUrl } from "../src/utils/webUrls.js";
 
 test("web URLs preserve HTTPS and root-relative paths with queries and fragments", () => {
   for (const url of [
@@ -8,6 +8,15 @@ test("web URLs preserve HTTPS and root-relative paths with queries and fragments
     "https://docs.example.test/book.pdf?edition=2#page=7",
     "/seat-selection/11",
   ]) assert.equal(safeWebUrl(url), url);
+});
+
+test("internal URLs allow only root-relative paths", () => {
+  assert.equal(safeInternalUrl(" /seat-selection/11 "), "/seat-selection/11");
+  assert.equal(safeInternalUrl("/movie/1?tab=showtimes"), "/movie/1?tab=showtimes");
+  for (const url of [
+    null, "", "https://example.test/seat-selection/11", "//example.test/seat-selection/11",
+    "javascript:", "/seat\\selection", "/seat\nselection",
+  ]) assert.equal(safeInternalUrl(url), null, String(url));
 });
 
 test("web URLs reject unsafe schemes and ambiguous URL forms", () => {

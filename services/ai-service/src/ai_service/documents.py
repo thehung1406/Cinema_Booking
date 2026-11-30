@@ -139,7 +139,7 @@ def document_approve(db, document_id, body, default_graph_release=""):
     if doc.version != body.version or utc(doc.updated_at) != utc(body.expected_updated_at):
         raise HTTPException(409, "Phiên bản tài liệu đã thay đổi; cần xem và duyệt lại")
     if body.approved:
-        require_publishable_source_url(doc.source_url)
+        doc.source_url = require_publishable_source_url(doc.source_url)
     chunks = db.exec(select(KnowledgeChunk).where(KnowledgeChunk.document_id == doc.id)).all()
     if body.approved and (not chunks or any(c.embedding_version != EMBEDDING_VERSION or not c.embedding for c in chunks)):
         raise HTTPException(409, "Tài liệu chưa xử lý xong")

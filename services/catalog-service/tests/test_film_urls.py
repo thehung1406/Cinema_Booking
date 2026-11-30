@@ -23,6 +23,7 @@ from catalog_support import HEADERS, film_body
     ("trailer", "https://www.youtube.com/other/abcdefghijk"),
     ("trailer", "https://www.youtube.com/watch?v=abcdefghijk&v=abcdefghijk"),
     ("trailer", "https://www.youtube.com/watch?v=short"),
+    ("trailer", "https://www.youtube.com/embed/abcdefghijk?q=" + "a " * 100 + "b"),
 ])
 def test_film_write_rejects_invalid_url(field, url):
     with pytest.raises(ValidationError) as error:
@@ -35,8 +36,12 @@ def test_film_write_rejects_invalid_url(field, url):
      "https://www.youtube.com/embed/abcdefghijk"),
     ("https://images.example.test/poster.jpg", "https://www.youtube-nocookie.com/embed/abcdefghijk?start=1",
      "https://www.youtube-nocookie.com/embed/abcdefghijk?start=1"),
+    (None, "HTTPS://WWW.YOUTUBE.COM:443/foo/../embed/abcdefghijk",
+     "https://www.youtube.com/embed/abcdefghijk"),
     (None, "https://player.vimeo.com/video/12345?h=public-test",
      "https://player.vimeo.com/video/12345?h=public-test"),
+    (None, "HTTPS://PLAYER.VIMEO.COM:443/video/12345",
+     "https://player.vimeo.com/video/12345"),
 ])
 def test_film_write_keeps_safe_posters_and_canonical_trailers(image, trailer, expected):
     body = FilmWrite.model_validate(film_body(image=image, trailer=trailer))

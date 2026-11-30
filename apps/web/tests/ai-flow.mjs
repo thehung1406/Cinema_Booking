@@ -83,7 +83,10 @@ await page.route('**/*', async route => {
     const older = new URL(req.url()).searchParams.has('before_id');
     body = { ...savedChat, context: { city: 'Hà Nội' }, next_before_id: older ? null : 2, messages: [
       { id: older ? 1 : 2, role: 'assistant', content: older ? 'Tin nhắn đầu tiên.' : 'Tin nhắn đã lưu.',
-        metadata: older ? {} : { sources: [legacySource] } },
+        metadata: older ? {} : {
+          links: [{ title: 'Liên kết ngoài', url: 'https://example.test/external' }],
+          sources: [legacySource],
+        } },
     ] };
   }
   else if (path === '/films') body = [{ id: 1, title: 'Phim cũ' }, { id: 2, title: 'Phim mới' }];
@@ -257,6 +260,7 @@ try {
   const savedButton = page.getByRole('button', { name: /^Hội thoại đã lưu/ });
   await savedButton.click();
   await page.getByText('Tin nhắn đã lưu.', { exact: true }).waitFor();
+  assert.equal(await log.getByRole('link', { name: 'Liên kết ngoài' }).count(), 0);
   const legacySources = page.locator('.assistant-sources').filter({ hasText: legacySource.title });
   await legacySources.locator('summary').first().click();
   await legacySources.getByRole('heading', { name: legacySource.title }).waitFor();

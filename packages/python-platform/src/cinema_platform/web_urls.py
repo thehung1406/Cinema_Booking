@@ -37,11 +37,11 @@ def validate_trailer_url(value: str) -> str:
     url = _https_url(value)
     if url.port == 443:
         if url.host in _YOUTUBE_HOSTS and re.fullmatch(rf"/embed/{_YOUTUBE_ID}", url.path or ""):
-            return value
+            return str(url)
         if url.host == "www.youtube.com" and url.path == "/watch":
             ids = parse_qs(url.query or "", keep_blank_values=True).get("v", [])
             if len(ids) == 1 and re.fullmatch(_YOUTUBE_ID, ids[0]):
                 return f"https://www.youtube.com/embed/{ids[0]}"
         if url.host == "player.vimeo.com" and re.fullmatch(r"/video/[0-9]+", url.path or ""):
-            return value
+            return str(url)
     raise ValueError("Trailer phải là URL video YouTube hoặc URL nhúng Vimeo hợp lệ")

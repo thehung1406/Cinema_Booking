@@ -29,6 +29,11 @@ export function safeWebUrl(value) {
   return parseHttpsUrl(url) ? url : null;
 }
 
+export function safeInternalUrl(value) {
+  const url = safeWebUrl(value);
+  return url?.startsWith("/") ? url : null;
+}
+
 export function safeTrailerUrl(value) {
   const candidate = cleanUrl(value);
   const url = candidate && parseHttpsUrl(candidate);

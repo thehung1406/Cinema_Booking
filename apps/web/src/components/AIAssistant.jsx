@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronDown, Film, History, MapPin, MessageCircle, Send, SlidersHorizontal, SquarePen, Ticket, X } from 'lucide-react';
 import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
-import { safeWebUrl } from '../utils/webUrls';
+import { safeInternalUrl, safeWebUrl } from '../utils/webUrls';
 import api from '../config/api';
 import { getAccessToken, getCurrentUser, AUTH_SESSION_CHANGED_EVENT } from '../services/authStorage';
 import { bookingCommand, showtimeAtOrdinal } from '../services/chatBooking';
@@ -31,7 +31,7 @@ function readDraft(userId) {
 }
 
 function ShowtimeCard({ card, onNavigate, onBook }) {
-  const url = safeWebUrl(card.url);
+  const url = safeInternalUrl(card.url);
   return (
     <section className="assistant-showtime">
       <div className="assistant-showtime-info">
@@ -58,9 +58,10 @@ function AssistantMessage({ message, onNavigate, onBook }) {
   const cards = message.cards || [];
   const booking = message.booking;
   const documents = (message.sources || []).filter(source => source.kind === 'document');
+  const cardUrls = new Set(cards.map(card => safeInternalUrl(card.url)).filter(Boolean));
   const links = (message.links || []).flatMap(link => {
-    const url = safeWebUrl(link.url);
-    return url && !cards.some(card => card.url === url) ? [{ ...link, url }] : [];
+    const url = safeInternalUrl(link.url);
+    return url && !cardUrls.has(url) ? [{ ...link, url }] : [];
   });
   const segments = message.answer?.split(/(\[doc:[^\]\r\n]+\])/g) || [];
   const documentsByReference = new Map(documents.map(source => [`[${source.id}]`, source]));
