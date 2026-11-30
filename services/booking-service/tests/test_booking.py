@@ -87,6 +87,23 @@ def test_api_auth_reservation_checkout_retry_and_signed_return_keep_contract(rea
         assert checkout.amount==150000 and checkout.currency=='VND' and checkout.snapshot['seats'][0]['price']=='75000.00'
 
 
+def test_exact_seat_hold_rejects_a_different_selection(ready):
+    state=dict(user_id=1,role='USER',is_active=True,permissions=[])
+    cfg=Settings(writes_enabled=True,hash_secret='isolated-custom-merchant-key-32-characters')
+    app=create_app(cfg,engine=ready,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
+    headers={'Authorization':'Bearer isolated-token'}
+    body=dict(showtime_id=1,seat_ids=[1],require_exact_selection=True)
+    with TestClient(app) as client:
+        first=client.post('/seats/hold',headers=headers,json=body)
+        assert first.status_code==200,first.text
+        retry=client.post('/seats/hold',headers=headers,json=body)
+        assert retry.status_code==200 and retry.json()==first.json()
+        different=client.post('/seats/hold',headers=headers,json={**body,'seat_ids':[2]})
+        assert different.status_code==409,different.text
+        seats=client.get('/seats/showtime/1',headers=headers).json()
+        assert [seat['seat_id'] for seat in seats if seat['is_held_by_me']]==[1]
+
+
 def test_atomic_multi_seat_hold_with_reverse_order_has_one_winner(ready):
     barrier=Barrier(2)
     def writer(user):

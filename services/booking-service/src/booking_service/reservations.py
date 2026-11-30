@@ -32,7 +32,7 @@ def expire_show(db,show_id):
                 seat.status='AVAILABLE'; seat.hold_by_user_id=None; seat.hold_expired_at=None; seat.version+=1; seat.updated_at=stamp
     db.flush(); return count
 
-def hold(db,show_id,seat_ids,user_id,reservation_id=None):
+def hold(db,show_id,seat_ids,user_id,reservation_id=None,*,require_exact_selection=False):
     ids=sorted(set(seat_ids))
     if len(ids)!=len(seat_ids) or not ids or len(ids)>20 or min(ids)<=0: raise HTTPException(400,'Danh sách ghế không hợp lệ')
     config=configuration(db,show_id,lock=True,require_open=True)
@@ -43,6 +43,8 @@ def hold(db,show_id,seat_ids,user_id,reservation_id=None):
     reservation=db.exec(select(Reservation).where(Reservation.user_id==user_id,Reservation.showtime_id==show_id,Reservation.status.in_(['ACTIVE','CHECKOUT'])).with_for_update()).first()
     if reservation_id and (reservation is None or reservation.id!=reservation_id): raise HTTPException(409,'Reservation đã bị thay thế hoặc hết hạn')
     if reservation and (reservation.status!='ACTIVE' or reservation.sales_version!=config.sales_version): raise HTTPException(409,'Reservation đang checkout hoặc thuộc phiên bản khác')
+    if require_exact_selection and reservation and set(reservation.seat_ids)!=set(ids):
+        raise HTTPException(409,'Bạn đang giữ nhóm ghế khác. Hãy đổi ghế trước khi chọn lại.')
     current={r.seat_id:r for r in rows(db,show_id,ids)}
     if any(r.status=='BOOKED' or (r.status=='HOLD' and r.hold_expired_at>now() and (reservation is None or r.reservation_id!=reservation.id)) for r in current.values()): raise HTTPException(409,'Ghế đang được giữ hoặc đã bán')
     if reservation is None:

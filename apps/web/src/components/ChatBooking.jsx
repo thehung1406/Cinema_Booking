@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../config/api';
 import { getCurrentUser } from '../services/authStorage';
@@ -9,53 +9,76 @@ import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
 const errorText = (error, fallback) => typeof error.response?.data?.detail === 'string' ? error.response.data.detail : fallback;
 const orderScope = (userId, showtimeId, reservationId) => `ai:${attemptScope(userId, showtimeId, reservationId, [])}`;
 const formatAmount = value => formatCurrency(value, 2);
+const isHeldByCustomer = seat => seat.status === 'HOLD' && seat.is_held_by_me;
 
-export default function ChatBooking({ draft, userId, onReservation, onDiscard }) {
+export default function ChatBooking({ draft, userId, consumeCommand, pendingSeatHolds, onReservation, onDiscard }) {
   const navigate = useNavigate();
   const { showtimeId } = draft;
+  const holdScope = `${userId}:${showtimeId}`;
   const [show, setShow] = useState(null);
   const [seats, setSeats] = useState(null);
   const [selected, setSelected] = useState([]);
   const [items, setItems] = useState(null);
   const [quantities, setQuantities] = useState({});
-  const [skipFood, setSkipFood] = useState(false);
+  const [choosingFood, setChoosingFood] = useState(false);
   const [pending, setPending] = useState(() => draft.reservationId && readAttempt(sessionStorage, orderScope(userId, showtimeId, draft.reservationId)));
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [menuError, setMenuError] = useState(false);
   const [error, setError] = useState('');
+  const [unconfirmedHold, setUnconfirmedHold] = useState(false);
   const [checkoutConflict, setCheckoutConflict] = useState(false);
   const [revision, setRevision] = useState(0);
   const [now, setNow] = useState(Date.now());
   const operation = useRef(false);
   const mounted = useRef(false);
-  const consumedCommand = useRef(null);
-  const held = (seats || []).filter(seat => seat.status === 'HOLD' && seat.is_held_by_me);
+  const held = (seats || []).filter(isHeldByCustomer);
   const reservation = held[0]?.reservation_id;
   const seconds = held.length ? Math.max(0, Math.ceil((Math.min(...held.map(seat => Date.parse(seat.hold_expired_at))) - now) / 1000)) : 0;
+
+  const hasActiveHold = Boolean(reservation) && seconds > 0;
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
+  const reportHoldFailure = useCallback(exception => {
+    const status = exception.response?.status;
+    if (!status || status >= 500) setUnconfirmedHold(true);
+    else setError(errorText(exception, 'Không giữ được ghế. Hãy kiểm tra danh sách mới.'));
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([
-      api.get(`/showtimes/${showtimeId}`, { signal: controller.signal, timeout: 5000 }),
-      api.get(`/seats/showtime/${showtimeId}`, { signal: controller.signal, timeout: 5000 }),
-    ]).then(([info, inventory]) => {
+    async function readInventory() {
+      // Wait for a hold started before this panel was dismissed.
+      const inFlight = pendingSeatHolds.get(holdScope);
+      if (inFlight) {
+        try { await inFlight; }
+        catch (exception) {
+          if (controller.signal.aborted) return;
+          reportHoldFailure(exception);
+        }
+      }
       if (controller.signal.aborted) return;
+      const [info, inventory] = await Promise.all([
+        api.get(`/showtimes/${showtimeId}`, { signal: controller.signal, timeout: 5000 }),
+        api.get(`/seats/showtime/${showtimeId}`, { signal: controller.signal, timeout: 5000 }),
+      ]);
+      if (controller.signal.aborted) return;
+      if (inventory.data.some(isHeldByCustomer)) setUnconfirmedHold(false);
       setShow(info.data);
       setSeats(inventory.data);
       setLoadError(false);
       setNow(Date.now());
-    }).catch(() => { if (!controller.signal.aborted) setLoadError(true); });
+    }
+    readInventory().catch(() => { if (!controller.signal.aborted) setLoadError(true); });
     return () => controller.abort();
-  }, [showtimeId, revision]);
+  }, [showtimeId, revision, pendingSeatHolds, holdScope, reportHoldFailure]);
 
   useEffect(() => {
-    if (!reservation || pending) return;
+    if (!choosingFood || !hasActiveHold || pending) return;
     const controller = new AbortController();
     api.get('/food-items', { signal: controller.signal, timeout: 5000 }).then(({ data }) => {
       if (controller.signal.aborted) return;
@@ -64,7 +87,7 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
       setMenuError(false);
     }).catch(() => { if (!controller.signal.aborted) setMenuError(true); });
     return () => controller.abort();
-  }, [reservation, pending, revision]);
+  }, [choosingFood, hasActiveHold, reservation, pending, revision]);
 
   useEffect(() => {
     if (!reservation) return;
@@ -72,56 +95,62 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
     return () => clearInterval(timer);
   }, [reservation]);
 
-  useEffect(() => {
-    if (!draft.command || !seats || busy || consumedCommand.current === draft.command) return;
-    consumedCommand.current = draft.command;
-    if (reservation || pending) {
-      setError('Hãy chọn Đổi ghế trước khi nhập nhóm ghế mới.');
-      return;
-    }
-    try {
-      setSelected(seatIdsForCommand(draft.command, seats));
-      setError('');
-    } catch (exception) {
-      setError(exception.message);
-    }
-  }, [draft.command, seats, busy, reservation, pending]);
-
-  function refresh() {
+  const refresh = useCallback(() => {
     setLoadError(false);
     setMenuError(false);
     setSelected([]);
     setSeats(null);
     setItems(null);
     setRevision(value => value + 1);
-  }
+  }, []);
 
-  function startOperation() {
+  const startOperation = useCallback(() => {
     if (operation.current || getCurrentUser()?.id !== userId) return false;
     operation.current = true;
     setBusy(true);
     setError('');
     return true;
-  }
+  }, [userId]);
 
-  function finishOperation() {
+  const finishOperation = useCallback(() => {
     operation.current = false;
     if (mounted.current) setBusy(false);
-  }
+  }, []);
 
-  async function hold() {
-    if (reservation || pending || !selected.length || !startOperation()) return;
+  const hold = useCallback(async seatIds => {
+    if (reservation || pending || unconfirmedHold || !seatIds.length || pendingSeatHolds.has(holdScope) || !startOperation()) return;
+    setChoosingFood(false);
+    setQuantities({});
     try {
-      const { data } = await api.post('/ai/booking/hold', { showtime_id: showtimeId, seat_ids: selected }, { timeout: 9000 });
+      const request = api.post('/ai/booking/hold', { showtime_id: showtimeId, seat_ids: seatIds }, { timeout: 9000 });
+      pendingSeatHolds.set(holdScope, request);
+      const { data } = await request;
       if (!mounted.current) return;
       onReservation(data[0].reservation_id);
       refresh();
     } catch (exception) {
       if (!mounted.current) return;
-      setError(errorText(exception, 'Chưa xác minh được ghế. Hãy kiểm tra danh sách mới.'));
+      reportHoldFailure(exception);
       refresh();
-    } finally { finishOperation(); }
-  }
+    } finally {
+      pendingSeatHolds.delete(holdScope);
+      finishOperation();
+    }
+  }, [reservation, pending, unconfirmedHold, startOperation, showtimeId, onReservation, refresh, finishOperation, pendingSeatHolds, holdScope, reportHoldFailure]);
+
+  useEffect(() => {
+    if (!draft.command || !seats || busy || !consumeCommand(draft.command)) return;
+    if (unconfirmedHold) return;
+    if (reservation || pending) {
+      setError('Hãy chọn Đổi ghế hoặc cập nhật ghế trước khi nhập nhóm ghế mới.');
+      return;
+    }
+    try {
+      void hold(seatIdsForCommand(draft.command, seats));
+    } catch (exception) {
+      setError(exception.message);
+    }
+  }, [draft.command, seats, busy, consumeCommand, reservation, pending, unconfirmedHold, hold]);
 
   async function release(discard = false) {
     if (!reservation || pending || !startOperation()) return;
@@ -134,7 +163,7 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
       else {
         onReservation(null);
         setQuantities({});
-        setSkipFood(false);
+        setChoosingFood(false);
         refresh();
       }
     } catch (exception) {
@@ -145,8 +174,8 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
   }
 
   let preview = null;
-  if (reservation && seconds > 0 && (skipFood || items)) {
-    try { preview = checkoutPayload(showtimeId, reservation, held, skipFood ? [] : items, quantities); }
+  if (hasActiveHold && (!choosingFood || items)) {
+    try { preview = checkoutPayload(showtimeId, reservation, held, choosingFood ? items : [], quantities); }
     catch { /* A missing or invalid price keeps checkout unavailable. */ }
   }
 
@@ -192,15 +221,22 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
       <p role="alert">Chưa tải được suất và ghế.</p>
       <button type="button" className="assistant-direct-link" onClick={refresh}>Tải lại</button>
       <button type="button" className="assistant-direct-link" onClick={onDiscard}>Đóng bước đặt vé</button>
-    </> : !seats ? <p role="status">Đang tải ghế…</p> : reservation ? <>
+    </> : !seats ? <p role="status">Đang tải ghế…</p> : unconfirmedHold ? <>
+      <p className="assistant-error" role="alert">Chưa xác minh được kết quả giữ ghế. Hãy cập nhật ghế trước khi chọn lại.</p>
+      <button type="button" className="assistant-direct-link" onClick={() => {
+        setUnconfirmedHold(false);
+        refresh();
+      }}>Cập nhật ghế</button>
+      <button type="button" className="assistant-direct-link" onClick={onDiscard}>Đóng bước đặt vé</button>
+    </> : reservation ? <>
       <p>Ghế đang giữ {held.map(seat => seat.seat_name).join(', ')} · Tiền vé {formatAmount(held.reduce((total, seat) => total + Number(seat.price), 0))}</p>
       {seconds > 0 ? <p>Còn {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} giữ ghế</p> : <p role="status">Ghế đã hết hạn. Hãy cập nhật để chọn lại.</p>}
-      {seconds > 0 && <>
+      {hasActiveHold && choosingFood && <>
         <h4>Bỏng, nước và combo</h4>
-        {menuError ? <><p role="alert">Chưa tải được thực đơn. Bạn có thể tải lại hoặc bỏ qua.</p>
+        {menuError ? <><p role="alert">Chưa tải được thực đơn. Bạn có thể tải lại hoặc quay lại để thanh toán tiền vé.</p>
           <button type="button" className="assistant-direct-link" onClick={refresh}>Tải lại thực đơn</button>
         </> : !items && <p role="status">Đang tải thực đơn…</p>}
-        {!skipFood && items?.map(item => <div className="assistant-booking-food" key={item.id}>
+        {items?.map(item => <div className="assistant-booking-food" key={item.id}>
           <span>{item.name} · {formatAmount(item.price)}</span>
           <div className="assistant-booking-actions">
             <button type="button" className="assistant-direct-link" aria-label={`Bớt ${item.name}`} disabled={busy || !quantities[item.id]}
@@ -210,18 +246,30 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
               onClick={() => setQuantities(old => ({ ...old, [item.id]: (old[item.id] || 0) + 1 }))}>+</button>
           </div>
         </div>)}
-        <button type="button" className="assistant-direct-link" disabled={busy}
-          onClick={() => { setSkipFood(value => !value); setQuantities({}); }}>{skipFood ? 'Chọn lại đồ ăn' : 'Bỏ qua đồ ăn'}</button>
         {preview && <p><span>Tiền món {formatAmount(Number(preview.total_amount) - preview.seats.reduce((total, seat) => total + Number(seat.price), 0))}</span> · <strong>Tổng {formatAmount(preview.total_amount)}</strong></p>}
       </>}
+      {hasActiveHold && <div className="assistant-booking-actions">
+        <button type="button" className="assistant-primary" onClick={checkout} disabled={busy || !preview}>
+          {choosingFood ? 'Xác nhận đặt vé' : 'Thanh toán'}
+        </button>
+        <button type="button" className="assistant-direct-link" onClick={() => {
+          setItems(null);
+          setMenuError(false);
+          setChoosingFood(value => !value);
+        }} disabled={busy}>
+          {choosingFood ? 'Quay lại' : 'Chọn đồ ăn'}
+        </button>
+      </div>}
       <div className="assistant-booking-actions">
-        {seconds > 0 && <button type="button" className="assistant-primary" onClick={checkout} disabled={busy || !preview}>Xác nhận đặt vé</button>}
-        <button type="button" className="assistant-direct-link" onClick={() => seconds > 0 ? release() : refresh()} disabled={busy}>{seconds > 0 ? 'Đổi ghế' : 'Cập nhật ghế'}</button>
+        <button type="button" className="assistant-direct-link" onClick={() => hasActiveHold ? release() : refresh()} disabled={busy}>
+          {hasActiveHold ? 'Đổi ghế' : 'Cập nhật ghế'}
+        </button>
         {seconds > 0 && <button type="button" className="assistant-direct-link" onClick={() => release(true)} disabled={busy}>Hủy giữ ghế</button>}
         {(seconds === 0 || checkoutConflict) && <button type="button" className="assistant-direct-link" onClick={onDiscard} disabled={busy}>Đóng bước đặt vé</button>}
       </div>
     </> : <>
-      <p>Đã chọn {selected.length} ghế{draft.partySize ? ` · yêu cầu ban đầu ${draft.partySize} vé` : ''}. Bạn có thể gõ “ghế A5 A6”.</p>
+      {busy ? <p role="status">Đang giữ ghế…</p> :
+        <p>Đã chọn {selected.length} ghế{draft.partySize ? ` · yêu cầu ban đầu ${draft.partySize} vé` : ''}. Gõ “ghế A5 A6” để giữ ngay.</p>}
       <div className="assistant-booking-seats" role="group" aria-label="Ghế của suất chiếu">
         {seats.map(seat => <button type="button" key={seat.seat_id} className="assistant-direct-link"
           aria-label={`Ghế ${seat.seat_name}, ${seat.status === 'AVAILABLE' ? formatAmount(seat.price) : 'không khả dụng'}`}
@@ -229,7 +277,7 @@ export default function ChatBooking({ draft, userId, onReservation, onDiscard })
           onClick={() => setSelected(old => old.includes(seat.seat_id) ? old.filter(id => id !== seat.seat_id) : [...old, seat.seat_id])}>{seat.seat_name}</button>)}
       </div>
       <div className="assistant-booking-actions">
-        <button type="button" className="assistant-primary" onClick={hold} disabled={busy || !selected.length}>Giữ ghế</button>
+        <button type="button" className="assistant-primary" onClick={() => hold(selected)} disabled={busy || !selected.length}>Giữ ghế</button>
         <button type="button" className="assistant-direct-link" onClick={onDiscard} disabled={busy}>Đóng bước đặt vé</button>
       </div>
     </>}
