@@ -49,6 +49,9 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
         assert result['verified'] and result['copied'] and len(result['tables'])==11
         assert transfer(source,booking_store)['verified']
         assert not transfer(source,booking_store,apply=True,frozen=True)['copied']
+        with booking_store.connect() as conn:
+            pending = set(conn.execute(text('SELECT kind,key FROM report_dirty WHERE pending')))
+            assert pending == {('booking','41'),('booking','42'),('booked_seats','1'),('config','1:1'),('gate','1')}
         with Session(booking_store) as db:
             booking=db.get(Booking,41); checkout=db.get(Checkout,41)
             assert booking.expires_at is None and checkout.deadline==stamp+timedelta(minutes=10)

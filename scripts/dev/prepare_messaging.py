@@ -22,14 +22,18 @@ SERVICE_KEY_CALLERS = (
 )
 REPORTING_SOURCES = ("booking", "payment", "catalog", "cinema", "review")
 REPORTING_QUEUE = "reporting.bootstrap.v1"
+REPORTING_PUBLISHERS = {
+    source: f"reporting-publisher-{source}" for source in REPORTING_SOURCES
+}
+REPORTING_EVENT_SUFFIXES = ("FactChanged", "Checkpoint", "Heartbeat")
 REPORTING_ROUTES = (
     "BookingConfirmed.v1",
     "ReviewChanged.v1",
     "ReviewSentimentUpdated.v1",
 ) + tuple(
-    f"{event_type}.reporting-source:{source}"
+    f"Report{suffix}.v1.reporting-source:{source}"
     for source in REPORTING_SOURCES
-    for event_type in ("ReportFactChanged.v1", "ReportCheckpoint.v1")
+    for suffix in REPORTING_EVENT_SUFFIXES
 )
 
 
@@ -102,7 +106,17 @@ def definitions(values):
         for kind in kinds: bindings.append(dict(source='cinema.events.v1',vhost=public,destination=queue,destination_type='queue',routing_key=kind,arguments={}))
     queues.append(dict(name='reporting.dead.v1',vhost=public,durable=True,auto_delete=False,arguments={}))
     bindings.append(dict(source='cinema.saga.dead.v1',vhost=public,destination='reporting.dead.v1',destination_type='queue',routing_key='reporting.failed',arguments={}))
-    topics=[dict(user='reporting-publisher-'+name,vhost=public,exchange='cinema.events.v1',read='^$',write=r'^Report(FactChanged|Checkpoint)\.v1\.reporting-source:'+name+'$') for name in REPORTING_SOURCES]
+    reporting_events = "|".join(REPORTING_EVENT_SUFFIXES)
+    topics = [
+        dict(
+            user=user,
+            vhost=public,
+            exchange="cinema.events.v1",
+            read="^$",
+            write=rf"^Report({reporting_events})\.v1\.reporting-source:{source}$",
+        )
+        for source, user in REPORTING_PUBLISHERS.items()
+    ]
     for user,domain,kinds in [('booking-publisher','booking','BookingConfirmed|CheckoutCreated|BookingExpired|PaymentBookingResult'),('payment-saga','payment','PaymentCaptured'),('review-publisher','review','ReviewChanged|ReviewSentimentUpdated')]:
         topics.append(dict(user=user,vhost=public,exchange='cinema.events.v1',read='.*',write=r'^(('+kinds+r')\.v1|Report(FactChanged|Checkpoint)\.v1\.reporting-source:'+domain+r')$'))
     policies=[dict(name='reporting-bootstrap-dlx',vhost=public,pattern=r'^reporting\.bootstrap\.v1$',definition={'dead-letter-exchange':'cinema.saga.dead.v1','dead-letter-routing-key':'reporting.failed'},priority=10,**{'apply-to':'queues'})]
@@ -135,10 +149,15 @@ def merge_definitions(current, proposed):
     for section, fields in keys.items():
         existing_items = current.setdefault(section, [])
         for item in proposed[section]:
-            if not any(
-                all(existing.get(key) == item.get(key) for key in fields)
-                for existing in existing_items
-            ):
+            for existing in existing_items:
+                if all(existing.get(key) == item.get(key) for key in fields):
+                    if (
+                        section == "topic_permissions"
+                        and item["user"] in REPORTING_PUBLISHERS.values()
+                    ):
+                        existing["write"] = item["write"]
+                    break
+            else:
                 existing_items.append(item)
     return current
 

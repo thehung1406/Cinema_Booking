@@ -234,7 +234,7 @@ def main():
     from reporting_service.main import create_app as reporting_app
     from reporting_service.config import Settings as ReportingSettings
     from reporting_service.models import Base as ReportingBase
-    from cinema_platform.reporting import Fact, Checkpoint
+    from cinema_platform.reporting import Checkpoint, Fact, Heartbeat
 
     write_json(
         ROOT / "contracts/openapi/reporting.v1.json",
@@ -251,6 +251,10 @@ def main():
     write_json(
         ROOT / "contracts/events/v1/ReportCheckpoint.schema.json",
         Checkpoint.model_json_schema(),
+    )
+    write_json(
+        ROOT / "contracts/events/v1/ReportHeartbeat.schema.json",
+        Heartbeat.model_json_schema(),
     )
     write_json(
         ROOT / "docs/migration/reporting-owned-schema.json",

@@ -1,3 +1,8 @@
+"""Legacy Booking-side VNPay flow retained after the M9 cutover in ADR 0010.
+
+Staff cancellation still uses the Booking-owned seat and reservation release helper.
+"""
+
 from datetime import datetime,timezone
 from decimal import Decimal
 import logging
@@ -15,6 +20,7 @@ from .events import booking_confirmed
 log=logging.getLogger('booking.payment')
 
 def release_booking(db,booking,reservation_status):
+    """Release this booking's held seats under the caller's Booking locks."""
     reservation=db.get(Reservation,booking.reservation_id)
     if reservation:
         for seat in rows(db,booking.showtime_id,reservation.seat_ids):

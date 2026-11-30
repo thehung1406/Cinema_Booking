@@ -57,7 +57,7 @@ def bootstrap(engine, cfg, source, http=None):
             for value in values:
                 projection.apply(db, value)
             state.bootstrapped = True
-            state.verified_at = None
+            state.invalidate_verification()
             state.snapshot_id = manifest["snapshot_id"]
             state.snapshot_sha256 = manifest["sha256"]
             state.snapshot_at = datetime.fromisoformat(manifest["as_of"])

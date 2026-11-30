@@ -5,16 +5,19 @@ used: dirty keys persist across outages and snapshots overlap versioned events.
 """
 
 import argparse, hashlib, json, os, time
-from datetime import datetime, timezone
+from datetime import timezone
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
-from .events import EventEnvelope, OutboxRecord
+from .events import EventEnvelope
 from .outbox import enqueue, relay_one
 from .broker import Publisher
 from .logging import service_logger
+from .reporting_v2 import seed_missing_keys
+
+REPORT_INTERVAL_SECONDS = 10
 
 
 class Fact(BaseModel):
@@ -38,6 +41,10 @@ class Checkpoint(BaseModel):
     as_of: AwareDatetime
 
 
+class Heartbeat(Checkpoint):
+    pass
+
+
 def wire(source, generation, row):
     return Fact(source=source, generation=generation, **dict(row)).model_dump(
         mode="json"
@@ -55,22 +62,29 @@ def digest_facts(rows):
 
 def checkpoint(engine, source):
     with Session(engine) as db, db.begin():
+        # Materializers set this flag in the same transaction as their fact writes.
+        # Locking the state here fences those commits across the digest read.
         row = (
-            db.execute(text("SELECT * FROM report_source_state WHERE id=1 FOR UPDATE"))
+            db.execute(
+                text(
+                    "SELECT generation, checkpoint FROM report_source_state "
+                    "WHERE id=1 AND needs_checkpoint FOR UPDATE"
+                )
+            )
             .mappings()
-            .one()
+            .one_or_none()
         )
-        if db.execute(
-            text(
-                "SELECT count(*) FROM outbox_events WHERE event_type='ReportFactChanged.v1' AND status<>'PUBLISHED'"
-            )
-        ).scalar_one():
+        if row is None:
             return False
-        if db.execute(
-            text(
-                "SELECT count(*) FROM report_dirty d LEFT JOIN report_source_facts f USING(kind,key) WHERE f.version IS NULL OR d.version>f.version"
-            )
-        ).scalar_one():
+        # A later business write can commit during the scan. Sample the watermark
+        # in the same statement that observes the source caught up.
+        stamp = db.execute(text("""SELECT statement_timestamp()
+                WHERE NOT EXISTS (SELECT 1 FROM report_dirty WHERE pending)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM outbox_events
+                    WHERE event_type='ReportFactChanged.v1' AND status<>'PUBLISHED'
+                  )""")).scalar_one_or_none()
+        if stamp is None:
             return False
         data = [
             wire(source, row["generation"], fact)
@@ -79,10 +93,13 @@ def checkpoint(engine, source):
             ).mappings()
         ]
         version = row["checkpoint"] + 1
-        stamp = datetime.now(timezone.utc)
+        count, sha256 = len(data), digest_facts(data)
         db.execute(
-            text("UPDATE report_source_state SET checkpoint=:version WHERE id=1"),
-            {"version": version},
+            text("""UPDATE report_source_state
+                SET checkpoint=:version, last_checkpoint_count=:count,
+                    last_checkpoint_sha256=:sha256, needs_checkpoint=false
+                WHERE id=1"""),
+            {"version": version, "count": count, "sha256": sha256},
         )
         enqueue(
             db,
@@ -95,14 +112,57 @@ def checkpoint(engine, source):
                 data=dict(
                     source=source,
                     generation=str(row["generation"]),
-                    sha256=digest_facts(data),
-                    count=len(data),
-                    as_of=stamp.isoformat(),
+                    sha256=sha256,
+                    count=count,
+                    as_of=stamp.astimezone(timezone.utc).isoformat(),
                 ),
             ),
             "public",
         )
         return True
+
+
+def publish_heartbeat(engine, source, publish):
+    with engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("""SELECT generation, checkpoint, last_checkpoint_count,
+                              last_checkpoint_sha256, statement_timestamp() AS as_of
+                    FROM report_source_state s
+                    WHERE id=1 AND checkpoint>0 AND NOT needs_checkpoint
+                      AND last_checkpoint_count IS NOT NULL
+                      AND last_checkpoint_sha256 IS NOT NULL
+                      AND NOT EXISTS (SELECT 1 FROM report_dirty WHERE pending)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM outbox_events
+                        WHERE event_type='ReportCheckpoint.v1' AND aggregate_id=:checkpoint_id
+                          AND aggregate_version=s.checkpoint AND status<>'PUBLISHED'
+                      )"""),
+                {"checkpoint_id": source + ":checkpoint"},
+            )
+            .mappings()
+            .one_or_none()
+        )
+    if row is None:
+        return False
+    publish(
+        "public",
+        EventEnvelope(
+            event_type="ReportHeartbeat.v1",
+            producer="reporting-source:" + source,
+            aggregate_id=source + ":heartbeat",
+            aggregate_version=row["checkpoint"],
+            correlation_id="reporting:" + source,
+            data=dict(
+                source=source,
+                generation=str(row["generation"]),
+                sha256=row["last_checkpoint_sha256"],
+                count=row["last_checkpoint_count"],
+                as_of=row["as_of"].astimezone(timezone.utc).isoformat(),
+            ),
+        ),
+    )
+    return True
 
 
 def materialize(engine, source, limit=500):
@@ -113,28 +173,22 @@ def materialize(engine, source, limit=500):
     Intermediate revisions may coalesce: every event is a complete replacement.
     """
     with Session(engine) as db, db.begin():
-        generation = db.execute(
-            text("SELECT generation FROM report_source_state WHERE id=1")
-        ).scalar_one()
-        # Also covers a privileged historical import performed with user triggers disabled.
-        db.execute(
-            text(
-                """INSERT INTO report_dirty(kind,key) SELECT e.kind,e.key FROM reporting_export e
-            LEFT JOIN report_source_facts f USING(kind,key) WHERE f.key IS NULL ON CONFLICT DO NOTHING"""
-            )
-        )
         dirty = (
             db.execute(
                 text(
-                    """SELECT d.* FROM report_dirty d LEFT JOIN report_source_facts f USING(kind,key)
-            WHERE f.version IS NULL OR d.version>f.version ORDER BY d.kind,d.key
-            LIMIT :limit FOR UPDATE OF d SKIP LOCKED"""
+                    """SELECT kind,key,version,changed_at FROM report_dirty
+                    WHERE pending ORDER BY kind,key LIMIT :limit FOR UPDATE SKIP LOCKED"""
                 ),
                 {"limit": limit},
             )
             .mappings()
             .all()
         )
+        if not dirty:
+            return 0
+        generation = db.execute(
+            text("SELECT generation FROM report_source_state WHERE id=1")
+        ).scalar_one()
         for item in dirty:
             payload = db.execute(
                 text(
@@ -171,20 +225,31 @@ def materialize(engine, source, limit=500):
                 data=data,
             )
             enqueue(db, event, "public")
+        db.execute(
+            text("UPDATE report_dirty SET pending=false WHERE kind=:kind AND key=:key"),
+            [{"kind": item["kind"], "key": item["key"]} for item in dirty],
+        )
+        db.execute(
+            text("UPDATE report_source_state SET needs_checkpoint=true WHERE id=1")
+        )
         return len(dirty)
 
 
 def snapshot(engine, source):
+    # An explicit repair snapshot can recover rows imported with triggers disabled.
+    with engine.begin() as conn:
+        seed_missing_keys(conn)
     while materialize(engine, source):
         pass
     sid = uuid4()
-    stamp = datetime.now(timezone.utc)
     with engine.connect().execution_options(
         isolation_level="REPEATABLE READ"
     ) as conn, conn.begin():
-        generation = conn.execute(
-            text("SELECT generation FROM report_source_state WHERE id=1")
-        ).scalar_one()
+        generation, stamp = conn.execute(
+            text(
+                "SELECT generation, statement_timestamp() FROM report_source_state WHERE id=1"
+            )
+        ).one()
         rows = (
             conn.execute(text("SELECT * FROM report_source_facts ORDER BY kind,key"))
             .mappings()
@@ -214,7 +279,7 @@ def snapshot(engine, source):
         snapshot_id=str(sid),
         source=source,
         generation=str(generation),
-        as_of=stamp.isoformat(),
+        as_of=stamp.astimezone(timezone.utc).isoformat(),
         count=len(data),
         sha256=digest,
     )
@@ -241,20 +306,23 @@ def source_router(engine, caller_key_hashes, source):
         limit: int = Query(250, ge=1, le=500),
     ):
         with engine.connect() as conn:
-            if not conn.execute(
-                text("SELECT 1 FROM report_snapshots WHERE id=:id"), {"id": snapshot_id}
-            ).scalar():
-                raise HTTPException(404, "Snapshot not found")
-            rows = (
+            page_rows = (
                 conn.execute(
-                    text(
-                        "SELECT ordinal,fact FROM report_snapshot_rows WHERE snapshot_id=:id AND ordinal>:after ORDER BY ordinal LIMIT :limit"
-                    ),
+                    text("""SELECT page.ordinal, page.fact FROM report_snapshots s
+                        LEFT JOIN LATERAL (
+                          SELECT ordinal,fact FROM report_snapshot_rows
+                          WHERE snapshot_id=s.id AND ordinal>:after
+                          ORDER BY ordinal LIMIT :limit
+                        ) page ON true
+                        WHERE s.id=:id ORDER BY page.ordinal"""),
                     dict(id=snapshot_id, after=after, limit=limit),
                 )
                 .mappings()
                 .all()
             )
+            if not page_rows:
+                raise HTTPException(404, "Snapshot not found")
+            rows = [row for row in page_rows if row["ordinal"] is not None]
             return dict(
                 items=[r["fact"] for r in rows],
                 next_cursor=rows[-1]["ordinal"] if rows else after,
@@ -263,18 +331,13 @@ def source_router(engine, caller_key_hashes, source):
     @router.get("/state")
     def state():
         with engine.connect() as conn:
-            return dict(
-                generation=str(
-                    conn.execute(
-                        text("SELECT generation FROM report_source_state WHERE id=1")
-                    ).scalar_one()
-                ),
-                pending=conn.execute(
-                    text(
-                        "SELECT count(*) FROM report_dirty d LEFT JOIN report_source_facts f USING(kind,key) WHERE f.version IS NULL OR d.version>f.version"
-                    )
-                ).scalar_one(),
-            )
+            generation, pending = conn.execute(
+                text(
+                    """SELECT generation, (SELECT count(*) FROM report_dirty WHERE pending)
+                    FROM report_source_state WHERE id=1"""
+                )
+            ).one()
+            return dict(generation=str(generation), pending=pending)
 
     return router
 
@@ -292,15 +355,12 @@ def main():
         os.environ["REPORT_SOURCE_AMQP_URL"], os.environ["REPORT_SOURCE_AMQP_URL"]
     )
     log = service_logger("report-source-" + args.source)
-    last_checkpoint = 0
+    next_report = time.monotonic()
     try:
         while True:
             try:
                 publisher.service_connections()
                 materialize(engine, args.source)
-                if time.monotonic() - last_checkpoint >= 10:
-                    checkpoint(engine, args.source)
-                    last_checkpoint = time.monotonic()
                 for _ in range(100):
                     publisher.service_connections()
                     if not relay_one(
@@ -309,6 +369,11 @@ def main():
                         event_types=["ReportFactChanged.v1", "ReportCheckpoint.v1"],
                     ):
                         break
+                now = time.monotonic()
+                if now >= next_report:
+                    next_report = now + REPORT_INTERVAL_SECONDS
+                    if not checkpoint(engine, args.source):
+                        publish_heartbeat(engine, args.source, publisher)
             except Exception as exc:
                 publisher.close()
                 log.warning("capture deferred type=%s", type(exc).__name__)

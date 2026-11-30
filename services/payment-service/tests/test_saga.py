@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier
 from types import SimpleNamespace
 from uuid import uuid4
 import hashlib,hmac,urllib.parse,time,os
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select,text,func
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
+from cinema_platform import outbox
 from cinema_platform.auth import hash_service_key
 from cinema_platform.events import EventEnvelope,OutboxRecord,InboxRecord,ReplayAudit
 from cinema_platform.outbox import relay_one
@@ -238,16 +240,19 @@ def test_reconciliation_repairs_missing_result_and_audits_retry(pair,monkeypatch
 
 
 @pytest.mark.parametrize("expired", [False, True])
-def test_reconciliation_retry_preserves_relay_claim(pair, expired):
+def test_reconciliation_retry_preserves_relay_claim(pair, expired, monkeypatch):
     capture(pair, new_order(pair))
     token = str(uuid4())
-    expiry = now() + timedelta(seconds=-1 if expired else 60)
+    clock = now() + timedelta(seconds=31)
+    expiry = clock + timedelta(seconds=-1 if expired else 60)
+    monkeypatch.setattr(reconcile, "now", lambda: clock)
     with Session(pair.pay) as db, db.begin():
         row = db.scalar(select(OutboxRecord))
         row.status, row.attempts, row.lease_token, row.lease_until = "PUBLISHING", 1, token, expiry
-        service.open_case(db, 1, "PAID_UNCONFIRMED")
+        service.open_case(db, 1, "PAID_UNCONFIRMED", detail={"auto_capture_retries": 1})
         case_id = db.scalar(select(Case.id))
 
+    assert reconcile.tick(pair.pay) == 1
     pair.state["permissions"] = ["reports.view"]
     response = pair.pc.post(
         f"/admin/payment-reconciliation/{case_id}/retry", headers=AUTH,
@@ -261,6 +266,7 @@ def test_reconciliation_retry_preserves_relay_claim(pair, expired):
         assert row.lease_token == token and row.lease_until == expiry
         assert db.scalar(select(Payment)).status == "PAID"
         assert db.scalar(select(ReplayAudit)).record_id == case_id
+        assert db.get(Case, case_id).detail["auto_capture_retries"] == 1
 
 
 def test_automatic_capture_retry_requires_current_old_publish_marker(pair, monkeypatch):
@@ -277,20 +283,115 @@ def test_automatic_capture_retry_requires_current_old_publish_marker(pair, monke
     with Session(pair.pay) as db, db.begin():
         row = db.get(OutboxRecord, event_id)
         assert row.status == "PUBLISHED" and row.attempts == 1
+        assert db.scalar(select(Case)).detail.get("auto_capture_retries", 0) == 0
         row.published_at = published_at
 
-    with Session(pair.pay) as db, db.begin():
-        cached = db.get(OutboxRecord, event_id)
+    retry_capture = reconcile.retry_capture
+
+    def retry_after_concurrent_publish(db, payment_id, *, published_before):
         with Session(pair.pay) as concurrent, concurrent.begin():
             concurrent.get(OutboxRecord, event_id).published_at = clock
-        assert reconcile.retry_capture(db, 1, published_before=clock - timedelta(seconds=30)) is False
-        assert cached.status == "PUBLISHED" and cached.published_at == clock
-        cached.published_at = published_at
+        return retry_capture(db, payment_id, published_before=published_before)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reconcile, "retry_capture", retry_after_concurrent_publish)
+        assert reconcile.tick(pair.pay) == 1
+    with Session(pair.pay) as db, db.begin():
+        row = db.get(OutboxRecord, event_id)
+        assert row.status == "PUBLISHED" and row.published_at == clock
+        assert db.scalar(select(Case)).detail.get("auto_capture_retries", 0) == 0
+        row.published_at = published_at
 
     assert reconcile.tick(pair.pay) == 1
     with Session(pair.pay) as db:
         row = db.get(OutboxRecord, event_id)
         assert row.status == "PENDING" and row.attempts == 0
+        assert db.scalar(select(Case)).detail["auto_capture_retries"] == 1
+
+
+def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
+    capture(pair, new_order(pair))
+    clock = now()
+    monkeypatch.setattr(reconcile, "now", lambda: clock)
+    monkeypatch.setattr(outbox, "utcnow", lambda: clock)
+    published = []
+
+    def publish(_destination, event):
+        published.append(event)
+
+    assert relay_one(pair.pay, publish)
+    with Session(pair.pay) as db, db.begin():
+        case = service.open_case(db, 1, "PAID_UNCONFIRMED", detail={"note": "preserved"})
+        case_id = case.id
+
+    for completed, delay in enumerate((30, 60, 120)):
+        due = clock + timedelta(seconds=delay)
+        clock = due - timedelta(microseconds=1)
+        assert reconcile.tick(pair.pay) == 1
+        with Session(pair.pay) as db:
+            assert db.scalar(select(OutboxRecord)).status == "PUBLISHED"
+            assert db.get(Case, case_id).detail.get("auto_capture_retries", 0) == completed
+
+        clock = due
+        assert reconcile.tick(pair.pay) == 1
+        # A delayed relay must not let the next delay start at requeue time.
+        clock += timedelta(seconds=delay + 7)
+        assert reconcile.tick(pair.pay) == 1
+        with Session(pair.pay) as db:
+            row = db.scalar(select(OutboxRecord))
+            assert row.status == "PENDING" and row.attempts == 0 and row.available_at == due
+            assert db.get(Case, case_id).detail == {"note": "preserved", "auto_capture_retries": completed + 1}
+        assert relay_one(pair.pay, publish)
+
+    clock += timedelta(minutes=10)
+    assert reconcile.tick(pair.pay) == 1
+    assert not relay_one(pair.pay, publish)
+    assert published == [published[0]] * 4
+
+    pair.state["permissions"] = ["reports.view"]
+    reason = "Verify delivery after the automated budget was used"
+    response = pair.pc.post(
+        f"/admin/payment-reconciliation/{case_id}/retry", headers=AUTH, json={"reason": reason},
+    )
+    assert response.status_code == 200 and response.json()["queued"] is True
+    assert relay_one(pair.pay, publish)
+    clock += timedelta(minutes=10)
+    assert reconcile.tick(pair.pay) == 1
+    assert not relay_one(pair.pay, publish)
+    assert published == [published[0]] * 5
+
+    # Booking confirms the payment but its result only reaches Payment over HTTP.
+    with Session(pair.book) as db, db.begin():
+        payment_saga.receive(db, published[0])
+    assert reconcile.tick(pair.pay) == 0
+    with Session(pair.pay) as db:
+        case = db.get(Case, case_id)
+        assert case.status == "RESOLVED" and case.detail == {"note": "preserved", "auto_capture_retries": 3}
+        assert db.get(Fulfillment, 1).outcome == "CONFIRMED"
+        assert db.scalar(select(ReplayAudit)).reason == reason
+        assert db.scalar(select(OutboxRecord)).status == "PUBLISHED"
+
+
+def test_concurrent_reconciliation_uses_one_capture_retry(pair, monkeypatch):
+    capture(pair, new_order(pair))
+    assert relay_one(pair.pay, lambda *_: None)
+    clock = now() + timedelta(seconds=31)
+    monkeypatch.setattr(reconcile, "now", lambda: clock)
+    both_polling = Barrier(2, timeout=5)
+
+    def booking_unavailable(_path):
+        both_polling.wait()
+        raise HTTPException(503)
+
+    monkeypatch.setattr(clients, "booking_call", booking_unavailable)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(reconcile.tick, pair.pay)
+        second = pool.submit(reconcile.tick, pair.pay)
+        assert first.result() == second.result() == 1
+
+    with Session(pair.pay) as db:
+        assert db.scalar(select(OutboxRecord)).status == "PENDING"
+        assert db.scalars(select(Case)).one().detail["auto_capture_retries"] == 1
 
 
 def test_provider_evidence_and_ledger_are_immutable(pair):
@@ -373,6 +474,7 @@ def test_reconciliation_detects_blocked_capture_without_downgrading_paid(pair,mo
     assert reconcile.tick(pair.pay)==2
     with Session(pair.pay) as db:
         assert set(db.scalars(select(Case.reason)))=={'EVENT_BLOCKED','PAID_UNCONFIRMED'}
+        assert all(case.detail.get('auto_capture_retries', 0) == 0 for case in db.scalars(select(Case)))
         assert db.scalar(select(OutboxRecord)).status=='BLOCKED' and db.scalar(select(Payment)).status=='PAID'
     deliver(pair)
     with Session(pair.pay) as db: assert set(db.scalars(select(Case.status)))=={'RESOLVED'}

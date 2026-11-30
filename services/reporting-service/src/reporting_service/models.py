@@ -35,3 +35,12 @@ class SourceState(Base):
     checkpoint_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    projection_count: Mapped[int | None] = mapped_column(BigInteger)
+    projection_sha256: Mapped[str | None] = mapped_column(String(64))
+    checkpoint_count: Mapped[int | None] = mapped_column(BigInteger)
+    checkpoint_sha256: Mapped[str | None] = mapped_column(String(64))
+
+    def invalidate_verification(self):
+        self.projection_count = None
+        self.projection_sha256 = None
+        self.verified_at = None
