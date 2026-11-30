@@ -82,6 +82,12 @@ jobs:
         run: git diff --exit-code -- contracts docs/migration/schema-baseline.json docs/migration/import-baseline.json docs/migration/ai-owned-schema.json docs/migration/review-owned-schema.json docs/migration/identity-owned-schema.json docs/migration/catalog-owned-schema.json docs/migration/cinema-owned-schema.json docs/migration/booking-sales-owned-schema.json docs/migration/booking-owned-schema.json docs/migration/booking-payment-owned-schema.json docs/migration/payment-owned-schema.json docs/migration/reporting-owned-schema.json
       - name: Build and verify the isolated Review ML worker image
         run: docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml --profile verification run --build --rm review-inference-smoke
+      - name: Show regression container logs on failure
+        if: failure()
+        continue-on-error: true
+        run: |
+          docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml ps --all || true
+          docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml logs --no-color --timestamps --tail 200
       - uses: actions/upload-artifact@v4
         if: always()
         with:
