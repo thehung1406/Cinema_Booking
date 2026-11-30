@@ -1,79 +1,78 @@
 # Cinema Booking
 
-Chạy phần AI trên máy mới sau khi pull: [hướng dẫn Docker CPU/GPU, tải model và dữ liệu](docs/AI_PORTABLE_SETUP.md). Các file cấu hình riêng, cache model và DB của tác giả không cần sao chép. Phần nhóm cần đọc/gán nhãn/chấm thật: [AI human review](docs/AI_HUMAN_REVIEW.md).
+Cinema Booking là hệ thống đặt vé xem phim, từ tra suất chiếu và chọn ghế đến thanh toán VNPay và nhận vé. Giao diện React gọi API Gateway, phía sau là **9 microservice FastAPI**.
 
-Knowledge base dùng chung đã có PDF và dữ liệu trích xuất trong Git. Chạy `python scripts/ai/restore_knowledge.py` rồi làm theo [hướng dẫn khôi phục và nạp KB](pipelines/knowledge/README.md).
+**[Cài đặt, chạy và kiểm thử](RUNNING.md)**
 
-Hai mô hình cảm xúc phim LR/ViSoBERT đã huấn luyện được chia sẻ bằng Git LFS. Sau `git lfs pull`, chạy `python scripts/ai/check_sentiment_models.py`; xem [hướng dẫn tải và chạy mô hình](pipelines/models/sentiment-demo/README.md).
+## Kiến trúc
 
-Hệ thống đặt vé FastAPI/React đã chuyển sang **9 service có database riêng**: Identity, Catalog, Cinema, Booking, Payment, Review, AI, Notification và Reporting. Gateway cung cấp API chung; Booking giữ ghế/cấp vé, Payment xử lý VNPay và saga, Reporting đọc projection từ sự kiện. Runtime cuối không chạy monolith/Celery cũ.
+Mỗi service sở hữu một cơ sở dữ liệu PostgreSQL riêng. Gateway định tuyến HTTP đến 8 service. Notification nhận sự kiện nội bộ qua RabbitMQ.
 
-Source monolith đã được xóa và test/CI hiện dùng package service cùng fixture SQL độc lập. Hợp đồng API của monolith được lưu làm tài liệu lịch sử của mốc trước khi chuyển đổi. [OpenAPI monolith](contracts/openapi/monolith.v1.json) · [Kết quả dọn source](docs/migration/backend-removal.md)
-
-Kết quả và giới hạn kiểm chứng: [M10](docs/migration/reporting-phase.md). Quy trình chạy, bootstrap và phục hồi: [runbook runtime](docs/runbooks/final-runtime.md). Lịch sử từng mốc: [kế hoạch M1–M10](MICROSERVICES_MIGRATION_PLAN.md).
-
-## Cấu trúc
-
-```text
-apps/web/                  React/Vite; Nginx phục vụ SPA và proxy /api
-gateway/                  HTTP routing, composition và readiness
-services/*-service/        9 owner: package, router, DB/Alembic, API và worker riêng
-packages/python-platform/  Auth client, envelope, outbox/inbox, reporting transport
-pipelines/ml/              Chuẩn bị dữ liệu, train/evaluate offline
-model-store/               Artifact ML được duyệt; ignored, worker mount read-only
-contracts/                 Hợp đồng public/private API và events
-scripts/                   Migration, smoke, audit credential/runtime
-infra/                     RabbitMQ và môi trường kiểm thử độc lập
-compose.yml                Runtime chính tại repository root
-tests/contracts/           Contract web và kiểm tra ranh giới source/build
-tests/fixtures/            Schema nguồn đóng băng cho test chuyển dữ liệu
-docs/                      ADR, bằng chứng chuyển đổi và runbook
+```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 28
+    padding: 10
+---
+flowchart TD
+    accTitle: Kiến trúc Cinema Booking
+    accDescr: Web gọi API Gateway để truy cập các service. Các service phát và nhận sự kiện qua RabbitMQ.
+    Web["Web · React"] --> Gateway["API Gateway"]
+    Gateway -->|HTTP| Owners["8 service qua Gateway"]
+    Owners -->|"Phát sự kiện"| Broker["RabbitMQ"]
+    Broker -->|"Phân phối sự kiện"| Consumers["Booking · Payment<br/>Notification · Reporting"]
 ```
 
-`main.py` của service khởi tạo app, middleware/lifespan; `router/` định nghĩa endpoint và dependency HTTP. Business logic và model thuộc owner tương ứng. Service không truy vấn database của service khác. Ứng dụng monolith đã xóa khỏi working tree; test/công cụ hiện chạy độc lập. Xem [đợt bỏ monolith](docs/migration/backend-removal.md).
-
-## Chạy local
-
-Cần Docker Compose v2; Node 22 và Python 3.11 nếu phát triển ngoài container.
-
-```powershell
-python scripts/dev/prepare_messaging.py
-# Điền các cấu hình riêng trong .env.microservices, không commit file này.
-docker compose --env-file .env.microservices -f compose.yml build
-```
-
-Lần chạy đầu cần migrate các DB, bootstrap Reporting và bật writer theo thứ tự trong [runbook](docs/runbooks/final-runtime.md#khởi-tạo-mới). Không bật Reporting consumer trước bootstrap. Với môi trường đã chuyển đổi/bootstrap:
-
-```powershell
-docker compose --env-file .env.microservices -f compose.yml up -d
-python scripts/dev/audit_runtime.py
-```
-
-| Địa chỉ local | Mục đích |
+| Service | Dữ liệu và trách nhiệm |
 | --- | --- |
-| http://127.0.0.1:5173 | Web |
-| http://127.0.0.1:8080/api | API qua gateway |
-| http://127.0.0.1:8080/health/ready | Readiness các service lõi |
-| http://127.0.0.1:8025 | Mailpit cho email local |
-| 127.0.0.1:8081–8089 | Notification, AI, Review, Identity, Catalog, Cinema, Booking, Payment, Reporting |
+| [Identity](services/identity-service) | Tài khoản, phiên đăng nhập, vai trò và quyền. |
+| [Catalog](services/catalog-service) | Phim, thực đơn và báo giá đồ ăn. |
+| [Cinema](services/cinema-service) | Rạp, phòng chiếu, sơ đồ ghế, lịch chiếu và mở bán. |
+| [Booking](services/booking-service) | Giữ ghế, chốt giá đơn, cấp vé và check-in. |
+| [Payment](services/payment-service) | Giao dịch VNPay, bằng chứng thanh toán và đối soát. |
+| [Notification](services/notification-service) | Hàng đợi gửi email và kết quả gửi. |
+| [Review](services/review-service) | Đánh giá phim, kiểm duyệt và kết quả phân tích cảm xúc. |
+| [AI](services/ai-service) | Hội thoại, kho tri thức và công cụ tra cứu, hỗ trợ đặt vé. |
+| [Reporting](services/reporting-service) | Dữ liệu tổng hợp và báo cáo quản trị. |
 
-Fresh database không có tài khoản/dữ liệu phim/ghế mẫu; tạo qua quy trình quản trị của owner. Không dùng `--remove-orphans` hay `down -v` với môi trường chuyển đổi còn giữ archive.
+## Luồng nghiệp vụ
 
-## Kiểm thử
+### Đặt vé và thanh toán
 
-```powershell
-python scripts/dev/prepare_messaging.py --test
-docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests
-docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml --profile verification run --build --rm review-inference-smoke
-docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml down
+Booking giữ ghế có thời hạn và lưu giá vé, giá đồ ăn tại thời điểm tạo đơn. Payment xác minh kết quả VNPay rồi phát sự kiện qua RabbitMQ. Booking cấp vé nếu lượt giữ ghế còn hợp lệ. Giao dịch trùng hoặc đến muộn được xử lý theo [luồng đối soát thanh toán](docs/adr/0010-payment-saga.md).
 
-cd apps/web
-npm ci
-npm test
-npm run lint
-npm run build
+```mermaid
+---
+config:
+  flowchart:
+    rankSpacing: 28
+    padding: 10
+---
+flowchart TD
+    accTitle: Luồng đặt vé và thanh toán VNPay
+    accDescr: Khách chọn suất và giữ ghế. Sau khi Payment xác minh giao dịch VNPay, Booking cấp vé và Notification gửi email.
+    Selection["Chọn suất và ghế"] --> Hold["Booking giữ ghế<br/>và chốt giá đơn"]
+    Hold --> VNPay["Thanh toán qua VNPay"]
+    VNPay --> Capture["Payment xác minh<br/>giao dịch"]
+    Capture -->|"PaymentCaptured.v1"| Ticket["Booking xác nhận<br/>và cấp vé"]
+    Ticket -->|"Yêu cầu gửi email"| Email["Notification gửi email"]
 ```
 
-Benchmark M10 chạy riêng, tránh phụ thuộc tốc độ máy trong CI: `python -m pytest services/reporting-service/tests/benchmark_m10.py -q -s` bên trong test runner đã cài các service và cấu hình DB/broker test. Chi tiết tải/ngưỡng và bằng chứng nằm trong báo cáo M10.
+### Các luồng khác
 
-VNPay thật, SMTP production và model đã được đánh giá cần cấu hình theo môi trường triển khai. M10 không phát sinh giao dịch tiền thật hoặc tự train/promote model. Khi sentiment backend bị tắt, review không được gán nhãn giả.
+- **Xác thực.** Identity cấp access token, xoay vòng refresh token qua cookie `HttpOnly` và kiểm tra phiên cùng quyền hiện hành. [Thiết kế phiên đăng nhập](docs/adr/0006-identity-tokens-and-session-store.md)
+- **Mở bán suất chiếu.** Cinema công bố phiên bản mở bán và chờ Booking xác nhận trước khi cho đặt ghế. [Thiết kế mở bán](docs/adr/0008-cinema-versioned-sales-gate.md)
+- **Phân tích cảm xúc.** Review lưu đánh giá và kiểm duyệt. Khi bật suy luận, worker đọc mô hình đã duyệt ở chế độ chỉ đọc rồi cập nhật nhãn cảm xúc theo phiên bản đánh giá. Compose mặc định tắt suy luận. [Thiết kế Review và AI](docs/AI_ARCHITECTURE.md#huấn-luyện-và-suy-luận-cảm-xúc)
+- **Trợ lý AI.** Trợ lý tra lịch, giá và ghế qua API của service phụ trách. RAG truy xuất tài liệu đã duyệt để trả lời kèm nguồn. Neo4j và mô hình sinh câu trả lời cần cấu hình riêng. Người dùng có thể yêu cầu giữ ghế trong chat, xác nhận tạo đơn trên giao diện rồi sang trang thanh toán. [Thiết kế trợ lý và RAG](docs/AI_ARCHITECTURE.md#rag-kết-nối-knowledge-base)
+- **Báo cáo.** Reporting nhận sự kiện từ Catalog, Cinema, Booking, Payment và Review để cập nhật dữ liệu tổng hợp. Báo cáo hiển thị mốc dữ liệu và cảnh báo khi dữ liệu nguồn bị chậm. [Thiết kế dữ liệu báo cáo](docs/adr/0011-reporting-owned-projection.md)
+
+## Cấu trúc mã nguồn
+
+- **Giao diện và gateway** — [`apps/web/`](apps/web), [`gateway/`](gateway)
+- **Service nghiệp vụ** — [`services/`](services)
+- **Hợp đồng và thư viện dùng chung** — [`contracts/`](contracts), [`packages/python-platform/`](packages/python-platform)
+- **Pipeline AI/ML** — [`pipelines/knowledge/`](pipelines/knowledge), [`pipelines/ml/`](pipelines/ml)
+- **Hạ tầng và kiểm thử** — [`compose.yml`](compose.yml), [`infra/`](infra), [`scripts/`](scripts), [`tests/`](tests)
+
+[Cấu trúc chi tiết và ranh giới service](PROJECT_STRUCTURE_MICROSERVICES.md) · [Tài liệu kỹ thuật](docs)
