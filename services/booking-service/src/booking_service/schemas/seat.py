@@ -9,6 +9,7 @@ class HoldSeatRequest(BaseModel):
     reservation_id: Optional[str] = Field(default=None,max_length=36)
     showtime_id: int = Field(..., description="ID suất chiếu", gt=0)
     seat_ids: List[int] = Field(..., min_length=1, description="Danh sách ID ghế cần giữ")
+    require_exact_selection: bool = Field(default=False, description="Chỉ dùng lại lượt giữ có cùng danh sách ghế")
 
 
 class ReleaseSeatRequest(BaseModel):

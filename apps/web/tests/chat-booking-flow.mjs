@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 const browser = await chromium.launch(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {});
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:5174';
 
-async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expires, releaseAction, reopen }) {
+async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expires, releaseAction, reopen, reloadMenu }) {
   const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
   await page.addInitScript(() => localStorage.setItem('userInfo', JSON.stringify({ id: 7, access_token: 'mock-token', role: 'USER' })));
   const reservation = '915167e4-6130-4ad0-826c-7922986d41da';
@@ -22,6 +22,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
   let held = [];
   const openedShowtimes = [];
   const holdGate = reopen ? Promise.withResolvers() : null;
+  const menuGate = reloadMenu ? Promise.withResolvers() : null;
   const holds = [];
   const releases = [];
   const checkouts = [];
@@ -53,7 +54,8 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     if (path === '/showtimes/11') body = show;
     if (path === '/seats/showtime/11') {
       inventoryReads++;
-      body = [4, 5].map(id => ({
+      const seatIds = holdFailure === 'delayed' ? [4, 5, 7] : [4, 5];
+      body = seatIds.map(id => ({
         seat_id: id, seat_name: `A${id + 1}`, price: 90000,
         status: held.includes(id) ? 'HOLD' : 'AVAILABLE', is_held_by_me: held.includes(id),
         hold_expired_at: held.includes(id) ? expiry : null, reservation_id: held.includes(id) ? reservation : null,
@@ -61,7 +63,12 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     }
     if (path === '/food-items') {
       menuReads++;
-      body = [{ id: 3, name: 'Combo test', category: 'COMBO', price: '60000.00' }];
+      if (reloadMenu && menuReads === 2) {
+        await menuGate.promise;
+        status = 503;
+      } else {
+        body = [{ id: 3, name: 'Combo test', category: 'COMBO', price: menuReads > 1 ? '70000.00' : '60000.00' }];
+      }
     }
     if (path === '/ai/booking/hold') {
       const payload = request.postDataJSON();
@@ -70,6 +77,9 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       if (holdFailure === 'conflict') {
         status = 409;
         body = { detail: 'Ghế đang được giữ hoặc đã bán' };
+      } else if (holdFailure === 'delayed') {
+        status = 503;
+        body = { detail: 'Chưa nhận được kết quả giữ ghế' };
       } else {
         held = payload.seat_ids;
         if (holdFailure === 'lost') {
@@ -179,12 +189,22 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       assert.equal(await pay.count(), 0);
       return;
     }
+    if (holdFailure === 'delayed') {
+      const refreshSeats = booking.getByRole('button', { name: 'Cập nhật ghế', exact: true });
+      await refreshSeats.waitFor({ timeout: 3000 });
+      assert.equal(inventoryReads, 2, 'First refresh sees the original hold before it commits');
+      assert.equal(await booking.getByRole('button', { name: 'Giữ ghế', exact: true }).count(), 0);
+      await ask(chat, 'Ghế A8');
+      assert.equal(holds.length, 1, 'A different hold is blocked until inventory has been checked again');
+      held = [4, 5];
+      await refreshSeats.click();
+    }
     await pay.waitFor({ timeout: 7000 });
     await chooseFood.waitFor();
     await booking.getByText(/^Ghế đang giữ A5, A6/).waitFor();
     if (holdFailure === 'lost') assert.equal(await booking.getByRole('alert').count(), 0);
     assert.deepEqual(holds, [{ payload: { showtime_id: 11, seat_ids: [4, 5] }, auth: 'Bearer mock-token' }]);
-    assert.deepEqual(openedShowtimes, ['/showtimes/11', '/showtimes/11']);
+    assert.deepEqual(openedShowtimes, Array(holdFailure === 'delayed' ? 3 : 2).fill('/showtimes/11'));
     assert.equal(menuReads, 0);
     assert.equal(checkouts.length, 0);
 
@@ -213,7 +233,20 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       await booking.getByRole('button', { name: 'Thêm Combo test' }).click();
       assert.equal(menuReads, 1);
       assert.equal(checkouts.length, 0);
-      await booking.getByRole('button', { name: 'Xác nhận đặt vé' }).click();
+      const confirm = booking.getByRole('button', { name: 'Xác nhận đặt vé' });
+      if (reloadMenu) {
+        await booking.getByRole('button', { name: 'Quay lại', exact: true }).click();
+        assert.equal(await pay.isEnabled(), true);
+        const reload = page.waitForRequest('**/api/food-items');
+        await chooseFood.click();
+        await reload;
+        assert.equal(await confirm.isDisabled(), true, 'An in-flight menu request invalidates the old quote');
+        menuGate.resolve();
+        await booking.getByText(/Chưa tải được thực đơn/).waitFor();
+        assert.equal(await confirm.isDisabled(), true, 'A failed menu request keeps the quote unavailable');
+        await booking.getByRole('button', { name: 'Tải lại thực đơn' }).click();
+      }
+      await confirm.click();
     } else {
       await pay.click();
     }
@@ -233,9 +266,9 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     await page.waitForURL('**/payment/77');
     assert.equal(checkouts.length, retry ? 2 : 1);
     assert.equal(holds.length, 1);
-    assert.equal(menuReads, food ? 1 : 0);
+    assert.equal(menuReads, reloadMenu ? 3 : food ? 1 : 0);
     assert.ok(checkouts[0].key);
-    assert.equal(checkouts[0].body.total_amount, food ? '240000.00' : '180000.00');
+    assert.equal(checkouts[0].body.total_amount, reloadMenu ? '250000.00' : food ? '240000.00' : '180000.00');
     assert.deepEqual(checkouts[0].body.food_items, food ? [{ food_item_id: 3, quantity: 1 }] : []);
     if (retry) assert.deepEqual(checkouts[0], checkouts[1]);
     await page.goto(`${base}/about`);
@@ -245,6 +278,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     assert.deepEqual(errors, []);
   } finally {
     holdGate?.resolve();
+    menuGate?.resolve();
     await page.close();
   }
 }
@@ -258,10 +292,12 @@ try {
   await run({ typed: true, holdFailure: 'conflict' });
   await run({ typed: true, reopen: true });
   await run({ typed: true, holdFailure: 'lost' });
+  await run({ typed: true, holdFailure: 'delayed' });
+  await run({ typed: true, food: true, reloadMenu: true });
   await run({ typed: true, releaseAction: 'Đổi ghế' });
   await run({ typed: true, releaseAction: 'Hủy giữ ghế' });
   await run({ typed: true, expires: true });
-  console.log('Chat booking passed: typed and manual hold, stale and expired seats, release, both checkout paths, idempotent retry, and issued tickets.');
+  console.log('Chat booking passed: typed and manual hold, late hold recovery, stale and expired seats, release, fresh menu checkout, ticket-only checkout, idempotent retry, and issued tickets.');
 } finally {
   await browser.close();
 }

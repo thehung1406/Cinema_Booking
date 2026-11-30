@@ -65,7 +65,7 @@ def test_booking_writes_preserve_customer_authorization_and_idempotency(client_f
         payload = json.loads(request.content)
         calls.append(request.url.path)
         if request.url.path == "/seats/hold":
-            assert payload == {"showtime_id": 11, "seat_ids": [4]}
+            assert payload == {"showtime_id": 11, "seat_ids": [4], "require_exact_selection": True}
             return httpx.Response(200, json=[dict(seat_id=4, seat_name="A5", status="HOLD", reservation_id=RESERVATION, hold_expired_at=DEADLINE)])
         if request.url.path == "/bookings":
             assert request.headers["idempotency-key"] == "same-confirmation"

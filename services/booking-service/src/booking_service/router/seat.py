@@ -15,7 +15,7 @@ def count(showtime_id:int,db=Depends(get_session)):
 
 @router.post('/hold',response_model=list[HoldSeatResponse])
 def hold(body:HoldSeatRequest,db=Depends(get_session),user=Depends(get_current_user)):
-    return reservations.hold(db,body.showtime_id,body.seat_ids,user.id,body.reservation_id)
+    return reservations.hold(db,body.showtime_id,body.seat_ids,user.id,body.reservation_id,require_exact_selection=body.require_exact_selection)
 
 @router.post('/release')
 def release(body:ReleaseSeatRequest,db=Depends(get_session),user=Depends(get_current_user)):

@@ -143,7 +143,10 @@ class BookingTools:
             raise HTTPException(503, "Chưa nhận được kết quả từ dịch vụ đặt vé. Vui lòng thử lại.") from exc
 
     def hold(self, body):
-        result = self._request(self.settings.booking_origin, "POST", "/seats/hold", payload=body.model_dump(mode="json", exclude_none=True))
+        payload = body.model_dump(mode="json", exclude_none=True)
+        if body.reservation_id is None:
+            payload["require_exact_selection"] = True
+        result = self._request(self.settings.booking_origin, "POST", "/seats/hold", payload=payload)
         try:
             seats = TypeAdapter(list[HeldSeat]).validate_python(result)
             if sorted(seat.seat_id for seat in seats) != sorted(body.seat_ids) or len({(seat.reservation_id, seat.hold_expired_at) for seat in seats}) != 1:
