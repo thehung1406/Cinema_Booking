@@ -18,8 +18,27 @@ const ok = (config, data) => ({
   data,
 });
 
-const createTestClient = (adapter) => {
-  let token = 'expired-access';
+const accessToken = (sid, sub, jti) =>
+  `header.${Buffer.from(JSON.stringify({ sid, sub, jti })).toString('base64url')}.signature`;
+const expiredAccess = accessToken('first-session', '1', 'expired');
+const freshAccess = accessToken('first-session', '1', 'fresh');
+const otherAccess = accessToken('second-session', '2', 'fresh');
+
+test.beforeEach(() => {
+  let pending = Promise.resolve();
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request(_name, callback) {
+        const result = pending.then(callback);
+        pending = result.catch(() => {});
+        return result;
+      },
+    },
+  });
+});
+
+const createTestClient = (adapter, session = { token: expiredAccess }) => {
   let cleared = 0;
   let redirects = 0;
 
@@ -30,9 +49,9 @@ const createTestClient = (adapter) => {
   });
 
   client.interceptors.request.use((config) => {
-    if (!config._skipAuthRefresh && token) {
+    if (!config._skipAuthRefresh && !config._retry && session.token) {
       config.headers = config.headers || {};
-      config.headers.Authorization = `Bearer ${token}`;
+      config.headers.Authorization = `Bearer ${session.token}`;
     }
     return config;
   });
@@ -40,12 +59,12 @@ const createTestClient = (adapter) => {
   client.interceptors.response.use(
     (response) => response,
     createResponseErrorHandler(client, {
-      getToken: () => token,
+      getToken: () => session.token,
       saveAccessToken: (next) => {
-        token = next;
+        session.token = next;
       },
       clear: () => {
-        token = null;
+        session.token = null;
         cleared += 1;
       },
       redirectToLogin: () => {
@@ -56,7 +75,7 @@ const createTestClient = (adapter) => {
 
   return {
     client,
-    state: () => ({ token, cleared, redirects }),
+    state: () => ({ token: session.token, cleared, redirects }),
   };
 };
 
@@ -72,9 +91,9 @@ test('concurrent 401 responses trigger a single /auth/refresh and retry all requ
       assert.equal(config.withCredentials, true);
       assert.equal(config.headers?.Authorization, undefined);
       await new Promise((resolve) => setTimeout(resolve, 10));
-      return ok(config, { access_token: 'fresh-access', token_type: 'bearer' });
+      return ok(config, { access_token: freshAccess, token_type: 'bearer' });
     }
-    if (config.headers?.Authorization === 'Bearer fresh-access') {
+    if (config.headers?.Authorization === `Bearer ${freshAccess}`) {
       return ok(config, { url: config.url });
     }
     throw httpError(config, 401);
@@ -91,7 +110,100 @@ test('concurrent 401 responses trigger a single /auth/refresh and retry all requ
     results.map((r) => r.data.url),
     ['/bookings', '/auth/me', '/admin/session'],
   );
-  assert.deepEqual(state(), { token: 'fresh-access', cleared: 0, redirects: 0 });
+  assert.deepEqual(state(), { token: freshAccess, cleared: 0, redirects: 0 });
+});
+
+test('two tabs with the same expired access token rotate the shared cookie only once', async () => {
+  const session = { token: expiredAccess };
+  let refreshCalls = 0;
+  const adapter = async (config) => {
+    if (config.url === '/auth/refresh') {
+      refreshCalls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return ok(config, { access_token: freshAccess });
+    }
+    if (config.headers.Authorization === `Bearer ${freshAccess}`) return ok(config, {});
+    throw httpError(config, 401);
+  };
+  const first = createTestClient(adapter, session);
+  const second = createTestClient(adapter, session);
+
+  await Promise.all([first.client.get('/bookings'), second.client.get('/auth/me')]);
+
+  assert.equal(refreshCalls, 1);
+  assert.equal(session.token, freshAccess);
+});
+
+for (const [description, replacement] of [
+  ['a different account', otherAccess],
+  ['a new login for the same account', accessToken('second-session', '1', 'fresh')],
+]) {
+  test(`does not adopt the refresh token response or retry when the cookie belongs to ${description}`, async () => {
+    let attempts = 0;
+    const { client, state } = createTestClient(async (config) => {
+      if (config.url === '/auth/refresh') return ok(config, { access_token: replacement });
+      attempts += 1;
+      if (config._retry) return ok(config, {});
+      throw httpError(config, 401);
+    });
+
+    await assert.rejects(client.post('/bookings', { showtime_id: 1 }));
+
+    assert.equal(attempts, 1);
+    assert.deepEqual(state(), { token: null, cleared: 1, redirects: 1 });
+  });
+}
+
+test('a delayed 401 leaves the newly signed-in session alone', async () => {
+  const session = { token: expiredAccess };
+  let refreshCalls = 0;
+  const { client, state } = createTestClient(async (config) => {
+    if (config.url === '/auth/refresh') {
+      refreshCalls += 1;
+      return ok(config, { access_token: otherAccess });
+    }
+    if (config._retry) return ok(config, {});
+    session.token = otherAccess;
+    throw httpError(config, 401);
+  }, session);
+
+  await assert.rejects(client.get('/bookings'));
+
+  assert.equal(refreshCalls, 0);
+  assert.deepEqual(state(), { token: otherAccess, cleared: 0, redirects: 0 });
+});
+
+test('a refresh response cannot overwrite a session changed while it was pending', async () => {
+  const session = { token: expiredAccess };
+  const { client, state } = createTestClient(async (config) => {
+    if (config.url === '/auth/refresh') {
+      session.token = otherAccess;
+      return ok(config, { access_token: freshAccess });
+    }
+    if (config._retry) return ok(config, {});
+    throw httpError(config, 401);
+  }, session);
+
+  await assert.rejects(client.get('/bookings'));
+
+  assert.deepEqual(state(), { token: otherAccess, cleared: 0, redirects: 0 });
+});
+
+test('requires sign-in again when the browser cannot coordinate cookie rotation', async () => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  let refreshCalls = 0;
+  const { client, state } = createTestClient(async (config) => {
+    if (config.url === '/auth/refresh') {
+      refreshCalls += 1;
+      return ok(config, { access_token: freshAccess });
+    }
+    throw httpError(config, 401);
+  });
+
+  await assert.rejects(client.get('/bookings'));
+
+  assert.equal(refreshCalls, 0);
+  assert.deepEqual(state(), { token: null, cleared: 1, redirects: 1 });
 });
 
 test('failed /auth/refresh clears session and redirects once', async () => {
@@ -125,5 +237,5 @@ test('401 on /auth/login does not refresh, clear session, or redirect', async ()
 
   await assert.rejects(() => client.post('/auth/login', 'username=u&password=wrong'));
   assert.equal(refreshCalls, 0);
-  assert.deepEqual(state(), { token: 'expired-access', cleared: 0, redirects: 0 });
+  assert.deepEqual(state(), { token: expiredAccess, cleared: 0, redirects: 0 });
 });

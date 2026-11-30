@@ -16,6 +16,40 @@ export const API_BASE_URL = env.VITE_API_BASE_URL
 const isAuthPath = (url, suffix) =>
   typeof url === 'string' && new RegExp(`(^|/)${suffix.replace(/^\//, '')}(\\?|$)`).test(url);
 
+export const withAuthSessionLock = (operation) => {
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request('cinema-auth-session', () => operation(true));
+  return operation(false);
+};
+
+const readSessionClaims = (token) => {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const { sid, sub } = JSON.parse(atob(payload));
+    if (typeof sid === 'string' && sid && typeof sub === 'string' && sub) {
+      return { sid, sub };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+const sameSession = (first, second) => {
+  if (!first || !second) return false;
+  if (first === second) return true;
+  // These claims only select a retry credential. The server validates the JWT.
+  const firstSession = readSessionClaims(first);
+  const secondSession = readSessionClaims(second);
+  return Boolean(firstSession && secondSession
+    && firstSession.sid === secondSession.sid && firstSession.sub === secondSession.sub);
+};
+
+const bearerToken = (config) => {
+  const authorization = config.headers?.Authorization;
+  return typeof authorization === 'string' ? authorization.match(/^Bearer (\S+)$/i)?.[1] : null;
+};
+
 // Tạo axios instance với cấu hình mặc định
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -36,29 +70,9 @@ export const createResponseErrorHandler = (
     },
   } = {},
 ) => {
-  let refreshPromise = null;
-
-  const refreshAccessToken = () => {
-    if (!refreshPromise) {
-      // Single-flight refresh avoids parallel replay of rotated refresh cookies.
-      refreshPromise = client
-        .post('/auth/refresh', null, { _skipAuthRefresh: true })
-        .then((res) => {
-          const accessToken = res.data?.access_token;
-          if (!accessToken) throw new Error('Missing access_token in refresh response');
-          saveAccessToken(accessToken, res.data?.token_type);
-          return accessToken;
-        })
-        .catch((refreshError) => {
-          clear();
-          redirectToLogin();
-          throw refreshError;
-        })
-        .finally(() => {
-          refreshPromise = null;
-        });
-    }
-    return refreshPromise;
+  const endSession = () => {
+    clear();
+    redirectToLogin();
   };
 
   return async (error) => {
@@ -72,13 +86,43 @@ export const createResponseErrorHandler = (
       return Promise.reject(error);
     }
 
-    if (original._retry || isAuthPath(url, '/auth/refresh') || !getToken()) {
-      clear();
-      redirectToLogin();
-      return Promise.reject(error);
+    const failedToken = bearerToken(original);
+    const currentToken = getToken();
+    if (!failedToken && !currentToken) endSession();
+    if (!sameSession(failedToken, currentToken)) throw error;
+
+    if (original._retry || isAuthPath(url, '/auth/refresh')) {
+      if (failedToken === currentToken) endSession();
+      throw error;
     }
 
-    const nextToken = await refreshAccessToken();
+    const nextToken = await withAuthSessionLock(async (locked) => {
+      const sharedToken = getToken();
+      if (!sameSession(failedToken, sharedToken)) return null;
+      if (sharedToken !== failedToken) return sharedToken;
+
+      // An uncoordinated refresh can revoke the entire session on cookie reuse.
+      if (!locked) {
+        endSession();
+        return null;
+      }
+
+      try {
+        const { data } = await client.post('/auth/refresh', null, { _skipAuthRefresh: true });
+        if (getToken() !== sharedToken) return null;
+        const accessToken = data?.access_token;
+        if (!sameSession(failedToken, accessToken)) {
+          throw new Error('Refresh response does not match the current session');
+        }
+        saveAccessToken(accessToken, data.token_type);
+        return accessToken;
+      } catch (refreshError) {
+        if (getToken() === sharedToken) endSession();
+        throw refreshError;
+      }
+    });
+
+    if (!sameSession(nextToken, getToken())) throw error;
     original._retry = true;
     original.headers = original.headers || {};
     original.headers.Authorization = `Bearer ${nextToken}`;
@@ -91,6 +135,9 @@ api.interceptors.request.use(
   (config) => {
     if (!config._skipAuthRefresh) {
       const token = getAccessToken();
+      if (config._retry && !sameSession(bearerToken(config), token)) {
+        throw new axios.CanceledError('Authentication session changed');
+      }
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
