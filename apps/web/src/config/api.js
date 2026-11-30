@@ -82,7 +82,11 @@ export const createResponseErrorHandler = (
     }
 
     const url = original.url || '';
-    if (original._skipAuthRefresh || isAuthPath(url, '/auth/login')) {
+    if (
+      original._skipAuthRefresh
+      || isAuthPath(url, '/auth/login')
+      || isAuthPath(url, '/auth/refresh')
+    ) {
       return Promise.reject(error);
     }
 
@@ -91,7 +95,7 @@ export const createResponseErrorHandler = (
     if (!failedToken && !currentToken) endSession();
     if (!sameSession(failedToken, currentToken)) throw error;
 
-    if (original._retry || isAuthPath(url, '/auth/refresh')) {
+    if (original._retry) {
       if (failedToken === currentToken) endSession();
       throw error;
     }

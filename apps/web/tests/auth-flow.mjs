@@ -9,6 +9,9 @@ const shots = process.env.UI_SCREENSHOT_DIR;
 if (shots) await mkdir(shots, { recursive: true });
 const page = await browser.newPage();
 const errors = [], registrations = [], logins = [];
+const wrongPassword = 'wrong-password';
+const invalidCredentials = 'Invalid username or password';
+let loginRefreshes = 0;
 let reject = true;
 page.on('pageerror', e => errors.push(e.message));
 await page.route('**/*', async route => {
@@ -19,7 +22,18 @@ await page.route('**/*', async route => {
     registrations.push(request.postDataJSON());
     return route.fulfill({ status: reject ? 503 : 201, json: reject ? { detail: 'Chưa kết nối được. Vui lòng thử lại.' } : { id: 7, username: 'auth-test', role: 'CUSTOMER' } });
   }
-  if (path === '/auth/login') { logins.push(request.postData()); return route.fulfill({ json: { access_token: 'fixture-only' } }); }
+  if (path === '/auth/login') {
+    const form = new URLSearchParams(request.postData());
+    logins.push(form);
+    if (form.get('password') === wrongPassword) {
+      return route.fulfill({ status: 401, json: { detail: invalidCredentials } });
+    }
+    return route.fulfill({ json: { access_token: 'fixture-only' } });
+  }
+  if (path === '/auth/refresh') {
+    loginRefreshes += 1;
+    return route.fulfill({ status: 401, json: { detail: 'No refresh cookie' } });
+  }
   if (path === '/auth/me') return route.fulfill({ json: { id: 7, username: 'auth-test', role: 'CUSTOMER' } });
   return route.fulfill({ json: [] });
 });
@@ -35,7 +49,84 @@ async function fill(password, email = 'auth-test@example.com') {
   await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
   await page.getByLabel('Xác nhận mật khẩu', { exact: true }).fill(password);
 }
+
+async function checkInvalidLogin() {
+  await page.goto(base + '/login');
+  const username = page.getByLabel('Tên đăng nhập', { exact: true });
+  const password = page.getByLabel('Mật khẩu', { exact: true });
+  await username.fill('auth-test');
+  await password.fill(wrongPassword);
+  const documentStart = await page.evaluate(() => performance.timeOrigin);
+
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: invalidCredentials }).waitFor();
+  assert.equal(page.url(), base + '/login');
+  assert.equal(await page.evaluate(() => performance.timeOrigin), documentStart, 'Login kept the same document');
+  assert.equal(await username.inputValue(), 'auth-test');
+  assert.equal(await password.inputValue(), wrongPassword);
+  assert.equal(logins.length, 1);
+  assert.equal(loginRefreshes, 0);
+}
+
+async function checkConcurrentPaymentRefresh() {
+  const paymentPage = await browser.newPage();
+  paymentPage.on('pageerror', e => errors.push(e.message));
+  const token = (jti) => `header.${Buffer.from(JSON.stringify({ sid: 'payment-session', sub: '7', jti })).toString('base64url')}.signature`;
+  const expiredToken = token('expired');
+  const freshToken = token('refreshed');
+  await paymentPage.addInitScript(access_token => {
+    localStorage.setItem('userInfo', JSON.stringify({ id: 7, username: 'auth-test', role: 'CUSTOMER', access_token }));
+  }, expiredToken);
+  await paymentPage.context().addCookies([{
+    name: 'refresh_token', value: 'payment-fixture', domain: new URL(base).hostname, path: '/api/auth',
+    httpOnly: true, sameSite: 'Lax',
+  }]);
+
+  const responses = new Map([
+    ['/bookings/77', { id: 77, filmTitle: 'Phim kiểm thử', seats: [{ seat_id: 1, seat_name: 'A1' }], foodItems: [], totalAmount: 75000, bookingStatus: 'PENDING' }],
+    ['/payment/status/77', { booking_id: 77, provider_status: 'PENDING', fulfillment_status: 'AWAITING_PAYMENT', can_retry: true }],
+  ]);
+  const authorization = new Map([...responses.keys()].map(path => [path, []]));
+  const refreshRequests = [];
+  await paymentPage.route('**/*', async route => {
+    const request = route.request();
+    if (!['fetch', 'xhr'].includes(request.resourceType())) return route.continue();
+    const path = new URL(request.url()).pathname.replace(/^\/api/, '');
+    if (path === '/auth/refresh') {
+      const headers = await request.allHeaders();
+      refreshRequests.push({ method: request.method(), cookie: headers.cookie, authorization: headers.authorization });
+      await unauthorizedResponses;
+      return route.fulfill({ json: { access_token: freshToken, token_type: 'bearer' } });
+    }
+    if (responses.has(path)) {
+      const bearer = request.headers().authorization;
+      authorization.get(path).push(bearer);
+      if (bearer !== `Bearer ${freshToken}`) {
+        return route.fulfill({ status: 401, json: { detail: 'Expired access token' } });
+      }
+      return route.fulfill({ json: responses.get(path) });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  const unauthorizedResponses = Promise.all([...responses.keys()].map(path =>
+    paymentPage.waitForResponse(response =>
+      response.status() === 401 && new URL(response.url()).pathname === '/api' + path
+    )
+  ));
+  await Promise.all([paymentPage.goto(base + '/payment/77'), unauthorizedResponses]);
+  await paymentPage.getByRole('heading', { name: 'Hoàn tất đơn vé', exact: true }).waitFor();
+  assert.equal(paymentPage.url(), base + '/payment/77');
+  assert.deepEqual(refreshRequests, [{ method: 'POST', cookie: 'refresh_token=payment-fixture', authorization: undefined }]);
+  for (const [path, attempts] of authorization) {
+    assert.deepEqual(attempts, [`Bearer ${expiredToken}`, `Bearer ${freshToken}`], path);
+  }
+  assert.equal(await paymentPage.evaluate(() => JSON.parse(localStorage.getItem('userInfo')).access_token), freshToken);
+  await paymentPage.close();
+}
+
 try {
+  await checkInvalidLogin();
   await signup();
   assert.equal(await page.getByLabel('Mật khẩu', { exact: true }).getAttribute('minlength'), '8');
   await fill('12345678', 'invalid-email');
@@ -65,7 +156,9 @@ try {
   await page.waitForURL(base + '/');
   assert.equal(registrations.length, 2);
   assert.deepEqual(registrations.map(({ email }) => email), ['auth-test@example.com', 'auth-test@example.com']);
-  assert.equal(logins.length, 1, 'Registration still automatically logs in');
+  assert.equal(logins.length, 2, 'Registration still automatically logs in');
+  assert.equal(logins[1].get('username'), 'auth-test');
+  assert.equal(logins[1].get('password'), '12345678');
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await signup();
@@ -90,6 +183,7 @@ try {
   await signup();
   assert.equal(await page.locator('.auth-form-panel').evaluate(el => getComputedStyle(el).animationName), 'none');
   assert.equal(await page.locator('h1').isVisible(), true);
+  await checkConcurrentPaymentRefresh();
   assert.deepEqual(errors, []);
-  console.log('Auth passed: 7/8 characters, Unicode/72 bytes, failure/retry, auto login, mode focus/data preservation, five widths and reduced motion.');
+  console.log('Auth passed: invalid login without reload, concurrent payment refresh, validation, registration retry, auto login, mode focus/data preservation, five widths and reduced motion.');
 } finally { await browser.close(); }

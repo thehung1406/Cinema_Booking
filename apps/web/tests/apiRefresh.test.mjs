@@ -239,3 +239,43 @@ test('401 on /auth/login does not refresh, clear session, or redirect', async ()
   assert.equal(refreshCalls, 0);
   assert.deepEqual(state(), { token: expiredAccess, cleared: 0, redirects: 0 });
 });
+
+test('a direct 401 from /auth/refresh passes through without ending the session', async () => {
+  let refreshCalls = 0;
+  let refreshError;
+  const { client, state } = createTestClient(async (config) => {
+    refreshCalls += 1;
+    assert.equal(config.url, '/auth/refresh');
+    assert.equal(config._skipAuthRefresh, undefined);
+    refreshError = httpError(config, 401, { detail: 'Refresh token revoked' });
+    throw refreshError;
+  });
+
+  await assert.rejects(client.post('/auth/refresh'), (error) => error === refreshError);
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(state(), { token: expiredAccess, cleared: 0, redirects: 0 });
+});
+
+test('a 401 from a retried request ends the matching session without another refresh', async () => {
+  let refreshCalls = 0;
+  let retryError;
+  const bookingAuth = [];
+  const { client, state } = createTestClient(async (config) => {
+    if (config.url === '/auth/refresh') {
+      refreshCalls += 1;
+      assert.equal(refreshCalls, 1, 'a second refresh must not be sent');
+      return ok(config, { access_token: freshAccess });
+    }
+
+    bookingAuth.push(config.headers.Authorization);
+    if (bookingAuth.length === 1) throw httpError(config, 401);
+    assert.equal(bookingAuth.length, 2, 'the request may only be retried once');
+    retryError = httpError(config, 401, { detail: 'Booking request unauthorized' });
+    throw retryError;
+  });
+
+  await assert.rejects(client.get('/bookings'), (error) => error === retryError);
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(bookingAuth, [`Bearer ${expiredAccess}`, `Bearer ${freshAccess}`]);
+  assert.deepEqual(state(), { token: null, cleared: 1, redirects: 1 });
+});
