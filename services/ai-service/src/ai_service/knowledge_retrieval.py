@@ -23,7 +23,7 @@ FILM_TERMS = (
     ("yeu the", "weak"),
     ("tu dau den chan", "head to toe"),
     ("phim xem them", "further viewing"),
-    ("phuong tien ghi hinh", "capture recording tạo hình ảnh chuyển động"),
+    ("phuong tien ghi hinh", "capture recording"),
     ("framing", "khung hinh"),
     ("filters?", "bo loc"),
 )
