@@ -11,6 +11,7 @@ from booking_service import bookings, reservations
 from booking_service.config import Settings
 from booking_service.main import create_app
 from booking_service.models import Booking, Reservation, SeatStatus, Ticket
+from booking_support import run_during_expiry
 from cinema_platform.events import OutboxRecord
 from cinema_platform.reporting import materialize
 from test_booking import ready, request
@@ -94,18 +95,56 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     )
 
 
-def test_expired_order_cannot_be_cancelled(ready, pending_order, monkeypatch):
+@pytest.mark.parametrize("expires", [True, False], ids=["expiry-wins", "no-expiry"])
+def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expires):
     booking_id, reservation_id = pending_order
+    showtime_id = 1
+    seat_query = select(SeatStatus).where(SeatStatus.showtime_id == showtime_id)
     with Session(ready) as db:
         deadline = db.get(Reservation, reservation_id).expires_at
-        monkeypatch.setattr(reservations, "now", lambda: deadline + timedelta(seconds=1))
-        assert reservations.expire_show(db, 1) == 1
-        db.commit()
+        held_versions = {seat.seat_id: seat.version for seat in db.scalars(seat_query)}
+    assert held_versions.keys() == {1, 2}
 
-    with Session(ready) as db:
+    expiry_time = deadline + timedelta(seconds=1 if expires else -1)
+    monkeypatch.setattr(reservations, "now", lambda: expiry_time)
+
+    def cancel(db):
+        if not expires:
+            return bookings.cancel(db, booking_id, "CANCELLED")
         with pytest.raises(HTTPException) as error:
             bookings.cancel(db, booking_id, "CANCELLED")
-        assert error.value.status_code == 409
+        db.rollback()
+        return error.value
+
+    expired_count, result = run_during_expiry(ready, showtime_id, cancel, locks_seats=not expires)
+    expected_events = ["CheckoutCreated.v1"]
+    if expires:
+        assert expired_count == 1
+        assert result.status_code == 409
+        assert result.detail == "Chỉ có thể hủy đơn đang chờ xử lý"
+        expected_booking = ("EXPIRED", "FAILED")
+        expected_reservation = "EXPIRED"
+        expected_events.append("BookingExpired.v1")
+    else:
+        assert expired_count == 0
+        assert result["bookingId"] == booking_id
+        expected_booking = ("CANCELLED", "CANCELLED")
+        assert (result["bookingStatus"], result["paymentStatus"]) == expected_booking
+        expected_reservation = "RELEASED"
+
+    with Session(ready) as db:
         booking = db.get(Booking, booking_id)
-        assert (booking.booking_status, booking.payment_status) == ("EXPIRED", "FAILED")
-        assert db.get(Reservation, reservation_id).status == "EXPIRED"
+        assert (booking.booking_status, booking.payment_status) == expected_booking
+        assert db.get(Reservation, reservation_id).status == expected_reservation
+        seats = list(db.scalars(seat_query))
+        assert {seat.seat_id: seat.version for seat in seats} == {
+            seat_id: version + 1 for seat_id, version in held_versions.items()
+        }
+        for seat in seats:
+            assert seat.status == "AVAILABLE"
+            assert seat.hold_by_user_id is None and seat.hold_expired_at is None
+        assert db.scalar(select(Ticket.id)) is None
+        booking_events = select(OutboxRecord.event_type).where(
+            OutboxRecord.aggregate_id == f"booking:{booking_id}"
+        )
+        assert sorted(db.scalars(booking_events)) == sorted(expected_events)
