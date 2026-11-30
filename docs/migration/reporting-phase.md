@@ -8,6 +8,8 @@ Reporting có DB riêng (`reporting_001`), projection theo `(source, kind, key)`
 
 Bootstrap đã xác nhận checksum của **33 facts**: Booking 19, Payment 2, Catalog 4, Cinema 8, Review 0. Queue `reporting.bootstrap.v1` được giữ từ M1 và được drain, không thay queue hay purge để bỏ backlog. Các event nghiệp vụ cũ được ghi audit inbox sau khi snapshot đủ 5 nguồn; projection dùng full facts có version. Checkpoint digest/count chứng minh toàn bộ nguồn, không dùng `MAX(id)` hoặc timestamp làm cursor.
 
+Luồng hiện hành dùng binding chính xác và ACK business event cũ sau bootstrap. Xem [runbook Reporting](../runbooks/reporting.md).
+
 `/admin/reports` và `/admin/reports.csv` qua gateway yêu cầu `reports.view` từ Identity. CSV xử lý công thức ô, dùng BOM UTF-8. Web hiển thị `as_of`, watermark từng nguồn và cảnh báo stale. Thay đổi projection làm mất verified watermark cho đến khi digest checkpoint khớp; broker ngừng hơn 60 giây làm báo cáo stale nhưng giữ dữ liệu đã biết.
 
 Semantics đã đối chiếu: ngày chiếu theo Việt Nam; doanh thu gồm món, chỉ một accepted payment đúng booking/checkout version/amount/currency; không nhân theo số attempts; ticket ISSUED/USED, ghế BOOKED và denominator theo ACTIVE seats của current published config; nhãn phim Catalog hiện tại; sentiment được duyệt, không xóa, đúng version và khoảng ngày cập nhật review. Các trường hợp tombstone, out-of-order, duplicate/conflict, snapshot-stream overlap, generation mismatch, poison và checkpoint thiếu fact có test.

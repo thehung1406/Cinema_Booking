@@ -44,6 +44,17 @@ python scripts/dev/audit_runtime.py
 
 Xác nhận 9 API healthy, gateway `/health/ready`, đủ 5 verified watermark, không stale, backlog/DLQ drain và business report bằng số liệu owner. Web tại http://127.0.0.1:5173. Đăng nhập admin để nhập Catalog/Cinema qua gateway; không tạo seed tài chính giả. Sau bootstrap đã hoàn tất, lệnh `up -d` là đường khởi động thường xuyên.
 
+Broker đang chạy với binding Reporting cũ cần cập nhật riêng bởi operator được ủy quyền. Xem [quy trình giữ backlog và gỡ binding cũ](reporting.md#cập-nhật-binding-trên-broker-đang-chạy).
+
+## Nâng cấp outbox và tuyến Reporting trên runtime hiện có
+
+1. Build image mới theo đúng cấu hình Compose và profile hiện dùng. Trong cửa sổ nâng cấp, dừng `booking-relay`, `payment-relay`, `review-relay` và năm tiến trình `*-report-source`. Dừng `payment-worker` và các thao tác replay cũ. Tạm dừng nhận thao tác retry qua Payment API cho đến khi API mới sẵn sàng.
+2. Áp dụng migration đến `head` ở Booking, Payment, Review, Catalog, Cinema, Notification và Reporting. Migration Booking đánh dấu fact có tên phim để tiến trình report-source phát lại với version mới trong cùng source generation. Các bản sao fact cũ được thay thế theo version trong lúc worker bắt kịp.
+3. Áp dụng tuyến RabbitMQ trước khi khởi động lại publisher. Xác minh binding mới rồi gỡ binding `#` của queue Reporting theo quy trình dành cho broker hiện có. [Reporting runbook](reporting.md)
+4. Khởi động API, consumer, relay và report-source mới. Kiểm tra tuổi backlog outbox, số bản ghi `BLOCKED`, queue depth và các hồ sơ đối soát Payment. Chờ Reporting kiểm chứng lại đủ năm nguồn trước khi dùng số liệu để đối soát.
+
+Nếu cần quay về relay cũ, dừng tiến trình đang claim và đối soát các hàng `PUBLISHING` trước khi đổi binary. Sau khi xác nhận lease cũ đã hết, xóa lease và đưa những hàng cần gửi lại về `PENDING` với cùng event ID. Broker có thể đã nhận event trước khi relay mất confirm, nên consumer vẫn cần dedup theo event ID.
+
 ## Cấu hình và quyền
 
 Mỗi service chỉ có own DB owner credential. Report source capture chạy bằng image owner và DB owner tương ứng; Reporting bootstrap chỉ nhận own DB + private HTTP key, không nhận DSN nguồn. JWT signing key ring chỉ Identity; VNPay merchant key chỉ Payment API; SMTP password chỉ Notification dispatcher. RabbitMQ publisher/consumer có permission theo vai trò và topic producer cụ thể. Root runtime không dùng broad `env_file` trên service.

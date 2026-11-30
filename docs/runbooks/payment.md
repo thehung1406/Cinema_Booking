@@ -81,6 +81,13 @@ PAID_UNCONFIRMED. Published captures with a missing ACK can be republished under
 the same event ID. BLOCKED events require an audited retry. The admin page
 `/admin/payment-reconciliation` requires reports.view and lists open cases.
 
+The relay claims events as `PUBLISHING` for 60 seconds while it waits for a
+broker confirm. A relay can recover an expired claim with the same event ID.
+If the first confirm arrives after recovery begins, Booking's inbox deduplicates
+deliveries under that event ID.
+The reconciliation retry records the operator's reason and returns `queued=false`
+while the event is `PUBLISHING`, including after expiry until a relay recovers it.
+
 | Situation | Action |
 | --- | --- |
 | PAID_UNCONFIRMED / EVENT_BLOCKED | Check Booking API/consumer, broker queues/DLQ and both relays. Verify exact checkout/result identity. Restore delivery and use the audited retry with a reason. A terminal sealed result resolves transient cases. |

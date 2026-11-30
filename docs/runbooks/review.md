@@ -62,7 +62,7 @@ Kiểm tra health 8080/8081/8082/8083, public/mine/summary/moderation, UI qua Vi
 
 - Review API readiness chỉ chứng minh own DB trả lời; không chứng minh auth/read facade/model hoạt động. Khi Identity hoặc business read facade lỗi, chức năng liên quan fail-closed.
 - Worker: pending/failed, attempts, lease expiry, generation, model_version; hết retry cần moderation/retry thủ công. Backend disabled không phân tích và không tự tăng attempts.
-- Relay: outbox PENDING/PUBLISHED/BLOCKED, số attempts và error class. Dùng `python -m review_service.relay --retry-event <id> --reason <lý-do>` trong process relay để retry unpublished có audit; không phát lại hàng loạt hoặc đổi event ID để né dedup.
+- Relay theo dõi outbox `PENDING`, `PUBLISHING`, `PUBLISHED`, `BLOCKED`, số lần thử và loại lỗi. Sau khi lease `PUBLISHING` hết hạn 60 giây, relay tiếp quản và giữ nguyên event ID. Lệnh `python -m review_service.relay --retry-event <id> --reason <lý-do>` ghi audit khi đưa sự kiện `PENDING` hoặc `BLOCKED` trở lại hàng chờ.
 - Khi Review lỗi: gateway vẫn phục vụ các tuyến khác theo cấu hình required_domains mặc định; request Review lỗi 502/504. Báo cáo admin trả 503 thay vì dùng sentiment archive. AI vẫn có thể tra các dữ liệu khác; phần ranking phụ thuộc Review có thể báo không khả dụng.
 - Bốn bảng AI và hai bảng Review nguồn là archive. Các service mới không có source DB credential, không có FK user/film xuyên store. Source PostgreSQL superuser chưa bị thu hồi quyền DML vật lý; operator không được sửa archive.
 

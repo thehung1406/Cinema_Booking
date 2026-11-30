@@ -230,7 +230,7 @@ export function ReportsPage() {
         <div className="admin-stat"><span>Độ phủ phân tích cảm xúc</span><strong>{data.sentiments.coverage}%</strong><small>{data.sentiments.total} đánh giá được duyệt</small></div>
       </div>
       <section className="admin-panel"><h2 className="admin-section-title">Doanh thu theo phim</h2>
-        <DataTable columns={[{ key: "title", label: "Phim" }, { key: "revenue", label: "Doanh thu", render: (row) => <div className="admin-revenue"><span>{formatCurrency(row.revenue)}</span><meter min={0} max={Math.max(1, ...data.by_film.map(film => Number(film.revenue)))} value={Number(row.revenue)} aria-label={`Doanh thu ${row.title}`} /></div> }, { key: "bookings", label: "Đơn hợp lệ" }, { key: "tickets", label: "Vé đã bán" }]}
+        <DataTable columns={[{ key: "title", label: "Phim" }, { key: "revenue", label: "Doanh thu (vé và đồ ăn)", render: (row) => <div className="admin-revenue"><span>{formatCurrency(row.revenue)}</span><meter min={0} max={Math.max(1, ...data.by_film.map(film => Number(film.revenue)))} value={Number(row.revenue)} aria-label={`Doanh thu ${row.title}`} /></div> }, { key: "bookings", label: "Đơn hợp lệ" }, { key: "tickets", label: "Vé đã bán" }]}
           rows={data.by_film.map((film) => ({ ...film, id: film.film_id }))} />
       </section>
       <section className="admin-panel"><h2 className="admin-section-title">Cảm xúc đánh giá</h2>

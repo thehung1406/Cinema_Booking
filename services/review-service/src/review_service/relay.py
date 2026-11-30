@@ -23,14 +23,18 @@ def main():
         raise RuntimeError("Review public publisher credential required")
     publisher = Publisher(settings.amqp_public_url, "")
     logging.basicConfig(level=logging.INFO)
-    while True:
-        try:
-            if not settings.writes_enabled or not relay_one(engine, publisher):
-                time.sleep(1)
-        except Exception as exc:
-            logging.getLogger("cinema.review.relay").error("relay_failed error_type=%s", type(exc).__name__)
-            publisher.close()
-            time.sleep(5)
+    try:
+        while True:
+            try:
+                publisher.service_connections()
+                if not settings.writes_enabled or not relay_one(engine, publisher):
+                    time.sleep(1)
+            except Exception as exc:
+                logging.getLogger("cinema.review.relay").error("relay_failed error_type=%s", type(exc).__name__)
+                publisher.close()
+                time.sleep(5)
+    finally:
+        publisher.close()
 
 
 if __name__ == "__main__":

@@ -24,29 +24,79 @@ class Publisher:
     def __init__(self, public_url: str, notification_url: str):
         self.urls = {"public": public_url, "notification": notification_url}
         self.connections = {}
+        self.channels = {}
 
-    def __call__(self, destination: str, event: EventEnvelope):
+    def _channel(self, destination):
         connection = self.connections.get(destination)
-        if connection is None or connection.is_closed:
+        if connection is None or not connection.is_open:
+            self._close_connection(destination)
             connection = connect(self.urls[destination])
             self.connections[destination] = connection
-        channel = connection.channel()
+        channel = self.channels.get(destination)
+        if channel is None or not channel.is_open:
+            channel = connection.channel()
+            try:
+                channel.confirm_delivery()
+            except Exception:
+                self._close_connection(destination)
+                raise
+            self.channels[destination] = channel
+        return channel
+
+    def __call__(self, destination: str, event: EventEnvelope):
+        routing_key = event.event_type
+        if event.event_type in {"ReportFactChanged.v1", "ReportCheckpoint.v1"}:
+            routing_key += "." + event.producer
         try:
-            channel.confirm_delivery()
-            channel.basic_publish(
+            self._channel(destination).basic_publish(
                 exchange=PUBLIC_EXCHANGE if destination == "public" else PRIVATE_EXCHANGE,
-                routing_key=(event.event_type+"."+event.producer if event.event_type in {"ReportFactChanged.v1","ReportCheckpoint.v1"} else event.event_type), body=event.model_dump_json().encode(), mandatory=True,
+                routing_key=routing_key,
+                body=event.model_dump_json().encode(),
+                mandatory=True,
                 properties=pika.BasicProperties(
                     content_type="application/json", delivery_mode=2,
                     message_id=str(event.event_id), type=event.event_type,
                     correlation_id=event.correlation_id,
                 ),
             )
-        finally:
-            if channel.is_open:
+        except (pika.exceptions.NackError, pika.exceptions.UnroutableError):
+            raise
+        except (pika.exceptions.AMQPConnectionError, OSError):
+            self._close_connection(destination)
+            raise
+        except pika.exceptions.AMQPChannelError:
+            self._close_channel(destination)
+            raise
+
+    def service_connections(self):
+        """Pump heartbeats for every cached destination on the relay's thread."""
+        for destination, connection in list(self.connections.items()):
+            try:
+                if connection.is_open:
+                    connection.process_data_events(time_limit=0)
+            except (pika.exceptions.AMQPError, OSError):
+                self._close_connection(destination)
+                continue
+            if not connection.is_open:
+                self._close_connection(destination)
+
+    def _close_channel(self, destination):
+        channel = self.channels.pop(destination, None)
+        if channel is not None and channel.is_open:
+            try:
                 channel.close()
+            except (pika.exceptions.AMQPError, OSError):
+                self._close_connection(destination)
+
+    def _close_connection(self, destination):
+        self.channels.pop(destination, None)
+        connection = self.connections.pop(destination, None)
+        if connection is not None and connection.is_open:
+            try:
+                connection.close()
+            except (pika.exceptions.AMQPError, OSError):
+                pass
 
     def close(self):
-        for connection in self.connections.values():
-            if connection.is_open:
-                connection.close()
+        for destination in list(self.connections):
+            self._close_connection(destination)

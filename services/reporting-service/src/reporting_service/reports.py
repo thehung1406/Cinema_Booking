@@ -69,17 +69,21 @@ def report(db, filters, stale_seconds=60):
         ):
             eligible.append((b, c))
     sales = {}
+    booking_titles = {}
     occupied = set()
     ticket_count = 0
     for b, c in eligible:
-        label = films.get(str(c["film_id"]))
-        if label is None:
-            raise HTTPException(503, "Thiếu nhãn phim trong dữ liệu báo cáo")
+        film_id = c["film_id"]
+        title = b.get("film_title")
+        if isinstance(title, str) and title.strip():
+            candidate = (b["id"], title.strip())
+            booking_titles[film_id] = max(
+                booking_titles.get(film_id, candidate), candidate
+            )
         item = sales.setdefault(
-            c["film_id"],
+            film_id,
             dict(
-                film_id=c["film_id"],
-                title=label["title"],
+                film_id=film_id,
                 revenue=Decimal(0),
                 bookings=0,
                 tickets=0,
@@ -92,6 +96,13 @@ def report(db, filters, stale_seconds=60):
                 ticket_count += 1
                 item["tickets"] += 1
                 occupied.add((b["showtime_id"], seat["seat_id"]))
+    missing_catalog_label = False
+    for film_id, item in sales.items():
+        title = films.get(str(film_id), {}).get("title")
+        if not isinstance(title, str) or not title.strip():
+            missing_catalog_label = True
+            title = booking_titles.get(film_id, (None, f"Phim #{film_id}"))[1]
+        item["title"] = title
     occupied &= slots & booked
     tz = ZoneInfo("Asia/Ho_Chi_Minh")
     begin = datetime.combine(filters.start_date, time.min, tzinfo=tz)
@@ -138,7 +149,7 @@ def report(db, filters, stale_seconds=60):
         )
         for s in states
     }
-    stale = any(
+    stale = missing_catalog_label or any(
         not s.verified_at or (now() - s.verified_at).total_seconds() > stale_seconds
         for s in states
     )

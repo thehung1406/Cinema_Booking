@@ -32,6 +32,7 @@ def main():
     try:
         while True:
             try:
+                publisher.service_connections()
                 if not relay_one(engine, publisher):
                     time.sleep(1)
             except Exception as exc:

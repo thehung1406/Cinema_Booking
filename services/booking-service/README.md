@@ -1,6 +1,6 @@
 # Booking Service
 
-API 8087 sở hữu reservation, immutable checkout, đơn, ghế theo suất, vé/check-in và sales configuration nhận từ Cinema. PostgreSQL riêng tại `booking_003`, expiry worker và outbox relay riêng. Không có ORM/DB credential của Identity/Catalog/Cinema; thông tin liên hệ và quote được đọc từ owner API, sau đó chụp vào checkout.
+API 8087 sở hữu reservation, immutable checkout, đơn, ghế theo suất, vé/check-in và sales configuration nhận từ Cinema. PostgreSQL riêng tại `booking_005`, expiry worker và outbox relay riêng. Không có ORM/DB credential của Identity/Catalog/Cinema; thông tin liên hệ và quote được đọc từ owner API, sau đó chụp vào checkout.
 
 Payment đã tách sang DB/API riêng ở M9. Booking nhận `PaymentCaptured.v1`, xác nhận ghế/cấp vé trong transaction riêng và phát `PaymentBookingResult.v1`; gateway payment routes đi Payment API 8088. Bảng/payment helper giai đoạn M8 còn phục vụ transfer/test lịch sử và được ownership fence chặn ghi sau bàn giao. Runtime Booking không nhận merchant secret.
 
