@@ -1,6 +1,6 @@
 {
   "artifact": "docs/reports/AI_GVHD_4_DATASET_2026-11-04.docx",
-  "docx_sha256": "b301b6f73e774bb32f8415431c7be395b63a5f561cfea82ed773599ac3d575f7",
+  "docx_sha256": "c68f183d8da1ab558ccc5e8e4d20d3d549ccfbcbf2a83ed92a443881340e720c",
   "rendered_pages": 21,
   "landscape_pages": [
     5
@@ -9,5 +9,5 @@
   "rag_request_evidence_spans": 32,
   "all_span_ids_and_full_text_present": true,
   "all_trace_answer_paragraphs_present": true,
-  "visual_review": "Assistant inspected all pages in rendered draft and final revised pages; not human scientific approval."
+  "visual_review": "Regenerated for issue #87 (per-column sample sizes, pilot 95% bootstrap CIs, calibrated single-seed/validation-selection notes); verified 21-page Word PDF export and page 6/12 text layout; not human scientific approval."
 }
