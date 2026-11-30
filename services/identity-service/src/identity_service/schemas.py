@@ -31,10 +31,6 @@ class RegisterRequest(EmployeeCreate):
     # Public input cannot choose a role; the endpoint assigns USER.
     role_id: None = None
 
-class RefreshRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    refresh_token: str = Field(min_length=1, max_length=8192)
-
 class IntrospectionRequest(BaseModel):
     token: str = Field(min_length=1, max_length=8192)
 

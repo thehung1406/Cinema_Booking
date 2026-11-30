@@ -2,8 +2,8 @@ import { Button, FormField, Poster } from "./ui/Primitives";
 import React, { useEffect, useRef, useState } from "react";
 import "./LoginPage.css";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import api from "../config/api";
-import { getCurrentUser, setSession } from "../services/authStorage";
+import api, { withAuthSessionLock } from "../config/api";
+import { clearSession, setSession } from "../services/authStorage";
 import logger from "../utils/logger";
 import useFilms from "../hooks/useFilms";
 
@@ -95,11 +95,9 @@ const LoginPage = () => {
     setLoading(true);
 
     try {
-      let response;
-
       if (isSignUp) {
         // Registration request
-        response = await api.post("/auth/register", {
+        const response = await api.post("/auth/register", {
           username: formData.username,
           email: formData.email,
           password: formData.password,
@@ -109,31 +107,10 @@ const LoginPage = () => {
 
         // If registration successful, automatically log in
         if (response.data) {
-          const loginFormData = new URLSearchParams();
-          loginFormData.append("username", formData.username);
-          loginFormData.append("password", formData.password);
-
-          const loginResponse = await api.post("/auth/login", loginFormData, {
-            headers: {
-              "Content-Type": "application/x-www-form-urlencoded",
-            },
-          });
-
-          await handleLoginSuccess(loginResponse.data, response.data);
+          await login(response.data);
         }
       } else {
-        // Login request - Gửi dữ liệu dạng form-data (OAuth2PasswordRequestForm)
-        const loginFormData = new URLSearchParams();
-        loginFormData.append("username", formData.username);
-        loginFormData.append("password", formData.password);
-
-        response = await api.post("/auth/login", loginFormData, {
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-        });
-
-        await handleLoginSuccess(response.data);
+        await login();
       }
     } catch (err) {
       logger.error(isSignUp ? "Lỗi đăng ký:" : "Lỗi đăng nhập:", err);
@@ -153,33 +130,36 @@ const LoginPage = () => {
     }
   };
 
-  // Handle successful login
-  const handleLoginSuccess = async (loginData, userData = null) => {
-    const { access_token } = loginData;
+  const login = (registeredUser = null) => withAuthSessionLock(async () => {
+    const loginFormData = new URLSearchParams({
+      username: formData.username,
+      password: formData.password,
+    });
+    const { data: loginData } = await api.post("/auth/login", loginFormData, {
+      _skipAuthRefresh: true,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
 
-    // Save user info if available (from registration)
-    if (userData) {
-      // Lưu cả token và user info
-      setSession(loginData, userData);
-    } else {
-      // Lấy thông tin user từ API /auth/me
+    let user = registeredUser;
+    if (!user) {
       try {
         const userResponse = await api.get("/auth/me", {
-          headers: {
-            Authorization: `Bearer ${access_token}`,
-          },
+          _skipAuthRefresh: true,
+          headers: { Authorization: `Bearer ${loginData.access_token}` },
         });
-        setSession(loginData, userResponse.data);
+        user = userResponse.data;
       } catch (error) {
-        logger.error("Lỗi khi lấy thông tin user:", error);
+        // The cookie now belongs to the new login, so the old profile is stale.
+        clearSession();
         throw error;
       }
     }
+    setSession(loginData, user);
 
     // Resume the booking route supplied by the login guard.
-    const landing = ["ADMIN", "MANAGER"].includes(getCurrentUser()?.role) ? "/admin" : "/";
+    const landing = ["ADMIN", "MANAGER"].includes(user?.role) ? "/admin" : "/";
     navigate(location.state?.redirectTo || landing, { replace: true });
-  };
+  });
   return (
     <div className="auth-page">
       <aside className="auth-art" aria-label="CGV Cinema Booking">

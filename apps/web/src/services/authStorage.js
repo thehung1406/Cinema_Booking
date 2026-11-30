@@ -54,10 +54,11 @@ export const setSession = (
 ) => {
   if (!storage) return null;
 
+  // Refresh tokens live exclusively in HttpOnly cookies, never in localStorage.
+  const { refresh_token: _ignoredRefresh, ...safeUserData } = userData || {};
   const sessionUser = {
-    ...userData,
+    ...safeUserData,
     access_token: loginData.access_token,
-    refresh_token: loginData.refresh_token,
     token_type: loginData.token_type || 'bearer',
   };
 
@@ -66,6 +67,31 @@ export const setSession = (
 
   if (notify) notifySessionChanged(dispatchEvent);
   return sessionUser;
+};
+
+export const updateAccessToken = (
+  accessToken,
+  tokenType,
+  {
+    storage = getBrowserStorage(),
+    dispatchEvent = getDispatchEvent(),
+    notify = true,
+  } = {},
+) => {
+  if (!storage || !accessToken) return null;
+
+  const { refresh_token: _ignoredRefresh, ...currentUser } =
+    parseUserInfo(storage) || {};
+  const updatedUser = {
+    ...currentUser,
+    access_token: accessToken,
+    token_type: tokenType || currentUser.token_type || 'bearer',
+  };
+
+  storage.setItem(USER_INFO_KEY, JSON.stringify(updatedUser));
+
+  if (notify) notifySessionChanged(dispatchEvent);
+  return updatedUser;
 };
 
 export const updateCurrentUser = (
@@ -78,12 +104,13 @@ export const updateCurrentUser = (
 ) => {
   if (!storage) return null;
 
-  const currentUser = parseUserInfo(storage) || {};
+  const { refresh_token: _ignoredCurrentRefresh, ...currentUser } =
+    parseUserInfo(storage) || {};
+  const { refresh_token: _ignoredNextRefresh, ...safeUserData } = userData || {};
   const updatedUser = {
     ...currentUser,
-    ...userData,
+    ...safeUserData,
     access_token: currentUser.access_token,
-    refresh_token: currentUser.refresh_token,
     token_type: currentUser.token_type || 'bearer',
   };
 

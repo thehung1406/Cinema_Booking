@@ -94,9 +94,17 @@ def test_real_identity_booking_payment_notification_through_gateway(
         customer = http.post("/api/auth/register", json=body)
         assert customer.status_code == 200
         uid = customer.json()["id"]
-        token = http.post(
+        login_resp = http.post(
             "/api/auth/login", data={k: body[k] for k in ["username", "password"]}
-        ).json()["access_token"]
+        )
+        assert login_resp.status_code == 200
+        assert "refresh_token" not in login_resp.json()
+        first_refresh = login_resp.cookies["refresh_token"]
+        assert "httponly" in login_resp.headers["set-cookie"].lower()
+        refreshed = http.post("/api/auth/refresh", cookies={"refresh_token": first_refresh})
+        assert refreshed.status_code == 200
+        assert refreshed.cookies["refresh_token"] != first_refresh
+        token = refreshed.json()["access_token"]
         headers = {"Authorization": "Bearer " + token}
         assert http.get("/health/ready").status_code == 200
         assert (

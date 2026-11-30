@@ -57,8 +57,13 @@ def roles_with_permission(db, code):
 
 @pytest.fixture
 def identity_settings():
-    return Settings(writes_enabled=True, current_kid="test-key",
-        signing_keys={"test-key": "isolated-signing-key-32-characters-test-only"})
+    return Settings(
+        writes_enabled=True,
+        current_kid="test-key",
+        signing_keys={"test-key": "isolated-signing-key-32-characters-test-only"},
+        refresh_cookie_secure=False,
+        refresh_cookie_path="/",
+    )
 
 
 @pytest.fixture
@@ -95,6 +100,12 @@ def login(client, name="customer"):
     response = client.post("/auth/login", data={"username": name, "password": "Strong-test-password"})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def login_with_cookie(client, name="customer"):
+    response = client.post("/auth/login", data={"username": name, "password": "Strong-test-password"})
+    assert response.status_code == 200, response.text
+    return response.json(), response.cookies["refresh_token"], response
 
 
 def bearer(pair):

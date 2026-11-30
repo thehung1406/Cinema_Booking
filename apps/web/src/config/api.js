@@ -1,26 +1,146 @@
 import axios from 'axios';
-import { clearSession, getAccessToken } from '../services/authStorage';
+import {
+  clearSession,
+  getAccessToken,
+  updateAccessToken,
+} from '../services/authStorage.js';
+
+const env = import.meta.env || {};
 
 // Base URL cho API - ưu tiên env, development mặc định dùng proxy của Vite.
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL
-  || (import.meta.env.MODE === 'development'
-    ? import.meta.env.VITE_API_PROXY_PATH || '/api'
+export const API_BASE_URL = env.VITE_API_BASE_URL
+  || (env.MODE === 'development'
+    ? env.VITE_API_PROXY_PATH || '/api'
     : '/api');
+
+const isAuthPath = (url, suffix) =>
+  typeof url === 'string' && new RegExp(`(^|/)${suffix.replace(/^\//, '')}(\\?|$)`).test(url);
+
+export const withAuthSessionLock = (operation) => {
+  const locks = globalThis.navigator?.locks;
+  if (locks) return locks.request('cinema-auth-session', () => operation(true));
+  return operation(false);
+};
+
+const readSessionClaims = (token) => {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const { sid, sub } = JSON.parse(atob(payload));
+    if (typeof sid === 'string' && sid && typeof sub === 'string' && sub) {
+      return { sid, sub };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+const sameSession = (first, second) => {
+  if (!first || !second) return false;
+  if (first === second) return true;
+  // These claims only select a retry credential. The server validates the JWT.
+  const firstSession = readSessionClaims(first);
+  const secondSession = readSessionClaims(second);
+  return Boolean(firstSession && secondSession
+    && firstSession.sid === secondSession.sid && firstSession.sub === secondSession.sub);
+};
+
+const bearerToken = (config) => {
+  const authorization = config.headers?.Authorization;
+  return typeof authorization === 'string' ? authorization.match(/^Bearer (\S+)$/i)?.[1] : null;
+};
 
 // Tạo axios instance với cấu hình mặc định
 export const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
+export const createResponseErrorHandler = (
+  client,
+  {
+    getToken = getAccessToken,
+    saveAccessToken = updateAccessToken,
+    clear = clearSession,
+    redirectToLogin = () => {
+      if (typeof window !== 'undefined') window.location.href = '/login';
+    },
+  } = {},
+) => {
+  const endSession = () => {
+    clear();
+    redirectToLogin();
+  };
+
+  return async (error) => {
+    const original = error?.config;
+    if (error?.response?.status !== 401 || !original) {
+      return Promise.reject(error);
+    }
+
+    const url = original.url || '';
+    if (original._skipAuthRefresh || isAuthPath(url, '/auth/login')) {
+      return Promise.reject(error);
+    }
+
+    const failedToken = bearerToken(original);
+    const currentToken = getToken();
+    if (!failedToken && !currentToken) endSession();
+    if (!sameSession(failedToken, currentToken)) throw error;
+
+    if (original._retry || isAuthPath(url, '/auth/refresh')) {
+      if (failedToken === currentToken) endSession();
+      throw error;
+    }
+
+    const nextToken = await withAuthSessionLock(async (locked) => {
+      const sharedToken = getToken();
+      if (!sameSession(failedToken, sharedToken)) return null;
+      if (sharedToken !== failedToken) return sharedToken;
+
+      // An uncoordinated refresh can revoke the entire session on cookie reuse.
+      if (!locked) {
+        endSession();
+        return null;
+      }
+
+      try {
+        const { data } = await client.post('/auth/refresh', null, { _skipAuthRefresh: true });
+        if (getToken() !== sharedToken) return null;
+        const accessToken = data?.access_token;
+        if (!sameSession(failedToken, accessToken)) {
+          throw new Error('Refresh response does not match the current session');
+        }
+        saveAccessToken(accessToken, data.token_type);
+        return accessToken;
+      } catch (refreshError) {
+        if (getToken() === sharedToken) endSession();
+        throw refreshError;
+      }
+    });
+
+    if (!sameSession(nextToken, getToken())) throw error;
+    original._retry = true;
+    original.headers = original.headers || {};
+    original.headers.Authorization = `Bearer ${nextToken}`;
+    return client(original);
+  };
+};
+
 // Interceptor để thêm token vào mọi request
 api.interceptors.request.use(
   (config) => {
-    const token = getAccessToken();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    if (!config._skipAuthRefresh) {
+      const token = getAccessToken();
+      if (config._retry && !sameSession(bearerToken(config), token)) {
+        throw new axios.CanceledError('Authentication session changed');
+      }
+      if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
+      }
     }
     return config;
   },
@@ -40,14 +160,7 @@ api.interceptors.response.use(
     }
     return response;
   },
-  (error) => {
-    if (error.response?.status === 401) {
-      // Token hết hạn hoặc không hợp lệ
-      clearSession();
-      window.location.href = '/login';
-    }
-    return Promise.reject(error);
-  }
+  createResponseErrorHandler(api)
 );
 
 export default api;

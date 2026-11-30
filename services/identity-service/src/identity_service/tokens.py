@@ -51,6 +51,9 @@ def validate(db, settings, token, kind="access", *, lock=False):
     if not session or session.user_id != int(claims["sub"]) or session.revoked_at or aware(session.expires_at) <= utcnow():
         raise HTTPException(401, "Session expired or revoked")
     if kind == "refresh" and not compare_digest(session.refresh_digest, digest(token)):
+        session.revoked_at = utcnow()
+        # Commit before raising 401 so Session teardown does not roll back reuse revocation.
+        db.commit()
         raise HTTPException(401, "Refresh token revoked")
     user = db.get(User, session.user_id)
     if not user or not user.is_active:
@@ -64,5 +67,15 @@ def login(db, settings, user):
     expires = now + timedelta(days=settings.refresh_days)
     refresh = mint(settings, user.id, sid, "refresh", expires)
     db.add(LoginSession(id=sid, user_id=user.id, refresh_digest=digest(refresh), expires_at=expires))
-    return dict(access_token=mint(settings, user.id, sid, "access", now + timedelta(minutes=settings.access_minutes)),
-                refresh_token=refresh, token_type="bearer")
+    access = mint(settings, user.id, sid, "access", now + timedelta(minutes=settings.access_minutes))
+    return access, refresh, settings.refresh_days * 86400
+
+
+def rotate(db, settings, token):
+    user, session = validate(db, settings, token, "refresh", lock=True)
+    now = utcnow()
+    deadline = aware(session.expires_at)
+    refresh = mint(settings, user.id, session.id, "refresh", deadline)
+    session.refresh_digest = digest(refresh)
+    access = mint(settings, user.id, session.id, "access", now + timedelta(minutes=settings.access_minutes))
+    return access, refresh, max(1, int((deadline - now).total_seconds()))

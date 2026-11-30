@@ -1,8 +1,6 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from datetime import timedelta
-
-from fastapi import Depends, Header, HTTPException, Query
+from fastapi import Cookie, Depends, Header, HTTPException, Query, Response
 
 from fastapi.security import OAuth2PasswordRequestForm
 
@@ -20,7 +18,6 @@ from ..models import User, Role, Permission, RolePermission, LoginSession, utcno
 
 from ..schemas import (
     RegisterRequest,
-    RefreshRequest,
     IntrospectionRequest,
     RoleAssignment,
     PermissionAssignment,
@@ -33,6 +30,30 @@ from ..schemas import (
 from .. import tokens
 
 from fastapi import APIRouter
+
+REFRESH_COOKIE = "refresh_token"
+
+
+def set_refresh_cookie(response, settings, token, max_age):
+    response.set_cookie(
+        key=REFRESH_COOKIE,
+        value=token,
+        max_age=max_age,
+        httponly=True,
+        secure=settings.refresh_cookie_secure,
+        samesite="lax",
+        path=settings.refresh_cookie_path,
+    )
+
+
+def clear_refresh_cookie(response, settings):
+    response.delete_cookie(
+        key=REFRESH_COOKIE,
+        httponly=True,
+        secure=settings.refresh_cookie_secure,
+        samesite="lax",
+        path=settings.refresh_cookie_path,
+    )
 
 MANAGEMENT = {
     "reviews.moderate",
@@ -218,7 +239,11 @@ def create_router(app, engine, settings, logger):
         return profile(user)
 
     @router.post("/auth/login", dependencies=[Depends(writes)])
-    def login(form: OAuth2PasswordRequestForm = Depends(), db=Depends(database)):
+    def login(
+        response: Response,
+        form: OAuth2PasswordRequestForm = Depends(),
+        db=Depends(database),
+    ):
         user = db.scalar(
             select(User).where(User.username == form.username).with_for_update(of=User)
         )
@@ -230,35 +255,42 @@ def create_router(app, engine, settings, logger):
             valid = False
         if not valid:
             raise HTTPException(401, "Invalid username or password")
-        result = tokens.login(db, settings, user)
+        access, refresh, max_age = tokens.login(db, settings, user)
         commit(db)
-        return result
+        set_refresh_cookie(response, settings, refresh, max_age)
+        return {"access_token": access, "token_type": "bearer"}
 
     @router.get("/auth/me")
     def me(user=Depends(current)):
         return profile(user)
 
     @router.post("/auth/refresh", dependencies=[Depends(writes)])
-    def refresh(body: RefreshRequest, db=Depends(database)):
-        user, session = tokens.validate(
-            db, settings, body.refresh_token, "refresh", lock=True
-        )
-        # Existing frontend expects only a new access token; refresh remains valid until fixed expiry.
-        result = tokens.mint(
-            settings,
-            user.id,
-            session.id,
-            "access",
-            utcnow() + timedelta(minutes=settings.access_minutes),
-        )
-        commit(db)
-        return {"access_token": result, "token_type": "bearer"}
+    def refresh(
+        response: Response,
+        refresh_token: str | None = Cookie(default=None, alias=REFRESH_COOKIE),
+        db=Depends(database),
+    ):
+        if not refresh_token or len(refresh_token) > 8192:
+            err = JSONResponse({"detail": "Refresh token required"}, status_code=401)
+            if refresh_token is not None:
+                clear_refresh_cookie(err, settings)
+            return err
+        try:
+            access, new_refresh, max_age = tokens.rotate(db, settings, refresh_token)
+            commit(db)
+        except HTTPException as exc:
+            err = JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+            clear_refresh_cookie(err, settings)
+            return err
+        set_refresh_cookie(response, settings, new_refresh, max_age)
+        return {"access_token": access, "token_type": "bearer"}
 
     @router.post("/auth/logout", dependencies=[Depends(writes)])
-    def logout(token=Depends(bearer), db=Depends(database)):
+    def logout(response: Response, token=Depends(bearer), db=Depends(database)):
         _, session = tokens.validate(db, settings, token, lock=True)
         session.revoked_at = utcnow()
         commit(db)
+        clear_refresh_cookie(response, settings)
         return {"success": True, "message": "Logged out successfully"}
 
     @router.get("/admin/session")
