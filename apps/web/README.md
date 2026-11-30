@@ -39,7 +39,7 @@ apps/web/
 │   │   ├── MovieDetail.jsx                 # Chi tiết phim, trailer modal & đặt vé nhanh
 │   │   ├── NotFound.jsx                    # Trang thông báo lỗi 404 Not Found
 │   │   ├── PaymentPage.jsx                 # Giao diện chọn phương thức thanh toán & xác nhận
-│   │   ├── SeatSelection.jsx               # Sơ đồ chọn ghế xem phim real-time (Redis lock 10 phút)
+│   │   ├── SeatSelection.jsx               # Sơ đồ chọn ghế và hiển thị hạn giữ từ Booking Service
 │   │   ├── TicketBooking.jsx               # Luồng chọn phim ➔ Lọc rạp ➔ Chọn suất chiếu
 │   │   ├── UserInfor.jsx                   # Quản lý hồ sơ cá nhân & đổi mật khẩu
 │   │   └── VNPayReturn.jsx                 # Xử lý kết quả trả về từ cổng thanh toán VNPay
@@ -96,7 +96,7 @@ apps/web/
           │
           ▼
 [Sơ Đồ Chọn Ghế Real-time (/seat-selection/:showtimeId)]
-  - Khóa giữ ghế 10 phút qua Redis Lock
+  - Booking Service giữ ghế trong PostgreSQL, mặc định 10 phút
   - Ẩn ID người dùng khác, hiển thị is_held_by_me
           │
           ▼
@@ -108,6 +108,8 @@ apps/web/
           ▼
 [Xác Nhận & Hiển Thị Kết Quả Đặt Vé (/payment-result)]
 ```
+
+Chi tiết về giao dịch giữ ghế và worker hết hạn có trong [tài liệu chống trùng ghế](../../docs/co-che-tranh-trung-lap-ghe.md).
 
 ---
 

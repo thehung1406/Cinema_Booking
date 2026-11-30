@@ -2,6 +2,8 @@
 
 Date: 2026-11-02. Scope: M8 local extraction.
 
+See the [current seat hold and expiry flow](../co-che-tranh-trung-lap-ghe.md) for the implementation and [ADR 0010](0010-payment-saga.md) for the independent Payment Service introduced in M9.
+
 ## Decision
 
 Move Booking's transaction tables, local sales projection and messaging state into its own PostgreSQL store. Include legacy payment attempts and provider confirmation in the same deployment/transaction for this milestone. M9 will separate Payment through an explicit checkout/event boundary; it is not considered independently extracted in M8.
