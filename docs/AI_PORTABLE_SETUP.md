@@ -6,19 +6,22 @@ Không cần sao chép `.local`, `.env.microservices`, tài khoản, volume DB h
 
 ## Khởi chạy chatbot trên máy mới
 
-Cần Git, Python 3.11/3.12 và Docker có Docker Compose. Windows/macOS dùng Docker Desktop với Linux containers; Linux dùng Docker Engine và Compose. **CPU là mặc định**, không bắt buộc NVIDIA/CUDA hay Ollama cài trên máy. Nên dành khoảng 12 GB RAM cho Docker khi chạy đồng thời các DB/API và model 4B; đây là mức dự trù, chưa phải cấu hình tối thiểu đã đo trên nhiều loại máy. Lần đầu cần internet và vài GB để tải image/model.
+Cần Git, Python 3.11/3.12 và Docker Compose. Windows/macOS dùng Docker Desktop với Linux containers. Linux dùng Docker Engine và Compose. Để bật LLM, cần một khóa Responses API và kết nối HTTPS từ AI Service đến endpoint.
 
 Từ thư mục repository vừa pull:
 
 ```text
 python scripts/ai/local_stack.py prepare
+```
+
+`prepare` tạo credential ngẫu nhiên riêng trên máy mới trong file bị Git bỏ qua. Khi nâng cấp, chạy lại `prepare` để bổ sung khóa còn thiếu và cập nhật SHA-256. Script giữ lại mật khẩu và cờ cấu hình hiện có. `up` build từ source và chạy các owner phục vụ chatbot.
+
+Để bật LLM, đặt `AI_LLM_PROVIDER=openai` và điền `AI_OPENAI_API_KEY` trong `.env.microservices`. Để trống `AI_LLM_BASE_URL` sẽ dùng `https://api.openai.com/v1`. Nếu nâng cấp từ cấu hình cũ, cập nhật cả provider và base URL trước khi khởi động. Có thể đặt `AI_LLM_PROVIDER=disabled` để chạy các luồng tra cứu có sẵn khi chưa có khóa. Dùng cùng tên project `cinema-ai-demo` để sử dụng lại các volume của lần trước.
+
+```text
 python scripts/ai/local_stack.py up
 python scripts/ai/local_stack.py status
 ```
-
-`prepare` tạo credential ngẫu nhiên riêng trên máy mới trong file bị Git bỏ qua. Khi nâng cấp, chạy lại `prepare` để bổ sung khóa còn thiếu và cập nhật SHA-256 của từng khóa. Script giữ lại mật khẩu và cờ cấu hình hiện có. Dùng cùng tên project để tiếp tục sử dụng các volume cũ. `up` build từ source, chạy các owner phục vụ AI, Ollama trong mạng Docker và tự tải `qwen3:4b`. Model phải khớp digest trong `pipelines/configs/chat_runtime.lock.json`, sau đó mới cho AI Service khởi động. Không phụ thuộc `host.docker.internal`, ổ C hoặc GPU của tác giả.
-
-Lần đầu tải model có thể lâu. Xem `python scripts/ai/local_stack.py status` và log `ollama-init`; nếu digest không khớp, hệ thống dừng bước khởi tạo thay vì tự chấp nhận model khác. Giữ nguyên project name `cinema-ai-demo` giữa các lần chạy để dùng đúng volume của lần trước. Không đổi project để tìm lại dữ liệu cũ.
 
 Mở http://127.0.0.1:5173 sau khi gateway sẵn sàng. Trên DB mới rỗng, tạo admin **của chính máy mới**:
 
@@ -30,17 +33,15 @@ python scripts/ai/local_stack.py demo
 
 `admin` hỏi username/email/name/password trong terminal, chỉ hoạt động với Identity rỗng. `references` bổ sung idempotent hai thể loại và định dạng 2D qua CLI của Catalog, không sửa tài khoản hay phim đang có. `demo` hỏi đăng nhập admin rồi tạo phim/rạp/12 ghế/suất ngày mai đến ba ngày sau, đều ghi rõ **DEMO**. Không tạo thanh toán giả. Người dùng tự chọn ghế trên giao diện; chatbot chỉ tư vấn và dẫn đến màn hình đó.
 
-Ví dụ thử: “Tối mai tôi muốn xem phim hài, hai người, tổng dưới 200k”. Trên máy CPU chậm, model có thể vượt timeout 20 giây; hệ thống ghi mode fallback/dependency và vẫn có luồng tra cứu xác định, không báo thành công model giả. Tốc độ GPU trong báo cáo không phải cam kết tốc độ CPU của máy khác.
+Ví dụ thử “Tối mai tôi muốn xem phim hài, hai người, tổng dưới 200k”. Trường `mode` trong phản hồi cho biết yêu cầu có dùng planner hay đi theo luồng tra cứu khi API lỗi hoặc hết thời gian.
 
 Tắt nhưng giữ dữ liệu: `python scripts/ai/local_stack.py stop`. Không dùng `down -v` để xử lý lỗi. Các cổng mặc định 5173/8080/8082–8087 cần chưa bị ứng dụng khác chiếm.
-
-Máy có NVIDIA và Docker GPU runtime có thể thêm `--gpu` khi chạy lệnh `up`. Đây là tùy chọn tăng tốc; không cần cho lệnh CPU. Hướng dẫn nền tảng: [Ollama Docker](https://docs.ollama.com/docker).
 
 ## Phạm vi profile và hệ thống đầy đủ
 
 `compose.ai-local.yml` là profile phát triển chatbot/chọn ghế. Nó chạy Identity, Catalog, Cinema, Booking, Review, AI, gateway, web và Cinema worker. Nó chưa bật Payment/Reporting/Notification; cấu hình mới giữ writer tài chính và sentiment production tắt. Không nhận profile này là toàn bộ luồng thanh toán/báo cáo đã sẵn sàng.
 
-Để chạy toàn bộ dự án, dùng quy trình khởi tạo chín owner, snapshot Reporting và cấu hình Payment/Notification ở [runtime đầy đủ](runbooks/final-runtime.md), rồi ghép `compose.ai-local.yml` để thêm Ollama nếu cần. Không dùng quy trình DB rỗng để ghi đè dữ liệu đã có.
+Để chạy toàn bộ dự án, dùng quy trình khởi tạo chín owner, snapshot Reporting và cấu hình Payment/Notification ở [runtime đầy đủ](runbooks/final-runtime.md). Chỉ dùng quy trình khởi tạo DB mới khi volume trống.
 
 Root Compose vẫn mặc định project `backend`, dùng đúng tên volume `backend_*` như trước. Volume/network nay theo project của Compose để bản kiểm thử mới có thể chạy tách biệt bằng `--project-name`; dữ liệu đang dùng phải giữ đúng project cũ.
 

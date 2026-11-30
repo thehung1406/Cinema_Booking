@@ -5,11 +5,13 @@ Cập nhật 12/11/2026. Owner của chatbot, lịch sử hội thoại, Knowled
 ## Kiến trúc hiện tại
 
 - Xác thực và quyền hiện hành qua private Identity API. Đọc phim, rạp, suất, giá, ghế và thống kê cảm xúc qua typed HTTP APIs của các owner.
-- Planner Ollama trả dữ liệu theo schema; AI Service kiểm tra công cụ và tham số, giải tên thành ID qua owner API. Model không tự chọn URL, SQL hoặc thực hiện thao tác ghi.
+- Planner gọi Responses API để nhận dữ liệu theo schema. AI Service kiểm tra công cụ và tham số, rồi giải tên thành ID qua owner API. Model không tự chọn URL, SQL hoặc thực hiện thao tác ghi.
 - Chat đưa thẻ suất và link tới màn hình chọn ghế. Giữ ghế, tạo đơn và thanh toán tiếp tục qua luồng ứng dụng.
 - PostgreSQL lưu lịch sử chính; Redis phục vụ rate limit và cache ngữ cảnh có TTL. Cập nhật hội thoại kiểm tra phiên bản và quyền sở hữu.
 - KB chỉ truy xuất tài liệu đã duyệt, đúng scope/ngày hiệu lực. Có lexical, BM25, dense, hybrid và tùy chọn reranker. Embedding/reranker chạy riêng, không truy cập DB.
-- Qwen3:4b qua Ollama đã được thử trong ứng dụng local. Mặc định source config vẫn tắt LLM; runtime private bật theo môi trường. Chưa có model chat fine-tune được nghiệm thu.
+- LLM mặc định tắt. Đặt `AI_LLM_PROVIDER=openai` và cung cấp `AI_OPENAI_API_KEY` trong cấu hình riêng để bật. Model mặc định là `gpt-4.1-mini`, có thể đặt qua `AI_OPENAI_MODEL`.
+- Mỗi tiến trình `ai-service` có tối đa 16 lượt gọi LLM đồng thời. Lượt chờ slot có giới hạn 1,5 giây và nằm trong thời gian còn lại của yêu cầu. Dockerfile chạy một worker `uvicorn` theo mặc định.
+- Tin nhắn, ngữ cảnh và các đoạn căn cứ hoặc kết quả công cụ được gửi qua HTTPS đến `AI_LLM_BASE_URL`, mặc định là `https://api.openai.com/v1`. AI Service dùng khóa API để xác thực với endpoint và không ghi khóa vào trace. Request đặt `store=False` và dữ liệu vẫn chịu chính sách của bên vận hành endpoint.
 
 ## Chạy và quản lý schema
 

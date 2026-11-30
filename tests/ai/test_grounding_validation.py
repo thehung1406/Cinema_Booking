@@ -69,8 +69,11 @@ def test_fabricated_support_span_is_rejected_even_with_a_real_citation_id(monkey
     monkeypatch.setattr(llm,'structured',lambda *a,**k:GroundedAnswer(decision='answer', clarification='', sentences=[dict(
         text='Unsupported claim.',source_id='doc:1:span:999')]))
     trace={}
-    with pytest.raises(ValueError,match='invented'):
-        llm.grounded_answer(None,'What is genre?',[dict(id='doc:1',text='Genre groups films by recurring conventions.')],trace=trace)
+    sources=[dict(id='doc:1',text='Genre groups films by recurring conventions.')]
+    reply=llm.grounded_reply(None,'What is genre?',sources,trace=trace)
+    assert reply.status=='no_evidence' and reply.text=='' and reply.source_ids==()
+    assert trace['grounding_validation']=={'accepted':False,'reason':'unknown_support_span_id','model_called':True}
+    assert llm.grounded_answer(None,'What is genre?',sources)==''
 
 
 def test_missing_year_abstains_before_model_call(monkeypatch):

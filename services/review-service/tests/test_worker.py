@@ -81,13 +81,16 @@ def test_invalid_prediction_bounded_retry_manual_reset_and_disabled_backend(revi
     assert process_one(review_store, review_settings, PREDICTOR) == "succeeded"
 
 
-@pytest.mark.parametrize(("primary_score", "fallback_score", "expected_status", "expected_backend"), [
-    (.65, .80, "succeeded", "sklearn"),
-    (.44, .73, "succeeded", "transformers"),
-    (.44, .51, "succeeded", "transformers"),
+@pytest.mark.parametrize(("primary_score", "fallback_score", "fallback_label", "fallback_called", "expected_backend", "expected_label"), [
+    (.65, .80, "positive", False, "sklearn", "positive"),
+    (.44, .73, "negative", True, "transformers", "negative"),
+    (.44, .51, "negative", True, "transformers", "negative"),
+    (.55, .40, "negative", True, "sklearn", "positive"),
+    (.44, .44, "negative", True, "sklearn", "positive"),
 ])
 def test_sentiment_worker_uses_fallback_only_below_threshold(
-    review_store, review_settings, monkeypatch, primary_score, fallback_score, expected_status, expected_backend
+    review_store, review_settings, monkeypatch,
+    primary_score, fallback_score, fallback_label, fallback_called, expected_backend, expected_label
 ):
     review_settings.sentiment_backend = "sklearn"
     review_settings.sentiment_fallback_backend = "transformers"
@@ -95,20 +98,25 @@ def test_sentiment_worker_uses_fallback_only_below_threshold(
     rid = make_review(review_store, review_settings)
     called = []
 
+    def scores_for(label, top_score):
+        other = (1 - top_score) / 2
+        return {key: top_score if key == label else other for key in ("positive", "neutral", "negative")}
+
     def load(backend, path, *, reject_truncation=False):
         called.append((backend, reject_truncation))
-        score = primary_score if backend == "sklearn" else fallback_score
-        return (lambda _: {"positive": score, "neutral": (1 - score) / 2, "negative": (1 - score) / 2}), backend
+        if backend == "sklearn":
+            return (lambda _: scores_for("positive", primary_score)), backend
+        return (lambda _: scores_for(fallback_label, fallback_score)), backend
 
     monkeypatch.setattr("review_service.worker.load_predictor", load)
-    assert process_one(review_store, review_settings) == expected_status
-    assert called == ([("sklearn", False)] if expected_backend == "sklearn"
-                      else [("sklearn", False), ("transformers", True)])
+    assert process_one(review_store, review_settings) == "succeeded"
+    assert called == ([("sklearn", False), ("transformers", True)] if fallback_called else [("sklearn", False)])
     with Session(review_store) as db:
         result = db.get(ReviewSentiment, rid)
         assert result.model_version == expected_backend
-        assert result.predicted_label == "positive"
-        assert result.scores["positive"] == (primary_score if expected_backend == "sklearn" else fallback_score)
+        assert result.predicted_label == expected_label
+        assert result.label == expected_label
+        assert result.scores[expected_label] == (primary_score if expected_backend == "sklearn" else fallback_score)
 
 
 @pytest.mark.parametrize(("error", "status"), [(InputTooLong, "succeeded"), (RuntimeError, "succeeded")])

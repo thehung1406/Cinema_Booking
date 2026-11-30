@@ -30,7 +30,8 @@ def ai_store():
 
 @pytest.fixture
 def ai_settings():
-    return Settings(writes_enabled=True)
+    return Settings(writes_enabled=True, llm_provider="disabled", openai_api_key="test-key",
+                    llm_base_url="https://llm.example.test/v1")
 
 
 class FakeCache:

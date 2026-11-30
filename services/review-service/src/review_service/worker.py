@@ -53,7 +53,8 @@ def process_one(engine, settings, predictor=None):
             except Exception as exc:
                 logging.getLogger("cinema.review.worker").warning("sentiment_fallback_failed error_type=%s", type(exc).__name__)
             else:
-                scores, model_version = fallback_scores, fallback_model_version
+                if max(fallback_scores.values()) > max(scores.values()):
+                    scores, model_version = fallback_scores, fallback_model_version
         predicted_label = max(scores, key=scores.get)
         label = predicted_label
         status = "succeeded"

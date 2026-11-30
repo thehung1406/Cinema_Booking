@@ -42,15 +42,15 @@ Chỉ chạy lệnh chia đầu tiên khi thư mục đầu ra chưa tồn tại
 
 ## Chạy bằng Docker sau khi pull
 
-Không cần venv, Torch/CUDA hoặc Ollama cài trên host cho các lệnh dưới. Dùng cấu hình riêng và model đã khởi tạo bằng `local_stack.py` như [hướng dẫn portable](AI_PORTABLE_SETUP.md). Chuẩn bị corpus/danh sách 600 theo cùng hướng dẫn, hoặc dùng các lệnh tạo dữ liệu trong image annotation nếu chưa có. Trên PowerShell/Linux/macOS đều có thể dùng lệnh một dòng:
+Các lệnh dưới dùng profile `ai-tools` để gán nhãn ngoại tuyến. Profile tải và kiểm tra digest model trong Docker. Cần file `.env.microservices` riêng được tạo bằng `python scripts/ai/local_stack.py prepare`. Trên PowerShell, Linux và macOS có thể dùng các lệnh sau.
 
 ```text
-docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-local.yml -f compose.ai-tools.yml build annotation-job
-docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-local.yml -f compose.ai-tools.yml run --rm annotation-job python /app/prepare_public_movie_reviews.py --output /work/cinema-public-v1
-docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-local.yml -f compose.ai-tools.yml run --rm annotation-job python -m ml.blind_annotation prepare --input /work/cinema-public-v1/cinema-pending.jsonl --output /work/cinema-double-blind-v1
-docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-local.yml -f compose.ai-tools.yml run --rm annotation-job python -m ml.assist_dataset /work/cinema-double-blind-v1/pass-A-pending.jsonl --output /work/cinema-ai-assisted-v1 --holdout 100
-docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-local.yml -f compose.ai-tools.yml run --rm annotation-job python -m ml.auto_annotate /work/cinema-ai-assisted-v1/train-ai-pending.jsonl --output /work/cinema-ai-assisted-v1/ai-run-v2 --origin http://ollama:11434 --batch-size 6
-docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-local.yml -f compose.ai-tools.yml up -d annotation-gold
+docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-tools.yml build annotation-job
+docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-tools.yml run --rm --no-deps annotation-job python /app/prepare_public_movie_reviews.py --output /work/cinema-public-v1
+docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-tools.yml run --rm --no-deps annotation-job python -m ml.blind_annotation prepare --input /work/cinema-public-v1/cinema-pending.jsonl --output /work/cinema-double-blind-v1
+docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-tools.yml run --rm --no-deps annotation-job python -m ml.assist_dataset /work/cinema-double-blind-v1/pass-A-pending.jsonl --output /work/cinema-ai-assisted-v1 --holdout 100
+docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-tools.yml run --rm annotation-job python -m ml.auto_annotate /work/cinema-ai-assisted-v1/train-ai-pending.jsonl --output /work/cinema-ai-assisted-v1/ai-run-v2 --origin http://ollama:11434 --batch-size 6
+docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml -f compose.ai-tools.yml up -d annotation-gold
 ```
 
 Giữ project name của môi trường đang dùng nếu khác `cinema-ai-demo`. Không mở thêm container annotation-gold nếu đã chạy công cụ Python trên cùng cổng 8770. Profile chỉ publish UI trên loopback; các job không nhận credential DB owner. Các container AI tư vấn/đặt vé không phải chạy logic gán nhãn trong request.

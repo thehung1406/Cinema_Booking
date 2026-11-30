@@ -1,4 +1,4 @@
-# Optional offline annotation tools. Merge after compose.yml + compose.ai-local.yml.
+# Optional offline annotation tools. Merge with compose.yml.
 # No owner database credential is provided to either tool.
 services:
   annotation-job:
@@ -10,7 +10,7 @@ services:
     volumes:
       - ./.local/annotations:/work
     depends_on:
-      ollama: {condition: service_healthy}
+      ollama-init: {condition: service_completed_successfully}
     networks: [backend]
   annotation-gold:
     image: cinema-ai-annotation:local
@@ -23,3 +23,30 @@ services:
     command: [python, -m, ml.annotation_app, /work/cinema-ai-assisted-v1/gold-pilot-pending.jsonl, --output, /work/cinema-ai-assisted-v1/gold-pilot-human.jsonl, --host, 0.0.0.0, --port, '8770']
     ports: ['127.0.0.1:8770:8770']
     networks: [backend]
+  ollama:
+    image: ollama/ollama:0.40.14@sha256:ebaef4f4c5d93660e1f25f8ad085a112f51ccfb0e8458073e71793959dba91c9
+    profiles: [ai-tools]
+    volumes:
+      - ollama-models:/root/.ollama
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11434
+      OLLAMA_CONTEXT_LENGTH: '4096'
+      OLLAMA_NUM_PARALLEL: '1'
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [backend]
+  ollama-init:
+    image: python:3.11-slim
+    profiles: [ai-tools]
+    command: [python, /bootstrap/bootstrap_chat_model.py, --origin, 'http://ollama:11434', --lock, /bootstrap/chat_runtime.lock.json]
+    volumes:
+      - ./scripts/ai/bootstrap_chat_model.py:/bootstrap/bootstrap_chat_model.py:ro
+      - ./pipelines/configs/chat_runtime.lock.json:/bootstrap/chat_runtime.lock.json:ro
+    depends_on:
+      ollama: {condition: service_healthy}
+    networks: [backend]
+volumes:
+  ollama-models:

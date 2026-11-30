@@ -9,7 +9,7 @@ Ngày kiểm tra: **20/11/2026** (Asia/Saigon). Runtime local: Compose project `
 | Tìm câu hỏi ngắn | Điều chỉnh ngưỡng lexical theo số từ khóa. Test có nguồn đúng, sai scope, nguồn chưa duyệt, câu không có từ khóa và từ khóa không tồn tại. |
 | Tiếp nối hội thoại | Giữ công cụ đang chờ khi người dùng bổ sung phim/rạp/mã suất dù planner bật; có test đổi sang nội dung phim hoặc chính sách. |
 | Giảm lượt gọi model | Câu hỏi giá/ghế có mã suất đi thẳng đến đọc dữ liệu; không bỏ qua xác minh ngữ cảnh. |
-| Provider của công cụ | Benchmark đọc `AI_LLM_PROVIDER`, hỗ trợ OpenAI/Ollama. Startup chỉ warmup Ollama khi chọn Ollama, dùng đúng model/origin. Test startup không cần credential riêng. |
+| Provider của công cụ | Benchmark dùng Responses API với `AI_LLM_PROVIDER=openai`. Startup chỉ kiểm tra các dịch vụ ứng dụng. Test startup dùng giả lập. |
 | Hướng dẫn KB | Cập nhật `pipelines/knowledge/booking-guide.md`, manifest phiên bản `draft-2-20261120`; trích xuất 10 block, 1.879 ký tự, không có cảnh báo. Nhập qua API quản trị thành tài liệu ID 1, **approved=false**. Artifact local: `.local/knowledge/booking-guide.draft.json`. |
 | Đồng bộ runtime | Build và cập nhật AI, Booking và Web, giữ nguyên volume và credential. AI/Booking healthy; các endpoint đặt vé mới tới được qua gateway và từ chối payload không hợp lệ. |
 | Kiểm tra frontend | `npm test`: 13 passed; lint và production build đạt. `chat-booking-flow.mjs` và `ai-flow.mjs` đạt trên bản web sau cập nhật, không có browser runtime error. Các luồng này dùng API fixture, không phải giao dịch thanh toán thật. |
@@ -44,7 +44,6 @@ Ngày kiểm tra: **20/11/2026** (Asia/Saigon). Runtime local: Compose project `
 | Benchmark model thật có hệ thống | Dùng `scripts/ai/benchmark_rag_answers.py` với provider hiện dùng và corpus/câu hỏi đã duyệt; chạy từ root, cấu hình qua biến môi trường riêng, không ghi API key vào báo cáo. | Có median/P95 thời gian phản hồi, usage/token từ trace OpenAI, tỷ lệ lỗi và điểm chấm của người. Vài câu smoke không đủ kết luận chất lượng. |
 | Chịu tải nhiều người dùng | Chạy trên dữ liệu/tài khoản test riêng, tăng số người dùng đồng thời; đo timeout, 429 và fallback do giới hạn suy luận. | Có mức tải mục tiêu, số đo và giới hạn vận hành được chốt. |
 | Đặt vé/thanh toán xuyên suốt thực tế | Kiểm tra trong môi trường thanh toán sandbox, gồm hết hạn giữ ghế, retry, callback và phát hành vé. | Có bằng chứng giao dịch sandbox khớp Booking/Payment/vé, không trùng đơn hoặc trừ tiền. Chưa chạy thanh toán thật trong lượt này. |
-| Ollama thật | Startup và benchmark Ollama đã có test giả lập; chưa gọi model Ollama thật trong lượt này. | Chạy lại với provider Ollama trên máy có đúng model và xác nhận kết quả tương đương hợp đồng API. |
 
 ## Giới hạn và cách kiểm tra lại
 

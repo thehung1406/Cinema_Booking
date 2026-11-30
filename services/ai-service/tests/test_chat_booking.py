@@ -48,7 +48,7 @@ def client_factory():
         from ai_service.config import Settings
 
         settings = Settings(**(dict(database_url="sqlite://", redis_url="redis://localhost/0", writes_enabled=True,
-                                    llm_provider="disabled", service_key="a" * 32) | overrides))
+                                    llm_provider="disabled", openai_api_key="test-key", service_key="a" * 32) | overrides))
         auth = httpx.MockTransport(lambda _: httpx.Response(200, json={"user_id": 7, "role": "USER", "permissions": [], "is_active": True}))
         return TestClient(create_app(settings, engine=engine, cache=FakeCache(), auth_transport=auth,
                                      read_transport=httpx.MockTransport(owner)))
@@ -235,7 +235,7 @@ def test_reset_filters_clears_saved_selection_without_losing_history(client_fact
     ("Tối mai phim nào chiếu sau 19 giờ?", "disabled", 1, "19:00:00", "", 1, [12]),
     ("Tối mai phim nào chiếu sau 19h?", "disabled", 1, "19:00:00", "", 1, [12]),
     ("Tối nay có phim hài nào còn suất chiếu cho hai người?", "disabled", 0, "18:00:00", "Hài", 2, [11, 12]),
-    ("Tối nay có phim hài nào còn suất chiếu cho hai người?", "ollama", 0, "18:00:00", "Hài", 2, [11, 12]),
+    ("Tối nay có phim hài nào còn suất chiếu cho hai người?", "openai", 0, "18:00:00", "Hài", 2, [11, 12]),
 ])
 def test_film_discovery_uses_explicit_filters_when_the_model_is_unavailable(
         client_factory, monkeypatch, question, provider, day_offset, cutoff, genre, party, ids):
@@ -316,13 +316,13 @@ def test_ordinal_followups_use_the_latest_showtime_lookup(client_factory, monkey
         return httpx.Response(200, json=[evidence("price:1", f"/seat-selection/{showtime_id}")])
 
     actions = iter([
-        llm.FunctionCall("get_showtimes", {}, []),
-        llm.FunctionCall("get_seat_availability", {"showtime_id": 31}, []),
-        llm.FunctionCall("get_ticket_prices", {"showtime_id": 31}, []),
+        llm.FunctionCall("get_showtimes", {}, [], "call_0"),
+        llm.FunctionCall("get_seat_availability", {"showtime_id": 31}, [], "call_1"),
+        llm.FunctionCall("get_ticket_prices", {"showtime_id": 31}, [], "call_2"),
     ])
     monkeypatch.setattr(react_lookup, "function_step", lambda *args: next(actions))
     monkeypatch.setattr(llm, "plan", lambda *args: AssistantPlan(intent="get_ticket_prices"))
-    with client_factory(owner, llm_provider="ollama" if conditional else "disabled", direct_reads_enabled=False) as client:
+    with client_factory(owner, llm_provider="openai" if conditional else "disabled", direct_reads_enabled=False) as client:
         def ask(message, **fields):
             return client.post("/ai/chat", headers=HEADERS, json={"message": message, **fields})
 

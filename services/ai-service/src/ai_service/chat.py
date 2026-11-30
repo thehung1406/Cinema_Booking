@@ -254,29 +254,6 @@ def resolve_intent(reader, message, context, pending_tool=None):
     return intent
 
 
-def select_evidence(question, evidence, config, *, deadline=None):
-    if not config.model_url or not evidence:
-        return evidence, "retrieval_only"
-    import httpx
-    try:
-        timeout = config.model_timeout_seconds
-        if deadline is not None:
-            timeout = min(timeout, deadline - monotonic())
-            if timeout <= 0:
-                return evidence, "model_unavailable"
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
-            response = client.post(config.model_url.rstrip("/") + "/select", json={"question": question, "evidence": evidence})
-            response.raise_for_status()
-            payload = response.json()
-        ids = payload["evidence_ids"]
-        allowed = {item["id"]: item for item in evidence}
-        if not isinstance(ids, list) or len(ids) > len(allowed) or any(not isinstance(i, str) or i not in allowed for i in ids):
-            raise ValueError("Invalid citation")
-        return [allowed[i] for i in dict.fromkeys(ids)], "model_assisted"
-    except Exception:
-        return evidence, "model_unavailable"
-
-
 def showtime_choices(sources, context):
     scope = context.model_dump(mode="json", include=set(SHOWTIME_SCOPE))
     choices = {}
@@ -606,9 +583,6 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
             else:
                 questions = explicit_questions(request.message) if split else (request.message,)
                 sources = [s for s in sources if any(covers_specifics(part, s["text"]) for part in questions)]
-                sources, selection_mode = select_evidence(request.message, sources, config, deadline=inference_deadline)
-                if selection_mode != "retrieval_only":
-                    mode = selection_mode
                 if sources and config.llm_provider == "disabled":
                     answer, status = "\n\n".join(s["text"] for s in sources), "ok"
                 elif sources:

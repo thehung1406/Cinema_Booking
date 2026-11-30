@@ -26,7 +26,7 @@ def main():
     snapshot=root/'docs/reports/evidence/2026-11-04'
     for path in snapshot.rglob('*'):
         if path.is_file():add(path,'shareable-evidence/'+str(path.relative_to(snapshot)).replace('\\','/'))
-    for name in ('compose.ai-local.yml','compose.ai-gpu.yml'):
+    for name in ('compose.ai-local.yml','compose.ai-tools.yml','compose.ai-gpu.yml'):
         add(root/name,'code/'+name)
     for folder, patterns in {"research":["*.json","*.csv","*.md","validation-errors.jsonl"],
             "kb":["*.json","*.jsonl","*.md"], "figures":["*.png"], "eda":["*.json","*.md","*.png"]}.items():

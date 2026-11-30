@@ -16,7 +16,7 @@ def main():
     parser.add_argument("--today", default=date.today().isoformat())
     args = parser.parse_args()
     settings = Settings(database_url="sqlite://", redis_url="redis://localhost/0",
-                        llm_provider="ollama", llm_timeout_seconds=20)
+                        llm_provider="openai", llm_timeout_seconds=20)
     examples = ["Tối mai tôi muốn xem phim hài, hai người, tổng tiền vé dưới 250k, sau 19h.",
                 "Thể loại phim kinh dị là gì?", "Giữ ghế và thanh toán hộ tôi nhé"]
     results = []
@@ -30,7 +30,7 @@ def main():
     target = Path(args.output)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps({"stage": "development-smoke-not-held-out-benchmark", "reference_date": args.today,
-                                 "model": settings.llm_model, "results": results}, ensure_ascii=False, indent=2), encoding="utf-8")
+                                 "model": settings.openai_model, "results": results}, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(results, ensure_ascii=True))
 
 

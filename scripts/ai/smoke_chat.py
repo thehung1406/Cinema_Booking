@@ -1,4 +1,4 @@
-"""Real local LLM + complete chat API, using isolated DB/cache/owner fixtures."""
+"""Real Responses API + complete chat API, using isolated DB/cache/owner fixtures."""
 import argparse
 from datetime import datetime, timedelta
 import json
@@ -37,7 +37,7 @@ def main():
         else: raise AssertionError('Unexpected owner call: '+request.url.path)
         return httpx.Response(200, json=body)
     settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0', writes_enabled=True,
-        direct_reads_enabled=True, service_key='isolated-pilot-credential-32-characters', llm_provider='ollama', llm_timeout_seconds=20)
+        direct_reads_enabled=True, service_key='isolated-pilot-credential-32-characters', llm_provider='openai', llm_timeout_seconds=20)
     engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     app = create_app(settings, engine=engine, cache=LocalCache(), read_transport=httpx.MockTransport(owner),
@@ -54,7 +54,7 @@ def main():
             query = next(call['body'] for call in calls if call['path'].endswith('/options'))
             assert query['party_size'] == 2 and query['budget_total'] == '250000' and query['genre'] == 'Hài'
             assert query['show_date'] == tomorrow and query['start_after'] == '19:00:00'
-        report = {'stage': 'development-smoke-not-held-out', 'model_runtime': 'real Ollama',
+        report = {'stage': 'development-smoke-not-held-out', 'model_runtime': 'Responses API', 'model': settings.openai_model,
                   'owners_db_cache': 'isolated fixtures only; no real showtimes or booking writes',
                   'elapsed_seconds': time.perf_counter()-started, 'owner_calls': calls, 'response': body}
         output = Path(args.output)

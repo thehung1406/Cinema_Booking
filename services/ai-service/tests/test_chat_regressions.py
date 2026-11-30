@@ -41,7 +41,8 @@ def test_single_keyword_retrieval_still_respects_approval_scope_and_missing_term
 def test_pending_lookup_with_planner(pending, context, reply, expected, monkeypatch):
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
-    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0', llm_provider='ollama')
+    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
+                        llm_provider='openai', openai_api_key='test-key')
     cache, reader = FakeCache(), Reader()
     monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(intent=chat.detect_intent(pending)))
     with Session(engine) as db:
@@ -59,7 +60,8 @@ def test_pending_lookup_with_planner(pending, context, reply, expected, monkeypa
 def test_explicit_lookup_does_not_call_planner(message, expected, monkeypatch):
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
-    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0', llm_provider='ollama')
+    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
+                        llm_provider='openai', openai_api_key='test-key')
     calls = []
     def planner(*args):
         calls.append(args)

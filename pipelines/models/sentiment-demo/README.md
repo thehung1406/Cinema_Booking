@@ -36,7 +36,7 @@ docker compose @sentimentCompose up -d --no-deps --build --wait review-service r
 
 Giữ project name và các tệp Compose theo runtime đang dùng; ví dụ này không tự khởi tạo database hay bật các dịch vụ nền còn thiếu. Hai artifact được mount ở runtime, không đóng vào image Docker. Đăng nhập tài khoản có quyền `reviews.moderate`, mở **Quản trị rạp chiếu → Nhận xét người dùng** để xem kết quả. API so sánh hai mô hình được mô tả trong [hướng dẫn demo](../../../docs/AI_GRAPH_DEMO.md#demo-so-sánh-hai-mô-hình-cảm-xúc).
 
-Nhận xét được công khai ngay. Worker dùng Logistic Regression trước và thử ViSoBERT khi điểm cao nhất dưới ngưỡng cấu hình; không cần nhân viên xác nhận nhãn. Chỉ có file trên Git chưa làm worker hoạt động: nếu chạy riêng `compose.yml`, cấu hình mặc định vẫn tắt phân tích. Khi cập nhật hoặc khởi động lại các dịch vụ Review, tiếp tục dùng cả hai tệp Compose trong lệnh trên để giữ mô hình được gắn đúng. Hai artifact vẫn là mô hình demo, giữ nguyên metadata `production_promoted=false`.
+Nhận xét được công khai ngay. Worker dùng Logistic Regression trước, chỉ gọi ViSoBERT khi điểm cao nhất dưới ngưỡng cấu hình (`REVIEW_SENTIMENT_REVIEW_THRESHOLD`) và chỉ thay thế kết quả nếu ViSoBERT đạt độ tin cậy cao hơn model chính; không có luật heuristic ghi đè và không cần nhân viên xác nhận nhãn. Lưu ý số liệu Macro-F1 trong báo cáo pilot đo từng mô hình riêng lẻ, chưa phải phép đo end-to-end của chuỗi fallback hai tầng. Chỉ có file trên Git chưa làm worker hoạt động: nếu chạy riêng `compose.yml`, cấu hình mặc định vẫn tắt phân tích. Khi cập nhật hoặc khởi động lại các dịch vụ Review, tiếp tục dùng cả hai tệp Compose trong lệnh trên để giữ mô hình được gắn đúng. Hai artifact vẫn là mô hình demo, giữ nguyên metadata `production_promoted=false`.
 
 ## Thử riêng bằng Python, không cần Docker
 
@@ -70,4 +70,4 @@ Hai mô hình dùng seed 42, 426 nhãn AI silver để train và 36 nhãn ngư�
 
 ViSoBERT dựa trên `uitnlp/visobert`, revision `196a62afad9cbe4f52a54aabad828b13f0eec59a`, của Nam Nguyen, Thang Phan, Duc-Vu Nguyen và Kiet Nguyen. Gói dự án đã fine-tune cho ba nhãn cảm xúc phim. Xem [thông tin nguồn và điều kiện nghiên cứu](NOTICE.md) và [báo cáo pilot](../../../docs/reports/AI_FILM_HUMAN_PILOT_2026-11-04.md).
 
-Qwen3:4B là mô hình chatbot riêng, tiếp tục tải theo `pipelines/configs/chat_runtime.lock.json` bằng profile Ollama. Gói này chỉ chia sẻ hai mô hình cảm xúc đã huấn luyện của dự án, không chứa cache Qwen hay toàn bộ các checkpoint thử nghiệm.
+Gói này chia sẻ hai mô hình cảm xúc đã huấn luyện của dự án. Chatbot được cấu hình riêng để gọi Responses API.

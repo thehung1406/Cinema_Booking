@@ -14,7 +14,7 @@ Run modules from the repository root with `pipelines` and the root on `PYTHONPAT
 - `ml.train_sentiment`, `ml.evaluate_sentiment`, `ml.research_figures`: offline model training, explicit final-test evaluation and figures from completed runs.
 - `ml.export_evidence`: export pinned model architecture/parameter tables and actual completed-run metadata separately; missing runs retain their state without zero scores.
 - `ml.serve_retrieval`: standalone private embedding/reranking inference, without database access.
-- `ml.train_chat`, `ml.serve_chat`: optional offline evidence-selection adapter workflow. The current live chatbot uses Qwen3:4b through Ollama, not a trained adapter.
+- `ml.train_chat`, `ml.serve_chat`: optional offline evidence-selection adapter workflow. The live chatbot uses the Responses API.
 
 Knowledge preparation, draft import and isolated replay use `scripts/ai/prepare_knowledge.py`, `scripts/ai/import_knowledge.py`, `scripts/ai/evaluate_rag.py` and `scripts/ai/smoke_rag_answer.py`. The API importer needs `CINEMA_ADMIN_TOKEN` with `knowledge.manage` and never approves documents automatically.
 

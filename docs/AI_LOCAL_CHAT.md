@@ -1,6 +1,6 @@
 # Chatbot đang chạy trên máy
 
-Hướng dẫn dưới ghi môi trường local đã vận hành trước đây. Bạn cùng nhóm sau khi pull dùng [AI_PORTABLE_SETUP.md](AI_PORTABLE_SETUP.md): Docker tự tải model, CPU mặc định, không cần file `.local` hay tài khoản của tác giả. Profile đã được kiểm tra từ source copy và DB/cache mới; phần nghiệm thu học thuật vẫn theo checklist riêng.
+Bạn cùng nhóm chạy môi trường mới theo [AI_PORTABLE_SETUP.md](AI_PORTABLE_SETUP.md). Các mốc dữ liệu và kết quả kiểm chứng bên dưới ghi lại môi trường demo đã vận hành trước đây.
 
 Cập nhật 03/11/2026, sau yêu cầu triển khai bước 1. **Chatbot đã chạy qua giao diện với Qwen3:4B, gateway và các owner API thật.** Không còn chỉ là lượt thử dùng owner fixtures. [Trạng thái toàn bộ AI](AI_IMPLEMENTATION_STATUS.md) vẫn ghi riêng những phần học thuật/RAG chưa hoàn tất.
 
@@ -24,9 +24,9 @@ Mở Docker Desktop trước, rồi chạy tại root dự án:
 & scripts/ai/start_chat.ps1
 ```
 
-Nếu vừa sửa code API, dùng `& scripts/ai/start_chat.ps1 -Build` để build image trước khi chạy. Script khởi động/warmup Ollama, các API cần thiết, Cinema worker và Vite nếu chưa chạy; chờ gateway/AI sẵn sàng rồi thông báo URL. Không tạo lại dữ liệu, không đổi tài khoản hiện có hoặc xóa volume.
+Nếu vừa sửa code API, dùng `& scripts/ai/start_chat.ps1 -Build` để build image trước khi chạy. Script khởi động các API cần thiết, Cinema worker và Vite, rồi báo URL khi gateway và AI Service sẵn sàng.
 
-Cần giữ bộ `.env.microservices` private cùng các volume owner hiện tại. Không sinh credential mới thay file bị mất khi vẫn còn DB volume. Model Ollama ở `.local/ollama-models`; inference chạy trên host, AI container gọi qua `host.docker.internal:11434`.
+Cần giữ bộ `.env.microservices` private cùng các volume owner hiện tại. Để gọi LLM, đặt `AI_LLM_PROVIDER=openai` và điền `AI_OPENAI_API_KEY`. Xóa base URL Ollama cũ để dùng mặc định `https://api.openai.com/v1`, hoặc đặt base URL HTTPS của endpoint Responses API đã chọn.
 
 ## Dữ liệu đang sử dụng
 
@@ -65,17 +65,15 @@ Manifest ở `.local/runtime/*-copy-manifest.json`; source clone và dữ liệu
 | AI / Review / Identity | `8082` / `8083` / `8084` |
 | Catalog / Cinema / Booking | `8085` / `8086` / `8087` |
 | Payment / Reporting API | `8088` / `8089` |
-| Ollama | `127.0.0.1:11434` |
 
 Tám owner API và gateway đã healthy; mỗi owner có DB riêng, AI có Redis riêng. Cinema worker xử lý việc xuất bản cấu hình ghế/giá/suất. Reporting đã nhận snapshot/checksum của năm nguồn để gateway sẵn sàng. Broker/Notification worker chưa nằm trong bước chatbot này; API Payment đang chỉ đọc vì chưa bật giao dịch. Không nhận là đã nghiệm thu toàn bộ stack bán vé/thanh toán.
 
-Private config chatbot: `AI_LLM_PROVIDER=ollama`, `AI_LLM_MODEL=qwen3:4b`, timeout 12 giây, `AI_LLM_KEEP_ALIVE=30m`, `AI_DIRECT_READS_ENABLED=true`, `AI_WRITES_ENABLED=true`. Model được warmup trước khi dùng; mỗi lượt giữ model trong bộ nhớ theo cấu hình keep-alive của [Ollama Chat API](https://docs.ollama.com/api/chat). Không huấn luyện/fine-tune model trong request.
 
 KB live hiện chưa có tài liệu được nhóm duyệt. Câu hỏi chính sách thiếu nguồn sẽ báo thiếu căn cứ. Nhập/duyệt nguồn và hoàn thiện answerability của RAG thuộc bước tiếp theo, không tự nhận đã hoàn tất ở bước 1.
 
 ## Kiểm chứng đã chạy
 
-`apps/web/tests/live-ai.mjs` dùng trình duyệt, API, PostgreSQL, Redis và Ollama thật, **không intercept XHR/fetch**. Chỉ dùng tài khoản và suất DEMO đã được cho phép. Đã đạt:
+Lượt demo lịch sử bên dưới dùng trình duyệt, API, PostgreSQL, Redis và Ollama thật. Khi chạy lại `apps/web/tests/live-ai.mjs`, cấu hình chatbot dùng Responses API. Script dùng tài khoản và suất DEMO đã được cho phép.
 
 - Đăng nhập qua form bình thường, tra phim/ngày/ngân sách và nhận thẻ suất.
 - Hiểu “mai” là ngày mai trong câu tư vấn, không tự chọn phim *Mai*.

@@ -116,7 +116,7 @@ def replay(client, documents, update, generation_settings=None):
                 generation_errors.append(repr(error))
                 raise
 
-        generation_settings.llm_provider = "ollama"
+        generation_settings.llm_provider = "openai"
         try:
             with patch.object(llm, "grounded_reply", side_effect=capture):
                 case = ask(generation_question)
@@ -186,7 +186,7 @@ def main():
     parser.add_argument("--document", action="append", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--curation", type=Path, help="Load and replay a simulated update in the isolated graph")
-    parser.add_argument("--generate", action="store_true", help="Also capture a real Ollama generation using graph evidence")
+    parser.add_argument("--generate", action="store_true", help="Also call the Responses API with graph evidence")
     args = parser.parse_args()
     documents = [
         {key: value for key, value in item.items() if key != "approved"}
@@ -198,11 +198,12 @@ def main():
             Base.metadata.create_all(engine)
             settings = Settings(
                 database_url=str(engine.url), redis_url="redis://localhost/0", writes_enabled=True,
-                service_key="isolated-graph-replay-service-key", llm_provider="disabled",
+                service_key="isolated-graph-replay-service-key", llm_provider="openai" if args.generate else "disabled",
             )
             if not settings.graph_uri:
                 parser.error("Set AI_GRAPH_URI, AI_GRAPH_PASSWORD and AI_GRAPH_RELEASE_ID")
             update = prepare_update(json.loads(args.curation.read_text(encoding="utf-8")), documents, settings) if args.curation else None
+            settings.llm_provider = "disabled"
             app = create_app(settings, engine=engine, cache=ReplayCache(),
                              auth_transport=httpx.MockTransport(identity),
                              read_transport=httpx.MockTransport(no_owner_reads))
@@ -211,7 +212,7 @@ def main():
         finally:
             engine.dispose()
     artifact = {"scope": "development replay", "neo4j": "real", "owner_store": "disposable SQLite",
-                "identity_cache": "test adapters", "generation": "ollama" if args.generate else "disabled",
+                "identity_cache": "test adapters", "generation": "openai" if args.generate else "disabled",
                 "simulated_update": bool(args.curation),
                 "cases": cases}
     args.output.parent.mkdir(parents=True, exist_ok=True)
