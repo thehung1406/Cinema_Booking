@@ -67,6 +67,11 @@ durable owner chặn. Gateway yêu cầu readiness Identity/Booking/Payment. Hai
 saga đang có một consumer mỗi queue, không có backlog/DLQ; các relay/worker sạch
 lỗi. Expiry/relay cũ trên backend nguồn vẫn dừng.
 
+Booking giữ mã VNPay cũ để kiểm thử luồng trước bàn giao theo
+[ADR 0010](../adr/0010-payment-saga.md). Sau M9, thao tác hủy đơn trong Booking
+vẫn dùng `release_booking` để giải phóng ghế của reservation thuộc đơn. Helper này
+chỉ cập nhật ghế và reservation trong DB Booking.
+
 Smoke chỉ đọc: hai snapshot lịch sử đơn trùng hoàn toàn; 36 endpoint bodies giữ
 nguyên ngoài trường as_of của báo cáo thay đổi theo đồng hồ. Status giao dịch cũ
 đúng PAID/ISSUED với 2 vé và FAILED với 0 vé; không được retry các đơn cũ. Đã kiểm
