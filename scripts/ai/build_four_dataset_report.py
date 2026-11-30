@@ -68,9 +68,13 @@ def render_markdown(evidence_dir):
         'Mỗi ô là Macro F1 trên tập `validation` từ một model được fine-tune riêng ở `seed = 42`. Checkpoint theo epoch (Transformer) và tham số `C` (LR) được chọn trực tiếp bằng Macro F1 của chính tập `validation` này nên kết quả có xu hướng lạc quan hơn tập `test` chưa mở và không phải final test độc lập. Không lấy trung bình gộp giữa Shopee (2 lớp) và ba bộ 3 lớp.','',
     ]
 
+    film_ci_heading = ''
+    film_ci_note = ''
+    film_pilot_observation = ''
+    evidence_contents = 'Cấu hình thực chạy, EDA, tokenization, confusion, per-class F1, learning curves'
     film_evaluation=e/'film-development-evaluation'
-    pilot_metrics={}
     if (film_evaluation/'protocol.json').is_file():
+        pilot_metrics = {}
         md+=[
             '## Đối chiếu miền phim trên 100 nhãn người thật (`previously-consumed-development-pilot`) kèm Bootstrap 95% CI','',
             '| Model | F1 val (`n=36`) | Khớp / 100 | F1 pilot (`n=100`) | Bootstrap 95% CI (Macro F1) | F1 neg | F1 neu | F1 pos |',
@@ -83,18 +87,35 @@ def render_markdown(evidence_dir):
                 f"| {m['id']} | {result('cinema-silver',m['id'])['macro_f1']:.4f} | {r['correct']} | {r['macro_f1']:.4f} | `{_ci_text(r)}` | "
                 + ' | '.join(f"{_f1_of(r['per_class'][label]):.4f}" for label in ('negative','neutral','positive'))+' |'
             )
+        film_ci_heading = ' và khoảng tin cậy chồng lấn'
+        film_ci_note = (
+            ' Trên `100` câu pilot, khoảng tin cậy bootstrap 95% của 4 model dẫn đầu chồng lấn rộng '
+            f"(`lr`: `{_ci_text(pilot_metrics['lr'])}`, `visobert`: `{_ci_text(pilot_metrics['visobert'])}`, "
+            f"`mbert`: `{_ci_text(pilot_metrics['mbert'])}`, `phobert`: `{_ci_text(pilot_metrics['phobert'])}`)."
+        )
+        film_pilot_observation = (
+            ' Trên `Phim silver`, nhóm `lr`/`visobert`/`mbert`/`phobert` quan sát thấy khoảng tin cậy pilot '
+            f"cao hơn `xlmr` (`{_ci_text(pilot_metrics['xlmr'])}`) và `videberta` (`{_ci_text(pilot_metrics['videberta'])}`), "
+            'nhưng không tách biệt thống kê giữa 4 model này'
+        )
+        evidence_contents += ', bootstrap pilot'
+        sample_boot=pilot_metrics['lr']['bootstrap_95']
+        bootstrap_note = (
+            f"Khoảng tin cậy dùng `{sample_boot['method']}` ({fmt_int(sample_boot['repetitions'])} lần lặp, "
+            f"{sample_boot['family_count']} họ văn bản, 1 người gán nhãn: 50 negative / 27 neutral / 23 positive). "
+            'Tập 100 câu này thuộc `previously-consumed-development-pilot` (đã từng đo qua các model trước), '
+            'không phải final test độc lập; khoảng tin cậy chỉ mang tính mô tả có điều kiện trên mẫu pilot này.'
+        )
         if (film_evaluation/'qwen-reference-metrics.json').is_file():
             q=load(film_evaluation/'qwen-reference-metrics.json')
-            pilot_metrics['qwen']=q
             md.append(
                 f"| qwen3-4b *(tham chiếu, {q['abstentions']}/100 từ chối)* | N/A | {q['correct']} | {q['macro_f1']:.4f} | `{_ci_text(q)}` | "
                 + ' | '.join(f"{_f1_of(q['per_class'][label]):.4f}" for label in ('negative','neutral','positive'))+' |'
             )
-        sample_boot=pilot_metrics['lr']['bootstrap_95']
-        md+=[
-            '',
-            f"Khoảng tin cậy dùng `{sample_boot['method']}` ({fmt_int(sample_boot['repetitions'])} lần lặp, {sample_boot['family_count']} họ văn bản, 1 người gán nhãn: 50 negative / 27 neutral / 23 positive). Tập 100 câu này thuộc `previously-consumed-development-pilot` (đã từng đo qua các model trước), không phải final test độc lập; khoảng tin cậy chỉ mang tính mô tả có điều kiện trên mẫu pilot này. Với `qwen3-4b`, 10 câu từ chối vẫn tính sai trong chỉ số chính.",'',
-        ]
+            bootstrap_note += f" Với `qwen3-4b`, {q['abstentions']} câu từ chối vẫn tính sai trong chỉ số chính."
+            film_pilot_observation += f" và chưa vượt tham chiếu `qwen3-4b` (`{q['macro_f1']:.4f}`, CI `{_ci_text(q)}`)"
+        film_pilot_observation += '.'
+        md += ['', bootstrap_note, '']
 
     bank_1,bank_2=_top_two(results,'uts2017-bank')
     film_1,film_2=_top_two(results,'cinema-silver')
@@ -102,11 +123,11 @@ def render_markdown(evidence_dir):
         '## Giới hạn phương pháp và diễn giải kết luận khớp bằng chứng','',
         '- **Giới hạn 1 seed (`seed = 42`):** Bảng 4 dataset mới chỉ chạy 1 seed nên chưa đo được độ dao động giữa các lần chạy (run-to-run variance) trên cả bốn bộ. (Đợt chạy 3 seed riêng trước đó chỉ có trên `Bank` trong `../AI_GVHD_CHECKLIST.md`, với độ lệch chuẩn Transformer `0.0015–0.0062`, không suy rộng sang ba bộ còn lại hay tập phim cỡ nhỏ.)',
         '- **Thiên lệch chọn cấu hình trên validation:** Epoch tốt nhất (Transformer) và `C` (LR) đều được chọn trên chính tập `validation` đang báo điểm, nên không thể coi là ước lượng không thiên lệch của chất lượng trên dữ liệu mới.',
-        f"- **Cỡ mẫu nhỏ và khoảng tin cậy chồng lấn ở cột `Phim silver`:** Tập `validation` chỉ có **{film_va} nhãn người** — chênh lệch giữa `{film_1['model']}` (`{film_1['macro_f1']:.4f}`) và `{film_2['model']}` (`{film_2['macro_f1']:.4f}`) chỉ là `{film_1['macro_f1']-film_2['macro_f1']:.4f}` (nhỏ hơn tác động của một câu trong {film_va} câu). Trên `100` câu pilot, khoảng tin cậy bootstrap 95% của 4 model dẫn đầu chồng lấn rộng (`lr`: `{_ci_text(pilot_metrics['lr'])}`, `visobert`: `{_ci_text(pilot_metrics['visobert'])}`, `mbert`: `{_ci_text(pilot_metrics['mbert'])}`, `phobert`: `{_ci_text(pilot_metrics['phobert'])}`). Vì vậy **chưa đủ cơ sở thống kê để xếp hạng hay khẳng định \"model X tốt nhất\"** ở miền bình luận phim tiếng Việt.",
-        f"- **Xu hướng quan sát được (tránh khẳng định thắng tuyệt đối):** Trên ba bộ công khai (`Bank`, `ViSFD GENERAL`, `Shopee`) ở `seed = 42`, các encoder `visobert`, `phobert`, `xlmr` có xu hướng đạt Macro F1 validation cao hơn `lr` và `videberta`, nhưng khoảng cách giữa tốp đầu rất hẹp (ví dụ trên `Bank`: `{bank_1['model']}` `{bank_1['macro_f1']:.4f}` vs `{bank_2['model']}` `{bank_2['macro_f1']:.4f}`, chênh `{bank_1['macro_f1']-bank_2['macro_f1']:.4f}`, và cả 6 model đều có F1 `neutral = 0.0000` trên {bank_val_neu} câu neutral). Trên `Phim silver`, nhóm `lr`/`visobert`/`mbert`/`phobert` quan sát thấy khoảng tin cậy pilot cao hơn `xlmr` (`{_ci_text(pilot_metrics['xlmr'])}`) và `videberta` (`{_ci_text(pilot_metrics['videberta'])}`), nhưng không tách biệt thống kê giữa 4 model này và chưa vượt tham chiếu `qwen3-4b` (`{pilot_metrics['qwen']['macro_f1']:.4f}`, CI `{_ci_text(pilot_metrics['qwen'])}`). Chưa đủ căn cứ triển khai classifier phim vào sản phẩm.",
+        f"- **Cỡ mẫu nhỏ{film_ci_heading} ở cột `Phim silver`:** Tập `validation` chỉ có **{film_va} nhãn người** — chênh lệch giữa `{film_1['model']}` (`{film_1['macro_f1']:.4f}`) và `{film_2['model']}` (`{film_2['macro_f1']:.4f}`) chỉ là `{film_1['macro_f1']-film_2['macro_f1']:.4f}` (nhỏ hơn tác động của một câu trong {film_va} câu).{film_ci_note} Vì vậy **chưa đủ cơ sở thống kê để xếp hạng hay khẳng định \"model X tốt nhất\"** ở miền bình luận phim tiếng Việt.",
+        f"- **Xu hướng quan sát được (tránh khẳng định thắng tuyệt đối):** Trên ba bộ công khai (`Bank`, `ViSFD GENERAL`, `Shopee`) ở `seed = 42`, các encoder `visobert`, `phobert`, `xlmr` có xu hướng đạt Macro F1 validation cao hơn `lr` và `videberta`, nhưng khoảng cách giữa tốp đầu rất hẹp (ví dụ trên `Bank`: `{bank_1['model']}` `{bank_1['macro_f1']:.4f}` vs `{bank_2['model']}` `{bank_2['macro_f1']:.4f}`, chênh `{bank_1['macro_f1']-bank_2['macro_f1']:.4f}`, và cả 6 model đều có F1 `neutral = 0.0000` trên {bank_val_neu} câu neutral).{film_pilot_observation} Chưa đủ căn cứ triển khai classifier phim vào sản phẩm.",
         '',
         '![Kết quả](evidence/2026-11-04-four-vi/four-dataset-macro-f1.png)','',
-        'Cấu hình thực chạy, EDA, tokenization, confusion, per-class F1, learning curves, bootstrap pilot và lỗi theo ID nằm trong thư mục `evidence/2026-11-04-four-vi/` cùng `SHA256SUMS`. File Word cùng tên (`AI_GVHD_4_DATASET_2026-11-04.docx`) có phần Chương 3 cập nhật và Chương 4 KB/RAG từ bằng chứng đã đo cùng ngày để ghép vào quyển. Hướng dẫn tái lập và điều chỉnh phạm vi: [AI_FOUR_DATASET_COMPARISON.md](../AI_FOUR_DATASET_COMPARISON.md).',''
+        f'{evidence_contents} và lỗi theo ID nằm trong thư mục `evidence/2026-11-04-four-vi/` cùng `SHA256SUMS`. File Word cùng tên (`AI_GVHD_4_DATASET_2026-11-04.docx`) có phần Chương 3 cập nhật và Chương 4 KB/RAG từ bằng chứng đã đo cùng ngày để ghép vào quyển. Hướng dẫn tái lập và điều chỉnh phạm vi: [AI_FOUR_DATASET_COMPARISON.md](../AI_FOUR_DATASET_COMPARISON.md).',''
     ]
     return '\n'.join(md)
 
@@ -134,6 +155,8 @@ def main():
     audits={d['id']:load(e/'datasets'/d['id']/'audit.json') for d in datasets}
     sources={d['id']:load(e/'datasets'/d['id']/'source_manifest.json') for d in datasets}
     tokens={d['id']:load(e/'datasets'/d['id']/'tokenization-audit.json') for d in datasets}
+    film_evaluation = e / 'film-development-evaluation'
+    has_film_pilot = (film_evaluation / 'protocol.json').is_file()
     doc=Document();configure(doc.sections[0])
     for name in ('Normal','Title','Subtitle','Heading 1','Heading 2'):
         style=doc.styles[name];style.font.name='Calibri';style.font.color.rgb=RGBColor(0,0,0)
@@ -225,7 +248,10 @@ def main():
         first,second=_top_two(results,d['id']);gap=first['macro_f1']-second['macro_f1'];val_n=audits[d['id']]['splits']['validation']['count']
         paragraph(doc,f"{names[d['id']]} (val n={fmt_int(val_n)}, seed 42): quan sát cao nhất là {first['model']} ({first['macro_f1']:.4f}), kế tiếp là {second['model']} ({second['macro_f1']:.4f}; chênh {gap:.4f}). Đây chỉ là xu hướng ở một seed trên validation, chưa đủ cơ sở thống kê để xếp hạng hay kết luận model tốt nhất.",9.5)
     film_1,film_2=_top_two(results,'cinema-silver')
-    paragraph(doc,f"Lưu ý cỡ mẫu nhỏ ở cột Phim silver: trên validation 36 câu, chênh lệch giữa {film_1['model']} ({film_1['macro_f1']:.4f}) và {film_2['model']} ({film_2['macro_f1']:.4f}) chỉ là {film_1['macro_f1']-film_2['macro_f1']:.4f} (nhỏ hơn tác động của một mẫu trong 36 câu), nên không thể khẳng định mô hình nào vượt trội. Để xem độ bất định trên 100 câu nhãn người pilot kèm khoảng tin cậy bootstrap 95%, xem bảng đối chiếu phim ở mục sau.",9.5)
+    film_sample_note = f"Lưu ý cỡ mẫu nhỏ ở cột Phim silver: trên validation 36 câu, chênh lệch giữa {film_1['model']} ({film_1['macro_f1']:.4f}) và {film_2['model']} ({film_2['macro_f1']:.4f}) chỉ là {film_1['macro_f1']-film_2['macro_f1']:.4f} (nhỏ hơn tác động của một mẫu trong 36 câu), nên không thể khẳng định mô hình nào vượt trội."
+    if has_film_pilot:
+        film_sample_note += ' Để xem độ bất định trên 100 câu nhãn người pilot kèm khoảng tin cậy bootstrap 95%, xem bảng đối chiếu phim ở mục sau.'
+    paragraph(doc,film_sample_note,9.5)
 
     page(doc,'F1 từng lớp và tác động mất cân bằng')
     doc.add_picture(str(e/'per-class-f1.png'),width=Cm(17.6))
@@ -252,8 +278,7 @@ def main():
             doc.add_picture(str(e/'datasets'/d['id']/'confusion-matrices.png'),width=Cm(16.7))
             paragraph(doc,names[d['id']]+' — hàng là nhãn tham chiếu, cột là nhãn dự đoán; dùng đúng hai hoặc ba lớp của bộ đó.',9)
 
-    film_evaluation=e/'film-development-evaluation'
-    if (film_evaluation/'protocol.json').is_file():
+    if has_film_pilot:
         page(doc,'Đối chiếu riêng với một trăm nhãn phim người thật')
         paragraph(doc,'Sáu artifact phim sau huấn luyện được suy luận bằng CPU trên cùng 100 câu người dùng đã hoàn tất (previously-consumed-development-pilot). Các câu này không dùng train hoặc chọn epoch trong lượt so sánh mới; tuy nhiên mẫu đã được dùng phát triển từ trước nên vẫn ghi pilot, không biến thành final test độc lập. Một người đã xác nhận 50 negative, 27 neutral và 23 positive trên 99 họ văn bản.')
         rows=[];pilot_metrics={}
@@ -293,7 +318,10 @@ def main():
     shopee_best=max([r for r in results if r['dataset']=='shopee'],key=lambda r:r['macro_f1'])
     shopee_worst=min([r for r in results if r['dataset']=='shopee' and r['model']!='lr'],key=lambda r:r['macro_f1'])
     paragraph(doc,f"Trên Shopee, {shopee_best['model']} đạt Macro F1 {shopee_best['macro_f1']:.4f}, LR đạt {result('shopee','lr')['macro_f1']:.4f}, còn {shopee_worst['model']} đạt {shopee_worst['macro_f1']:.4f}. Vì vậy lựa chọn encoder phải dựa trên thực nghiệm từng miền; tên kiến trúc hoặc số tham số lớn chưa bảo đảm vượt baseline. Đây là quan sát một seed, chưa phải kết luận có ý nghĩa thống kê.")
-    paragraph(doc,'Bộ phim có ít dữ liệu train và dùng nhãn silver; kết quả trên 100 câu người thật cho thấy phương án hiện tại còn hạn chế. Chưa có đối chứng train bằng 426 nhãn người tương ứng, nên chưa tách được ảnh hưởng riêng của số lượng dữ liệu, chất lượng nhãn và kiến trúc. Không gán nguyên nhân cho một yếu tố chỉ từ chênh lệch điểm giữa các bộ.')
+    film_training_note = 'Bộ phim có ít dữ liệu train và dùng nhãn silver'
+    if has_film_pilot:
+        film_training_note += '; kết quả trên 100 câu người thật cho thấy phương án hiện tại còn hạn chế'
+    paragraph(doc,film_training_note+'. Chưa có đối chứng train bằng 426 nhãn người tương ứng, nên chưa tách được ảnh hưởng riêng của số lượng dữ liệu, chất lượng nhãn và kiến trúc. Không gán nguyên nhân cho một yếu tố chỉ từ chênh lệch điểm giữa các bộ.')
     paragraph(doc,'Có bốn nguồn corpus độc lập về xuất xứ, nhưng mức giám sát và số lớp khác nhau. Nhãn Shopee chưa được nhóm xác minh cách gán từng dòng; nhãn phim train là silver từ Qwen. Vì vậy điểm số không chứng minh mọi nhãn train đúng hoặc model có thể phân loại review phim thật trong sản phẩm. Bộ phim chưa có đánh giá đồng thuận người thứ hai.')
     paragraph(doc,'Chưa mở test chính thức của ba bộ nhà phát hành; 100 câu phim là pilot đã dùng để phát triển. Chưa đo độ biến động ba seed cho ma trận mới. Không nhận 24 lượt này là hoàn tất toàn bộ plan gốc hoặc nghiệm thu final. Tuy vậy mỗi ô trong bảng so sánh bốn dataset đều có artifact và thông số thực chạy, không còn là ô dự kiến chưa train.')
     page(doc,'Tái lập sau khi pull source')
@@ -322,8 +350,9 @@ def main():
     for element in (doc.styles.element,doc.element):
         for border in list(element.xpath('.//w:pBdr')):border.getparent().remove(border)
     doc.styles['Title'].font.underline=False
+    markdown = render_markdown(e)
     args.output.parent.mkdir(parents=True,exist_ok=True);doc.save(args.output)
-    args.output.with_suffix('.md').write_text(render_markdown(e),encoding='utf-8')
+    args.output.with_suffix('.md').write_text(markdown,encoding='utf-8')
     print(args.output)
 
 
