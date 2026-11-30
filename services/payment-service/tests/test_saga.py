@@ -233,10 +233,55 @@ def test_reconciliation_repairs_missing_result_and_audits_retry(pair,monkeypatch
     pair.state['permissions']=['reports.view']
     res=pair.pc.get('/admin/payment-reconciliation',headers=AUTH); case=res.json()['items'][0]
     assert case['booking_id']==bid and case['expected_amount']=='150000.00' and case['provider_status']=='PAID'
+    pair.state['permissions']=['payments.reconcile']
     assert pair.pc.post('/admin/payment-reconciliation/'+case['id']+'/retry',headers=AUTH,json={'reason':'   '}).status_code==422
     res=pair.pc.post('/admin/payment-reconciliation/'+case['id']+'/retry',headers=AUTH,json={'reason':'Verify delivery after broker recovery'})
     assert res.status_code==200 and res.json()['queued']
     with Session(pair.pay) as db: assert db.scalar(select(ReplayAudit)).reason=='Verify delivery after broker recovery'
+
+
+def test_reconciliation_list_and_retry_permissions(pair):
+    capture(pair, new_order(pair))
+    with Session(pair.pay) as db, db.begin():
+        row = db.scalars(select(OutboxRecord)).one()
+        row.status, row.attempts, row.last_error = "BLOCKED", 5, "ConnectionError"
+        event_id, available_at, payload = row.event_id, row.available_at, row.payload
+        case_id = service.open_case(db, 1, "EVENT_BLOCKED").id
+
+    list_path = "/admin/payment-reconciliation"
+    retry_path = f"{list_path}/{case_id}/retry"
+    reason = "Verify delivery after broker recovery"
+    for permissions, status in (
+        ([], 403),
+        (["reports.view"], 200),
+        (["payments.reconcile"], 200),
+        (["reports.view", "payments.reconcile"], 200),
+    ):
+        pair.state["permissions"] = permissions
+        response = pair.pc.get(list_path, headers=AUTH)
+        assert response.status_code == status
+        if status == 200:
+            assert [item["id"] for item in response.json()["items"]] == [case_id]
+
+    for permissions in ([], ["reports.view"]):
+        pair.state["permissions"] = permissions
+        response = pair.pc.post(retry_path, headers=AUTH, json={"reason": reason})
+        assert response.status_code == 403
+        with Session(pair.pay) as db:
+            row = db.scalars(select(OutboxRecord)).one()
+            assert (row.event_id, row.payload, row.available_at) == (event_id, payload, available_at)
+            assert (row.status, row.attempts, row.last_error) == ("BLOCKED", 5, "ConnectionError")
+            assert db.scalar(select(ReplayAudit)) is None
+
+    pair.state.update(user_id=42, permissions=["payments.reconcile"])
+    response = pair.pc.post(retry_path, headers=AUTH, json={"reason": reason})
+    assert response.status_code == 200 and response.json()["queued"] is True
+    with Session(pair.pay) as db:
+        row = db.scalars(select(OutboxRecord)).one()
+        assert (row.event_id, row.payload) == (event_id, payload)
+        assert (row.status, row.attempts, row.last_error) == ("PENDING", 0, None)
+        audit = db.scalars(select(ReplayAudit)).one()
+        assert (audit.record_id, audit.actor, audit.reason) == (case_id, "user:42", reason)
 
 
 @pytest.mark.parametrize("expired", [False, True])
@@ -253,7 +298,7 @@ def test_reconciliation_retry_preserves_relay_claim(pair, expired, monkeypatch):
         case_id = db.scalar(select(Case.id))
 
     assert reconcile.tick(pair.pay) == 1
-    pair.state["permissions"] = ["reports.view"]
+    pair.state["permissions"] = ["payments.reconcile"]
     response = pair.pc.post(
         f"/admin/payment-reconciliation/{case_id}/retry", headers=AUTH,
         json={"reason": "Verify delivery after broker recovery"},
@@ -348,7 +393,7 @@ def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
     assert not relay_one(pair.pay, publish)
     assert published == [published[0]] * 4
 
-    pair.state["permissions"] = ["reports.view"]
+    pair.state["permissions"] = ["payments.reconcile"]
     reason = "Verify delivery after the automated budget was used"
     response = pair.pc.post(
         f"/admin/payment-reconciliation/{case_id}/retry", headers=AUTH, json={"reason": reason},

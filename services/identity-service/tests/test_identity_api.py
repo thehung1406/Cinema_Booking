@@ -78,6 +78,54 @@ def test_review_only_staff_can_open_dashboard_without_other_admin_access(identit
     assert identity_client.get('/admin/employees', headers=bearer(pair)).status_code == 403
 
 
+def test_reconciliation_grant_updates_admin_session_and_payment_introspection(identity_client):
+    import os
+
+    user = register(identity_client)
+    pair = login(identity_client)
+    operator = bearer(pair)
+    admin = bearer(login(identity_client, "admin"))
+    private = {"X-Service-Key": os.environ["PAYMENT_SERVICE_KEY"]}
+    role_permissions = "/access-control/roles/3/permissions"
+    catalog = identity_client.get("/access-control/permissions", headers=admin)
+    assert catalog.status_code == 200
+    permission_id = next(
+        permission["id"]
+        for permission in catalog.json()
+        if permission["code"] == "payments.reconcile"
+    )
+
+    def introspect():
+        response = identity_client.post(
+            "/internal/v1/auth/introspect",
+            headers=private,
+            json={"token": pair["access_token"]},
+        )
+        assert response.status_code == 200
+        return response.json()["permissions"]
+
+    assert identity_client.put(
+        f'/access-control/users/{user["id"]}/role', headers=admin, json={"role_id": 3}
+    ).status_code == 200
+    assert introspect() == []
+    assert identity_client.get("/admin/session", headers=operator).status_code == 403
+
+    assert identity_client.put(
+        role_permissions, headers=admin, json={"permission_ids": [permission_id]}
+    ).status_code == 200
+    assert introspect() == ["payments.reconcile"]
+    session = identity_client.get("/admin/session", headers=operator)
+    assert session.status_code == 200
+    assert session.json()["permissions"] == ["payments.reconcile"]
+    assert identity_client.get("/admin/employees", headers=operator).status_code == 403
+
+    assert identity_client.put(
+        role_permissions, headers=admin, json={"permission_ids": []}
+    ).status_code == 200
+    assert introspect() == []
+    assert identity_client.get("/admin/session", headers=operator).status_code == 403
+
+
 @pytest.mark.parametrize("mutation", ["expired", "wrong-key", "wrong-issuer", "wrong-audience", "wrong-type", "no-session", "forged-role", "no-exp", "no-kid", "none-alg"])
 def test_invalid_tokens_and_role_escalation(identity_client, identity_settings, mutation):
     user = register(identity_client)

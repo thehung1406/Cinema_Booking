@@ -223,7 +223,7 @@ def create_router(app, engine, settings):
 
     @router.get("/admin/payment-reconciliation")
     def cases(
-        user=Depends(require_permission("reports.view")),
+        user=Depends(require_permission("reports.view", "payments.reconcile")),
         db=Depends(get_session),
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=200),
@@ -277,7 +277,7 @@ def create_router(app, engine, settings):
     def retry(
         case_id: str,
         body: Retry,
-        user=Depends(require_permission("reports.view")),
+        user=Depends(require_permission("payments.reconcile")),
         db=Depends(get_session),
     ):
         from ..reconcile import retry_capture

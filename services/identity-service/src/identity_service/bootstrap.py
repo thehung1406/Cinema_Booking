@@ -23,6 +23,7 @@ PERMISSIONS = {
     "showtimes.manage",
     "knowledge.manage",
     "reports.view",
+    "payments.reconcile",
     "notifications.manage",
 }
 STAFF = {"tickets.check_in", "reviews.moderate", "seat_types.manage"}

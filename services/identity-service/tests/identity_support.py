@@ -66,7 +66,14 @@ def identity_client(identity_store, identity_settings):
     with Session(identity_store) as db:
         db.add_all([Role(id=1, code="USER", name="User"), Role(id=2, code="ADMIN", name="Admin"),
                     Role(id=3, code="STAFF", name="Staff")])
-        codes = ["users.manage", "roles.manage", "reviews.moderate", "tickets.check_in", "films.manage"]
+        codes = [
+            "users.manage",
+            "roles.manage",
+            "reviews.moderate",
+            "tickets.check_in",
+            "films.manage",
+            "payments.reconcile",
+        ]
         db.add_all([Permission(id=i, code=code, name=code) for i, code in enumerate(codes, 1)])
         db.flush()
         db.add_all([RolePermission(role_id=2, permission_id=i) for i in range(1, len(codes)+1)])

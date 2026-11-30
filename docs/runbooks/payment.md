@@ -78,8 +78,17 @@ The worker logs a changed `reconciliation open_cases=N` count. Its reconciliatio
 loop waits 30 seconds between passes by default. It checks PAID payments without a
 terminal Booking result, recovers sealed results over authenticated HTTP, detects
 BLOCKED capture events, and opens PAID_UNCONFIRMED after 30 seconds from payment.
-The admin page `/admin/payment-reconciliation` requires reports.view and lists
-open cases.
+The admin page `/admin/payment-reconciliation` lists open cases for accounts with
+`reports.view` or `payments.reconcile`. The audited retry requires
+`payments.reconcile`.
+
+On an existing stack, pause manual API retries and apply the Identity migration
+before deploying the updated Payment API. The migration automatically grants
+`payments.reconcile` only to the `ADMIN` role when it already has `reports.view`.
+Use role management to assign the permission explicitly to any other authorized
+roles that need retries. Switch all Payment API traffic to the updated release
+before resuming manual retries. Fresh installations receive the permission
+through Identity bootstrap.
 
 For each unresolved payment, the worker can requeue `PaymentCaptured.v1` up to
 three times under the same event ID. The first, second, and third retries become
