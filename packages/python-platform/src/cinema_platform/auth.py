@@ -3,10 +3,13 @@
 from collections.abc import Callable, Collection, Mapping
 import hashlib
 import hmac
+import json
 import re
+from typing import Annotated
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic_settings import NoDecode
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _SERVICE_AUTH_DETAILS = {
@@ -14,6 +17,23 @@ _SERVICE_AUTH_DETAILS = {
     401: "Invalid service credential",
     403: "Service caller is not permitted",
 }
+
+
+def _parse_caller_key_hashes(value: object) -> object:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (ValueError, RecursionError):
+            return {}
+    if not isinstance(value, Mapping) or not all(
+        isinstance(caller, str) and isinstance(digest, str) for caller, digest in value.items()
+    ):
+        return {}
+    return value
+
+
+# An empty map denies internal requests without taking down the rest of the service.
+CallerKeyHashes = Annotated[dict[str, str], NoDecode, BeforeValidator(_parse_caller_key_hashes)]
 
 
 class Principal(BaseModel):

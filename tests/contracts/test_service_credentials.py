@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 CALLERS = (
     "ai",
@@ -69,6 +71,17 @@ def test_prepare_messaging_generates_10_distinct_keys_and_hashes_without_shared_
     for caller in CALLERS:
         key_var = f"{caller.upper()}_SERVICE_KEY"
         assert test_values[f"{key_var}_SHA256"] == hashlib.sha256(test_values[key_var].encode("utf-8")).hexdigest()
+
+
+@pytest.mark.parametrize("invalid_key", ["", "x" * 31, "x" * 513, "a" * 64])
+def test_prepare_messaging_rejects_invalid_saved_keys_without_exposing_them(invalid_key):
+    mod = _load_prepare_messaging()
+    values = {"AI_SERVICE_KEY": "a" * 64, "BOOKING_SERVICE_KEY": invalid_key}
+
+    with pytest.raises(ValueError, match="BOOKING_SERVICE_KEY") as exc:
+        mod.ensure_service_keys(values, test_mode=False)
+
+    assert "a" * 64 not in str(exc.value)
 
 
 def test_compose_uses_per_service_keys_and_sha256_caller_maps_only():

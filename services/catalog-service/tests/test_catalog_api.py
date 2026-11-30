@@ -212,7 +212,7 @@ def test_expiry_and_maintenance_block_new_quotes_and_bindings(catalog_client, ca
 
 
 def test_expired_quote_lookup_returns_404_after_purge(catalog_client, catalog_store, catalog_settings):
-    headers = private(catalog_settings)
+    headers = caller_headers("booking")
     response = catalog_client.post('/internal/v1/food-quotes', headers=headers,
                                   json={"selections": [{"food_item_id": 1, "quantity": 1}]})
     assert response.status_code == 200

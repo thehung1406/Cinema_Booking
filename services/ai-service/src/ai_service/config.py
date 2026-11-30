@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from cinema_platform.auth import CallerKeyHashes
+
 
 class Settings(BaseSettings):
     database_url: str
@@ -10,7 +12,7 @@ class Settings(BaseSettings):
     identity_origin: str = "http://fastapi:8000"
     read_origin: str = "http://fastapi:8000"
     service_key: str = ""
-    caller_key_hashes: dict[str, str] = Field(default_factory=dict, repr=False)
+    caller_key_hashes: CallerKeyHashes = Field(default_factory=dict, repr=False)
     direct_reads_enabled: bool = False
     catalog_origin: str = "http://catalog-service:8085"
     cinema_origin: str = "http://cinema-service:8086"

@@ -16,7 +16,7 @@ python scripts/ai/local_stack.py up
 python scripts/ai/local_stack.py status
 ```
 
-`prepare` tạo credential ngẫu nhiên riêng trên máy mới trong file bị Git bỏ qua. Nếu đã có cấu hình, script giữ nguyên; không tự đổi password/volume. `up` build từ source, chạy các owner phục vụ AI, Ollama trong mạng Docker và tự tải `qwen3:4b`. Model phải khớp digest trong `pipelines/configs/chat_runtime.lock.json`, sau đó mới cho AI Service khởi động. Không phụ thuộc `host.docker.internal`, ổ C hoặc GPU của tác giả.
+`prepare` tạo credential ngẫu nhiên riêng trên máy mới trong file bị Git bỏ qua. Khi nâng cấp, chạy lại `prepare` để bổ sung khóa còn thiếu và cập nhật SHA-256 của từng khóa. Script giữ lại mật khẩu và cờ cấu hình hiện có. Dùng cùng tên project để tiếp tục sử dụng các volume cũ. `up` build từ source, chạy các owner phục vụ AI, Ollama trong mạng Docker và tự tải `qwen3:4b`. Model phải khớp digest trong `pipelines/configs/chat_runtime.lock.json`, sau đó mới cho AI Service khởi động. Không phụ thuộc `host.docker.internal`, ổ C hoặc GPU của tác giả.
 
 Lần đầu tải model có thể lâu. Xem `python scripts/ai/local_stack.py status` và log `ollama-init`; nếu digest không khớp, hệ thống dừng bước khởi tạo thay vì tự chấp nhận model khác. Giữ nguyên project name `cinema-ai-demo` giữa các lần chạy để dùng đúng volume của lần trước. Không đổi project để tìm lại dữ liệu cũ.
 
