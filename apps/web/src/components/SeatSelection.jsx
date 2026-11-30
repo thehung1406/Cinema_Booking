@@ -80,7 +80,7 @@ export default function SeatSelection() {
   const requireUser = () => {
     const user = getCurrentUser();
     if (!user?.id || !user.access_token) {
-      navigate("/loginpage", {
+      navigate("/login", {
         state: {
           redirectTo: `/seat-selection/${showtimeId}`,
           message: "Vui lòng đăng nhập để đặt vé",

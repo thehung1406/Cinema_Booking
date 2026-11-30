@@ -8,7 +8,7 @@ export default function MovieCard({ movie }) {
   return (
     <article className="movie-card card">
       <Link
-        to={`/MovieDetail/${movie.id}`}
+        to={`/movie/${movie.id}`}
         className="movie-poster-link m-zoom"
         aria-label={`Xem chi tiết ${movie.title}`}
       >
@@ -17,7 +17,7 @@ export default function MovieCard({ movie }) {
       </Link>
       <div className="movie-card-body">
         <h3>
-          <Link to={`/MovieDetail/${movie.id}`} title={movie.title}>
+          <Link to={`/movie/${movie.id}`} title={movie.title}>
             {movie.title}
           </Link>
         </h3>
@@ -34,7 +34,7 @@ export default function MovieCard({ movie }) {
           </p>
         )}
         <Button
-          to={`/TicketBooking?filmId=${movie.id}`}
+          to={`/ticket-booking?filmId=${movie.id}`}
           className="w-full mt-auto"
         >
           <Ticket size={17} aria-hidden="true" />

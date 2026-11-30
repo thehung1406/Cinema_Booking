@@ -107,7 +107,7 @@ export default function PositiveFilms() {
                 </p>
                 <Button
                   className="w-full mt-auto"
-                  to={`/TicketBooking?filmId=${f.film_id}`}
+                  to={`/ticket-booking?filmId=${f.film_id}`}
                 >
                   Đặt vé
                 </Button>

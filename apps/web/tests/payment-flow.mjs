@@ -10,12 +10,16 @@ const screenshotDir = process.env.UI_SCREENSHOT_DIR;
 if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 let stage = "PROCESSING", review = false, paid = true, ticketRequests = 0, caseRetries = 0;
 const errors = [];
+const returnRequests = [];
 const booking = { id: 77, bookingId: 77, filmTitle: "Phim kiểm thử Payment M9", theaterName: "Rạp kiểm thử", roomName: "Phòng 1", showDate: "2026-11-10", startTime: "18:30", seats: [{ seat_id: 1, seat_name: "A1", price: 75000 }], foodItems: [], totalAmount: 75000 };
 async function fixture(context) {
   await context.route("**/*", async route => {
     const req = route.request();
     if (!["fetch", "xhr"].includes(req.resourceType())) return route.continue();
     const path = new URL(req.url()).pathname.replace(/^\/api/, "");
+    if (/^\/(payment\/(status\/|vnpay-return$)|bookings\/|tickets\/booking\/)/.test(path)) {
+      returnRequests.push({ method: req.method(), path, body: req.postDataJSON() });
+    }
     let body = [], status = 200;
     if (path === "/payment/status/77" || path === "/payment/vnpay-return") body = { booking_id: 77, provider_status: paid ? "PAID" : "PENDING", fulfillment_status: stage, requires_review: review, can_retry: !paid };
     else if (path === "/bookings/77") body = { ...booking, bookingStatus: stage === "ISSUED" ? "CONFIRMED" : "PENDING", paymentStatus: paid ? "PAID" : "PENDING" };
@@ -26,6 +30,10 @@ async function fixture(context) {
     else if (path === "/payment/vnpay-url") { status = 503; body = { detail: "fixture gateway unavailable" }; }
     await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   });
+}
+async function expectInvalidReturn(page) {
+  await page.getByRole("heading", { name: "Chưa xác minh được giao dịch", exact: true }).waitFor();
+  await page.getByRole("status").filter({ hasText: "có tham số bị lặp" }).waitFor();
 }
 try {
   const context = await browser.newContext();
@@ -53,6 +61,27 @@ try {
     await page.getByRole("heading", { name: "Đã thu tiền — đang xác nhận vé", exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^Thanh toán/ }).count(), 0);
   }
+  stage = "ISSUED"; review = true;
+  const statusStart = returnRequests.length;
+  await page.goto(`${base}/payment-result?bookingId=77`);
+  await page.getByRole("heading", { name: "Vé điện tử của bạn" }).waitFor();
+  assert.deepEqual(returnRequests[statusStart], { method: "GET", path: "/payment/status/77", body: null });
+  await page.getByText("Mã đơn: 77", { exact: true }).waitFor();
+  await page.getByText(/^Vé đã cấp; có khoản thu cần đối soát/).waitFor();
+  const requestsBeforeDuplicate = returnRequests.length;
+  await page.evaluate(() => {
+    history.replaceState(history.state, "", "/payment-result?bookingId=77&booking%49d=78");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  });
+  await expectInvalidReturn(page);
+  assert.equal(await page.getByText("Mã đơn: 77", { exact: true }).count(), 0);
+  assert.equal(await page.getByText(/^Vé đã cấp; có khoản thu cần đối soát/).count(), 0);
+  assert.equal(await page.getByRole("heading", { name: booking.filmTitle }).count(), 0);
+  assert.equal(await page.locator('svg[role="img"]').count(), 0);
+  await page.getByRole("button", { name: "Kiểm tra lại trạng thái" }).click();
+  await expectInvalidReturn(page);
+  assert.equal(returnRequests.length, requestsBeforeDuplicate, "A duplicate booking ID sends no requests, even on retry");
+
   stage = "AWAITING_PAYMENT"; paid = false; review = false;
   await page.goto(`${base}/payment/77`);
   await page.getByRole("heading", { name: "Hoàn tất đơn vé", exact: true }).waitFor();
@@ -71,10 +100,24 @@ try {
   const guest = await browser.newContext(); await fixture(guest);
   const gp = await guest.newPage(); stage = "ISSUED"; paid = true;
   const before = ticketRequests;
-  await gp.goto(`${base}/payment-result?vnp_TxnRef=ref&vnp_SecureHash=fixture-signed-return`);
+  const signedStart = returnRequests.length;
+  await gp.goto(`${base}/payment-result?vnp_TxnRef=ref%2B01&vnp_OrderInfo=Cinema+test&vnp_SecureHash=fixture-signed-return`);
   await gp.getByRole("heading", { name: "Thanh toán thành công", exact: true }).waitFor();
   assert.equal(await gp.locator('svg[role="img"]').count(), 0);
   assert.equal(ticketRequests, before, "Guest signed return must not fetch protected tickets");
+  assert.deepEqual(returnRequests.slice(signedStart), [{ method: "POST", path: "/payment/vnpay-return", body: {
+    vnp_TxnRef: "ref+01", vnp_OrderInfo: "Cinema test", vnp_SecureHash: "fixture-signed-return",
+  } }]);
+  for (const query of [
+    "vnp_TxnRef=ref&vnp_TxnRef=ref&vnp_SecureHash=fixture-signed-return",
+    "vnp_TxnRef=ref&vnp_SecureHash=signed&vnp_%53ecureHash=duplicate",
+    "bookingId=77&note=first&note=second",
+  ]) {
+    const beforeDuplicate = returnRequests.length;
+    await gp.goto(`${base}/payment-result?${query}`);
+    await expectInvalidReturn(gp);
+    assert.equal(returnRequests.length, beforeDuplicate, "Duplicate decoded return keys send no API requests");
+  }
   assert.deepEqual(errors, []);
-  console.log("Payment UI passed: paid processing/review/issued, real ticket code only, duplicate charge prevention, guest privacy, audited reconciliation, 375/1440px.");
+  console.log("Payment UI passed: paid processing/review/issued, real ticket code only, duplicate charge prevention, duplicate return rejection, guest privacy, audited reconciliation, 375/1440px.");
 } finally { await browser.close(); }

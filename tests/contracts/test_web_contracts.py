@@ -154,7 +154,7 @@ def test_ticket_booking_uses_api_config_and_distinct_theater_route():
     assert "/theaters/by-film/${movieId}" in source
 
 
-def test_cinema_list_uses_existing_routes_and_api_config():
+def test_cinema_list_uses_canonical_booking_route_and_api_config():
     source = (FRONTEND_ROOT / "components" / "CinemaList.jsx").read_text(
         encoding="utf-8"
     )
@@ -163,7 +163,7 @@ def test_cinema_list_uses_existing_routes_and_api_config():
     assert "http://localhost:8000" not in source
     assert "cinemaDetail" not in source
     assert "/cinema/${cinema.id}/showtimes" not in source
-    assert "/TicketBooking" in source
+    assert "/ticket-booking?theaterId=${cinema.id}" in source
     assert "reviewCount" not in source
 
 

@@ -29,7 +29,7 @@ export default function CinemaList() {
       <div className="cinema-list">{filtered.map(cinema => <article className={`cinema-row ${!cinema.image ? "cinema-without-photo" : ""}`} key={cinema.id}>
         {cinema.image && <img className="cinema-photo" src={cinema.image} alt={cinema.name} loading="lazy" onError={e => { e.currentTarget.hidden = true; e.currentTarget.closest("article").classList.add("cinema-without-photo"); }} />}
         <div><p className="eyebrow">{cinema.city}</p><h2>{cinema.name}</h2><p className="flex items-start gap-2"><MapPin size={18} className="shrink-0 mt-1" aria-hidden="true" />{cinema.address || "Địa chỉ đang được cập nhật"}</p>{cinema.special && <p className="mt-3">{cinema.special}</p>}</div>
-        <Button to={`/TicketBooking?theaterId=${cinema.id}`} variant="secondary">Chọn lịch tại rạp <ArrowUpRight size={18} /></Button>
+        <Button to={`/ticket-booking?theaterId=${cinema.id}`} variant="secondary">Chọn lịch tại rạp <ArrowUpRight size={18} /></Button>
       </article>)}</div>
     </>}
   </div>;

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from uuid import uuid4
@@ -18,7 +19,8 @@ from cinema_platform.logging import service_logger
 
 from .config import Settings
 
-from .router.api import create_router, MANAGEMENT
+from .quote_cleanup import run_quote_cleanup
+from .router.api import create_router
 
 
 def create_app(settings=None, *, engine=None, auth_transport=None):
@@ -29,13 +31,26 @@ def create_app(settings=None, *, engine=None, auth_transport=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        async with httpx.AsyncClient(trust_env=False, transport=auth_transport) as http:
-            app.state.auth = AuthClient(
-                http, settings.identity_origin, settings.service_key
-            )
-            yield
-        if own_engine:
-            engine.dispose()
+        try:
+            async with httpx.AsyncClient(trust_env=False, transport=auth_transport) as http:
+                app.state.auth = AuthClient(
+                    http, settings.identity_origin, settings.service_key
+                )
+                stop_cleanup = asyncio.Event()
+                cleanup_task = None
+                if settings.writes_enabled:
+                    cleanup_task = asyncio.create_task(
+                        run_quote_cleanup(engine, settings, stop_cleanup, logger)
+                    )
+                try:
+                    yield
+                finally:
+                    if cleanup_task is not None:
+                        stop_cleanup.set()
+                        await cleanup_task
+        finally:
+            if own_engine:
+                engine.dispose()
 
     app = FastAPI(
         title="Cinema Catalog",

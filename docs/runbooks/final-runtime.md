@@ -54,6 +54,8 @@ API AI không có model thì trả trạng thái phụ thuộc tương ứng; Re
 
 Theo dõi health/readiness, queue depth/consumer count, outbox pending/failed age, DLQ, Reporting `stale`/watermark age và reconciliation cases Payment. Không chỉ dựa vào API 200 để kết luận report mới nhất. Reporting readiness yêu cầu đủ snapshot; freshness là field riêng, broker outage không xóa projection.
 
+Khi `CATALOG_WRITES_ENABLED=true`, mỗi tiến trình Catalog xóa tối đa 1.000 quote đã hết hạn ít nhất 7 ngày mỗi phút. Log `Expired quotes purged` ghi số dòng đã xóa. Khi gặp lỗi DB, `Quote cleanup deferred` ghi loại lỗi và tiến trình thử lại ở lượt kế tiếp. Chế độ bảo trì `CATALOG_WRITES_ENABLED=false` dừng cả cleanup và ghi qua API. Snapshot món và giá trong Booking vẫn dùng được sau khi Catalog xóa quote.
+
 Scripts: `smoke_final_outages.py` điều phối local Identity/AI/broker outage với marker host; `smoke_reporting_dlq.py` gửi poison kỹ thuật và audited replay cùng ID. Chỉ chạy có cửa sổ bảo trì và operator role đúng DB/broker. Không dùng fixture tiền giả trên runtime thật. Xem [kết quả M10](../migration/reporting-phase.md) và [Reporting recovery](reporting.md).
 
 ## Backup, restore và archive

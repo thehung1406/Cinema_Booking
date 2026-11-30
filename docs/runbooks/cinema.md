@@ -51,9 +51,13 @@ docker compose @cinemaCompose up -d --no-deps fastapi outbox-relay catalog-servi
 
 ## Admin operation recovery
 
-Use the admin task panel or permission-protected `/admin/cinema-operations/{id}`. `202` means accepted; only DONE is completion. WAITING drains valid holds and unexpired pending orders. Source expiry uses deadlines; no worker may extend a closed gate's hold. RETRY resumes exact persisted epochs/publications after a dependency or DB error; restore the dependency and let the worker retry. COMPENSATING seals a rejected unused Catalog grant before releasing it; never delete/expire grants manually while a writer might still commit.
+Use the admin task panel or `GET /admin/cinema-operations/{id}`. Only `DONE` confirms completion. `WAITING` drains valid holds and unexpired pending orders. `RETRY` resumes the same phase and uses its persisted publication and epochs. Transient failures schedule up to five retries per phase at 2, 4, 8, 16, and 32 seconds. `next_retry_at` shows the next scheduled time.
 
-FAILED leaves affected sales closed and frees the room for a corrected operation. Check the message and current version, correct the input, then publish/open explicitly when valid. Shows with order history cannot move/retime/delete; booked/referenced seats cannot be removed/disabled. Create a new show/seat configuration instead of rewriting history. Do not force DONE or clear a busy room ID in SQL. Accepted work continues after the initiating user's session expires; no caller token is stored by the worker.
+For `NEEDS_ATTENTION`, check the operation message and the relevant Booking, Catalog, or Cinema dependency. Use **Tiếp tục tác vụ** in the admin panel or send `POST /admin/cinema-operations/{id}/retry` with the same administration permission required by the original operation. The request requeues the same operation and phase. A committed configuration retains ownership of the room while parked. An unapplied operation parked in `COMPENSATING` releases the room and resumes only its original Catalog cleanup.
+
+`FAILED` frees the room for a corrected operation. If a failure interrupted `CLOSING`, check each affected Booking gate before assuming sales are closed. When the configuration is valid, use the normal publish or open action. Shows with order history cannot move, be retimed, or be deleted. Booked or referenced seats cannot be removed or disabled. Eligible seat deletions retain the old seat and publication history while freeing capacity and the seat name. Recover through the operation actions so Catalog closure and room ownership remain consistent.
+
+Deploy `cinema_003` before restarting the API and worker. Stop the old Cinema worker during the rollout so only workers that honor retry deadlines process jobs. The maintenance bootstrap CLI still supports explicit reruns after a dependency failure.
 
 Cinema is optional for gateway readiness. On outage, keep its owner as service, recover its DB/API/worker, and preserve source Booking's local versions/gates. An already-published order/payment/history needs no Cinema API. Source held-seat availability is still `/seats*`; Catalog/Cinema admin aggregation can be unavailable while callbacks continue. Do not route Cinema back to the archive or downgrade `015`; after target writes, rollback requires explicit reconciliation of publications, operations, Booking references and Catalog bindings. Prefer repairing forward.
 
@@ -61,7 +65,7 @@ Cinema is optional for gateway readiness. On outage, keep its owner as service, 
 
 ```powershell
 python scripts/dev/prepare_messaging.py --test
-docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm backend-test
+docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests
 docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml down
 ```
 

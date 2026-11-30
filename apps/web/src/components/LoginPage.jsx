@@ -58,11 +58,6 @@ const LoginPage = () => {
         setError("Vui lòng nhập email");
         return false;
       }
-      const emailRegex = /^[a-zA-Z0-9._%+-]+@gmail\.com$/;
-      if (!emailRegex.test(formData.email)) {
-        setError("Email phải có đuôi @gmail.com");
-        return false;
-      }
       if (formData.password !== formData.confirmPassword) {
         setError("Mật khẩu xác nhận không khớp");
         return false;
@@ -261,8 +256,6 @@ const LoginPage = () => {
                 name="email"
                 type="email"
                 autoComplete="email"
-                pattern="[a-zA-Z0-9._%+-]+@gmail\\.com"
-                hint="Sử dụng địa chỉ Gmail theo yêu cầu đăng ký hiện tại."
                 value={formData.email}
                 onChange={handleChange}
                 required

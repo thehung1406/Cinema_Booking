@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../../config/api";
 import { errorText } from "./adminData";
+import { CinemaOperationRetry, CinemaRecoveryHint } from "./AdminShared";
 
 export default function CinemaOperations({ permissions }) {
   const [items, setItems] = useState([]);
@@ -24,7 +25,9 @@ export default function CinemaOperations({ permissions }) {
           }
           known.current.set(item.operation_id, item.status);
         }
-        setItems(data.items.filter((item) => item.status !== "DONE").slice(0, 10));
+        const parked = data.items.filter((item) => item.status === "NEEDS_ATTENTION");
+        const recent = data.items.filter((item) => !["DONE", "NEEDS_ATTENTION"].includes(item.status)).slice(0, 10);
+        setItems([...parked, ...recent]);
         setError("");
       } catch (err) {
         if (active && err.code !== "ERR_CANCELED") setError(errorText(err));
@@ -39,12 +42,18 @@ export default function CinemaOperations({ permissions }) {
     };
   }, [allowed]);
   if (!allowed || (!items.length && !error)) return null;
-  return <details className="admin-panel admin-operations" open={Boolean(error) || items.some(item => item.status === "FAILED")} aria-label="Tác vụ cấu hình rạp">
+  return <details className="admin-panel admin-operations" open={Boolean(error) || items.some(item => ["FAILED", "NEEDS_ATTENTION"].includes(item.status))} aria-label="Tác vụ cấu hình rạp">
     <summary>Tác vụ cấu hình rạp <span className="admin-badge">{items.length} tác vụ</span></summary>
     {error && <p role="alert" className="admin-error">{error}</p>}
-    {items.map((item) => <p key={item.operation_id} role="status" className={item.status === "FAILED" ? "admin-error" : "admin-notice"}>
-      Phòng #{item.room_id} · {item.status}: {item.message}
-      {item.status === "FAILED" && " Kiểm tra lại cấu hình; dùng Mở nhận hold trên lịch chiếu khi cấu hình hiện tại có thể bán."}
-    </p>)}
+    {items.map((item) => <div key={item.operation_id}>
+      <p role="status" className={["FAILED", "NEEDS_ATTENTION"].includes(item.status) ? "admin-error" : "admin-notice"}>
+        Phòng #{item.room_id} · {item.status}: {item.message}
+        {item.status === "FAILED" && " Kiểm tra lại cấu hình và trạng thái bán trước khi gửi tác vụ mới."}
+        {item.status === "NEEDS_ATTENTION" && <> <CinemaRecoveryHint operation={item} /></>}
+      </p>
+      <CinemaOperationRetry operation={item} onResumed={(resumed) => {
+        setItems((current) => current.map((row) => row.operation_id === resumed.operation_id ? resumed : row));
+      }} />
+    </div>)}
   </details>;
 }

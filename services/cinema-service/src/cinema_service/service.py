@@ -1,14 +1,26 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import select, func, and_, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select, func, text, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from .models import Theater, CinemaRoom, SeatType, Seat, Showtime, Publication, Operation, utcnow
 from .contracts import SalesSnapshot
 from .schemas import RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
 from .clients import RemoteFailure
+
+
+RUNNABLE_STATUSES = ("PENDING", "WAITING", "RETRY")
+RETRY_DELAYS = (2, 4, 8, 16, 32)
+APPLIED_PHASES = {"PUBLISHING", "CATALOG_FINALIZE"}
+PHASE_MESSAGES = {
+    "DRAINING": "Đang kiểm tra hold và đơn đang xử lý",
+    "APPLYING": "Đang áp dụng thay đổi",
+    "PUBLISHING": "Đang công bố cấu hình bán vé",
+    "CATALOG_FINALIZE": "Đang xác nhận tham chiếu Catalog",
+    "COMPENSATING": "Đang thu hồi tham chiếu cấu hình chưa áp dụng",
+}
 
 
 def data(row):
@@ -117,7 +129,118 @@ def next_epoch(db, show, progress, key):
     return progress[key]
 
 
-def execute(engine, op_id, clients):
+def start_phase(op, phase, *, status="PENDING"):
+    op.phase = phase
+    op.status = status
+    op.message = PHASE_MESSAGES[phase]
+    op.retry_count = 0
+    op.next_retry_at = None
+    op.updated_at = utcnow()
+
+
+def release_rooms(db, op):
+    db.execute(
+        update(CinemaRoom).where(
+            CinemaRoom.id.in_(op.progress.get("rooms", [op.room_id])),
+            CinemaRoom.operation_id == op.id,
+        ).values(operation_id=None)
+    )
+
+
+def reject_unapplied(db, op, message):
+    if op.phase == "APPLYING" and op.progress.get("binding_id"):
+        op.progress = {**op.progress, "failure": message}
+        start_phase(op, "COMPENSATING", status="RETRY")
+        db.commit()
+    else:
+        fail(db, op, message)
+
+
+def park_operation(db, op, message):
+    op.status = "NEEDS_ATTENTION"
+    op.next_retry_at = None
+    op.updated_at = utcnow()
+    op.message = message
+    if op.phase == "COMPENSATING":
+        release_rooms(db, op)
+    db.commit()
+
+
+def defer_operation(db, op, message, *, manual_bootstrap):
+    now = utcnow()
+    if manual_bootstrap:
+        op.status = "RETRY"
+        op.message = message
+        op.updated_at = now
+        db.commit()
+        return
+    if op.retry_count < len(RETRY_DELAYS):
+        op.next_retry_at = now + timedelta(seconds=RETRY_DELAYS[op.retry_count])
+        op.retry_count += 1
+        op.status = "RETRY"
+        op.message = message
+        op.updated_at = now
+        db.commit()
+    elif op.phase in APPLIED_PHASES or op.phase == "COMPENSATING":
+        park_operation(db, op, message)
+    else:
+        reject_unapplied(db, op, message)
+
+
+def requeue_operation(db, op):
+    if op.status != "NEEDS_ATTENTION" or op.phase not in APPLIED_PHASES | {"COMPENSATING"}:
+        raise HTTPException(409, "Tác vụ chưa ở trạng thái có thể tiếp tục")
+    if op.phase in APPLIED_PHASES:
+        for room_id in op.progress.get("rooms", [op.room_id]):
+            room = db.get(CinemaRoom, room_id)
+            if room is None or room.operation_id != op.id:
+                raise HTTPException(409, "Tác vụ không còn giữ quyền thay đổi phòng")
+    op.status = "RETRY"
+    op.message = "Đã xếp lịch tiếp tục tác vụ"
+    op.retry_count = 0
+    op.next_retry_at = None
+    op.updated_at = utcnow()
+
+
+def publish_show(db, op, show, pub, progress, clients):
+    completed_key = f"published:{show.id}"
+    if progress.get(completed_key):
+        return True
+    if not pub.acknowledged:
+        epoch = next_epoch(db, show, progress, f"import:{show.id}")
+        op.progress = dict(progress)
+        db.commit()
+        clients.install(pub.snapshot, epoch)
+        pub.acknowledged = True
+        db.commit()
+    open_key = f"open:{show.id}"
+    expired_close_key = f"expired-close:{show.id}"
+    if expired_close_key not in progress and may_open(pub.snapshot):
+        epoch = next_epoch(db, show, progress, open_key)
+        op.progress = dict(progress)
+        db.commit()
+        clients.open(pub.snapshot, epoch)
+        show.sales_state = "OPEN"
+    else:
+        if open_key in progress:
+            # The old OPEN may have committed before its reply was lost. Booking no
+            # longer accepts that OPEN after show start, so fence it with a new CLOSE.
+            epoch = next_epoch(db, show, progress, expired_close_key)
+            show.sales_state = "CLOSING"
+            op.progress = dict(progress)
+            db.commit()
+            clients.close(show.id, epoch)
+        show.sales_state = "CLOSED"
+        if op.kind == "OPEN":
+            fail(db, op, "Suất không còn có thể mở bán")
+            return False
+    progress[completed_key] = True
+    op.progress = dict(progress)
+    db.commit()
+    return True
+
+
+def execute(engine, op_id, clients, *, manual_bootstrap=False):
     # Session advisory lock survives phase commits and is released on crash.
     from sqlalchemy.orm import Session
     with engine.connect() as lock_conn:
@@ -127,7 +250,8 @@ def execute(engine, op_id, clients):
         try:
             with Session(bind=lock_conn) as db:
                 op=db.get(Operation,op_id)
-                if op is None or op.status in {"DONE","FAILED"}: return
+                if op is None or op.status not in RUNNABLE_STATUSES: return
+                if not manual_bootstrap and op.next_retry_at and op.next_retry_at > utcnow(): return
                 try:
                     progress=dict(op.progress)
                     if op.phase=="COMPENSATING":
@@ -148,18 +272,18 @@ def execute(engine, op_id, clients):
                             show.sales_state="CLOSED"; db.commit()
                         if op.kind=="CLOSE":
                             finish(db,op,{"id":op.target_id,"sales_state":"CLOSED"}); return
-                        op.phase="DRAINING"; db.commit()
+                        start_phase(op, "DRAINING"); db.commit()
                     if op.phase=="DRAINING":
                         if op.kind!="OPEN":
                             for show in shows:
                                 state=clients.state(show.id,op.target_id if op.kind.startswith("SEAT") else None)
                                 if state["live_holds"] or state["pending_bookings"]:
-                                    op.status="WAITING"; op.message="Đang chờ hold hoặc đơn đang xử lý kết thúc"; op.updated_at=utcnow(); db.commit(); return
+                                    op.status="WAITING"; op.message="Đang chờ hold hoặc đơn đang xử lý kết thúc"; op.next_retry_at=None; op.updated_at=utcnow(); db.commit(); return
                                 if op.kind in {"SHOW_UPDATE","SHOW_DELETE"} and state["bookings"]:
                                     raise HTTPException(409,"Lịch đã có đơn; không thể sửa hoặc xóa")
                                 if op.kind in {"SEAT_UPDATE","SEAT_DELETE"} and (state["seat_references"] or op.target_id in state.get("booked_seat_ids",[])):
                                     raise HTTPException(409,"Ghế đã có đơn/vé; không thể sửa hoặc xóa")
-                        op.phase="APPLYING"; op.status="PENDING"; db.commit()
+                        start_phase(op, "APPLYING"); db.commit()
                     if op.phase=="APPLYING":
                         validate_local(db,op.kind,op.payload,op.room_id,op.target_id)
                         if op.kind in {"SHOW_CREATE","SHOW_UPDATE"}:
@@ -175,7 +299,7 @@ def execute(engine, op_id, clients):
                             progress["binding"]=binding
                         result=apply_mutation(db,op,progress)
                         op.result=jsonable_encoder(result); op.progress=dict(progress)
-                        op.phase="PUBLISHING"
+                        start_phase(op, "PUBLISHING")
                         shows=[s for s in room_shows(db,op.room_id)] if op.kind not in {"SHOW_CREATE","SHOW_UPDATE","SHOW_DELETE","OPEN","PUBLISH"} else [db.get(Showtime,op.target_id)]
                         progress=dict(op.progress); progress["shows"]=[s.id for s in shows]
                         for show in shows:
@@ -191,18 +315,8 @@ def execute(engine, op_id, clients):
                             show=db.get(Showtime,show_id)
                             pub=db.get(Publication,(show.id,show.sales_version))
                             if pub is None: raise RemoteFailure(503,"Chưa có cấu hình công bố")
-                            if not pub.acknowledged:
-                                epoch=next_epoch(db,show,progress,f"import:{show.id}"); op.progress=dict(progress); db.commit()
-                                clients.install(pub.snapshot,epoch)
-                                pub.acknowledged=True; db.commit()
-                            if op.kind=="OPEN" and not may_open(pub.snapshot): raise HTTPException(409,"Suất không còn có thể mở bán")
-                            if may_open(pub.snapshot):
-                                epoch=next_epoch(db,show,progress,f"open:{show.id}"); op.progress=dict(progress); db.commit()
-                                clients.open(pub.snapshot,epoch)
-                                show.sales_state="OPEN"
-                            else: show.sales_state="CLOSED"
-                            db.commit()
-                        op.phase="CATALOG_FINALIZE"; db.commit()
+                            if not publish_show(db, op, show, pub, progress, clients): return
+                        start_phase(op, "CATALOG_FINALIZE"); db.commit()
                     if op.phase=="CATALOG_FINALIZE":
                         progress=dict(op.progress)
                         for show_id in progress["shows"]:
@@ -214,24 +328,33 @@ def execute(engine, op_id, clients):
                         if old and old!=progress.get("binding_id"):
                             clients.reference(old,"release","cinema-showtime:"+str(op.target_id))
                         finish(db,op,op.result or {"id":op.target_id,"sales_state":"OPEN"})
-                except HTTPException as exc:
-                    db.rollback(); op=db.get(Operation,op_id)
-                    progress=dict(op.progress)
-                    if progress.get("binding_id") and op.phase=="APPLYING":
-                        progress["failure"]=str(exc.detail)[:500]; op.progress=progress
-                        op.phase="COMPENSATING"; op.status="RETRY"; op.message="Đang thu hồi tham chiếu cấu hình chưa áp dụng"; db.commit()
-                    else: fail(db,op,str(exc.detail)[:500])
-                except (RemoteFailure,IntegrityError) as exc:
-                    db.rollback(); op=db.get(Operation,op_id)
-                    op.status="RETRY"; op.message=str(exc)[:300] if isinstance(exc,RemoteFailure) else "Dữ liệu thay đổi; cần kiểm tra tác vụ"
-                    op.updated_at=utcnow(); db.commit()
+                except (HTTPException, RemoteFailure, DBAPIError) as exc:
+                    db.rollback()
+                    if isinstance(exc, DBAPIError) and exc.connection_invalidated:
+                        # The lost connection also lost the advisory lock. The next
+                        # worker must read the durable phase before making a decision.
+                        raise
+                    op = db.get(Operation, op_id, populate_existing=True)
+                    if isinstance(exc, HTTPException):
+                        message = str(exc.detail)[:500]
+                    elif isinstance(exc, RemoteFailure):
+                        message = str(exc)[:500]
+                    else:
+                        message = "Dữ liệu thay đổi; cần kiểm tra tác vụ"
+                    if isinstance(exc, (HTTPException, IntegrityError)) and op.phase not in APPLIED_PHASES | {"COMPENSATING"}:
+                        reject_unapplied(db, op, message)
+                    elif isinstance(exc, IntegrityError) and not manual_bootstrap:
+                        park_operation(db, op, message)
+                    else:
+                        defer_operation(db, op, message, manual_bootstrap=manual_bootstrap)
         finally:
-            lock_conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:id,0))"),{"id":op_id}); lock_conn.commit()
+            if not lock_conn.invalidated:
+                lock_conn.execute(text("SELECT pg_advisory_unlock(hashtextextended(:id,0))"),{"id":op_id}); lock_conn.commit()
 
 
 def fail(db,op,message):
-    op.status="FAILED"; op.message=message; op.updated_at=utcnow()
-    for room_id in op.progress.get("rooms",[op.room_id]): db.get(CinemaRoom,room_id).operation_id=None
+    op.status="FAILED"; op.message=message; op.next_retry_at=None; op.updated_at=utcnow()
+    release_rooms(db, op)
     db.commit()
 
 
@@ -240,8 +363,8 @@ def finish(db,op,result):
         model = Seat if op.kind.startswith("SEAT") else SeatType if op.kind.startswith("PRICE") else CinemaRoom if op.kind.startswith("ROOM") else Showtime
         item=db.get(model,op.target_id or op.room_id)
         if item is not None: result=data(item)
-    op.status="DONE"; op.phase="DONE"; op.message="Đã hoàn tất và xác nhận cấu hình bán vé"; op.result=result; op.updated_at=utcnow()
-    for room_id in op.progress.get("rooms",[op.room_id]): db.get(CinemaRoom,room_id).operation_id=None
+    op.status="DONE"; op.phase="DONE"; op.message="Đã hoàn tất và xác nhận cấu hình bán vé"; op.result=result; op.retry_count=0; op.next_retry_at=None; op.updated_at=utcnow()
+    release_rooms(db, op)
     db.commit()
 
 
@@ -258,7 +381,7 @@ def apply_mutation(db,op,progress):
     elif kind.startswith("SEAT"):
         item=get(db,Seat,target) if target else Seat(room_id=op.room_id)
         if kind=="SEAT_DELETE":
-            db.delete(item); return {"message":"Đã xóa thành công"}
+            item.deleted_at=utcnow(); return {"message":"Đã xóa thành công"}
         else:
             for key,value in SeatWrite.model_validate(body).model_dump().items(): setattr(item,key,value)
         db.add(item); db.flush(); op.target_id=item.id

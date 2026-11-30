@@ -33,6 +33,7 @@ await context.addInitScript(
   user,
 );
 const date = localDateInput(new Date(Date.now() + 86400000));
+const mediaOrigin = "https://media.example.test";
 const films = [
   {
     id: 1,
@@ -49,12 +50,12 @@ const films = [
     description:
       "Nội dung kiểm thử bố cục. Đây là dữ liệu riêng trong bài kiểm tra trình duyệt.",
     formats: ["2D"],
-    trailer: "about:blank",
+    trailer: `${mediaOrigin}/trailer`,
   },
   {
     id: 2,
     title: "Phim kiểm thử thứ hai",
-    image: "/poster-placeholder.svg",
+    image: `${mediaOrigin}/poster.svg`,
     duration: "100 phút",
     genre: "Hài",
     release_date: "2025-01-01",
@@ -281,6 +282,14 @@ await context.route("**/*", async (route) => {
     body: status === 204 ? "" : JSON.stringify(body),
   });
 });
+await context.route(`${mediaOrigin}/trailer`, route => route.fulfill({
+  contentType: "text/html",
+  body: "<!doctype html><h1>Trailer fixture</h1>",
+}));
+await context.route(`${mediaOrigin}/poster.svg`, route => route.fulfill({
+  contentType: "image/svg+xml",
+  body: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>',
+}));
 const page = await context.newPage();
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -350,6 +359,9 @@ try {
   assert.equal(await page.locator(".assistant").evaluate(el => getComputedStyle(el).position), "static", "Assistant stays below the footer when footer actions are visible");
   await page.setViewportSize({ width: 1280, height: 720 });
   await open("/", films[0].title);
+  assert.equal(await page.getByRole("link", { name: "Đặt vé ngay", exact: true }).getAttribute("href"), "/ticket-booking?filmId=1");
+  assert.equal(await page.getByRole("link", { name: "Chi tiết phim", exact: true }).getAttribute("href"), "/movie/1");
+  assert.equal(await page.getByRole("link", { name: user.full_name, exact: true }).getAttribute("href"), "/user-info");
   for (const name of ["Lọc theo rạp", "Ngày xem"]) {
     assert.equal(await page.getByLabel(name, { exact: true }).evaluate(el => Array.from(el.labels || []).some(label => label.getBoundingClientRect().height > 0)), true, name + ": filter has a visible label");
   }
@@ -366,6 +378,27 @@ try {
     if (await control.evaluate(el => getComputedStyle(el).backgroundColor) !== "rgb(36, 39, 52)") themeFailures.push(label + ": disabled field looks enabled");
   }
   assert.deepEqual(themeFailures, [], "Theme isolation and disabled fields");
+  for (const [alias, canonical, tail, heading] of [
+    ["/LoginPage", "/login", "?from=guest#form", "Chào mừng trở lại"],
+    ["/loginPage", "/login", "?from=guest#form", "Chào mừng trở lại"],
+    ["/loginpage", "/login", "?from=guest#form", "Chào mừng trở lại"],
+    ["/userInfo", "/user-info", "?view=bookings#orders", "Thông tin & đơn vé"],
+    ["/movies", "/movie", "?status=showing#films", "Phim tại rạp"],
+    ["/MovieDetail/%31", "/movie/%31", "?ref=home#trailer", films[0].title],
+    ["/%4DovieDetail/1", "/movie/1", "?ref=home#trailer", films[0].title],
+    ["/TicketBooking", "/ticket-booking", "?filmId=1&theaterId=1#showtimes", "Chọn lịch chiếu"],
+    ["/booking", "/ticket-booking", "?movieId=1&cinemaId=1#showtimes", "Chọn lịch chiếu"],
+  ]) {
+    await open(alias + tail, heading);
+    await page.waitForURL(baseURL + canonical + tail);
+    if (canonical === "/ticket-booking") {
+      await page.waitForFunction(() => document.querySelector("#booking-theater").value === "1");
+      assert.equal(await page.getByLabel("1. Chọn phim").inputValue(), "1");
+    }
+  }
+  await open("/movie", "Phim tại rạp");
+  await page.locator(`img[src="${films[1].image}"]`).scrollIntoViewIfNeeded();
+  await page.waitForFunction(src => Array.from(document.images).some(image => image.src === src && image.naturalWidth > 0), films[1].image);
   for (const width of [320, 375, 390, 768, 820, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await open("/", films[0].title);
@@ -401,17 +434,18 @@ try {
     await page.getByLabel("Tìm phim theo tên").fill("Hành trình");
     assert.equal(await page.locator(".movie-card").count(), 1);
     await layout("movies-" + width, true);
-    await open("/MovieDetail/1", films[0].title);
+    await open("/movie/1", films[0].title);
     await layout("detail-" + width, true);
     await page.getByRole("button", { name: "Xem trailer" }).click();
     await page.getByRole("dialog").waitFor();
+    await page.frameLocator("iframe").getByRole("heading", { name: "Trailer fixture" }).waitFor();
     await page.keyboard.press("Escape");
     assert.equal(
       await page.locator("dialog[open]").count(),
       0,
       "Trailer closes by keyboard",
     );
-    await open("/TicketBooking?filmId=1", "Chọn lịch chiếu");
+    await open("/ticket-booking?filmId=1", "Chọn lịch chiếu");
     await page.getByLabel("2. Chọn rạp").selectOption("1");
     assert.equal(await page.getByLabel("3. Chọn ngày").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(16, 17, 23)", "Enabled date uses its normal surface");
     await page.getByLabel("3. Chọn ngày").fill(date);
@@ -457,6 +491,7 @@ try {
     await page.getByRole("link", { name: "Chọn lịch tại rạp" }).waitFor();
     await layout("cinema-" + width, true);
     await page.getByRole("link", { name: "Chọn lịch tại rạp" }).click();
+    assert.equal(new URL(page.url()).pathname, "/ticket-booking");
     assert.equal(new URL(page.url()).searchParams.get("theaterId"), "1");
     await page.getByLabel("1. Chọn phim").selectOption("1");
     await page.waitForFunction(() => !document.querySelector("#booking-theater").disabled);
@@ -479,7 +514,7 @@ try {
     await layout("signup-" + width);
   }
   await page.setViewportSize({ width: 375, height: 812 });
-  await open("/TicketBooking?filmId=1", "Chọn lịch chiếu");
+  await open("/ticket-booking?filmId=1", "Chọn lịch chiếu");
   await page.getByLabel("2. Chọn rạp").selectOption("1");
   await page.getByLabel("3. Chọn ngày").fill(date);
   await page.getByRole("button", { name: /18:30/ }).click();
@@ -624,14 +659,23 @@ try {
     localStorage.removeItem("userInfo");
     window.dispatchEvent(new Event("loginStatusChanged"));
   });
+  await page.locator('.site-header .account-link[href="/login"]').waitFor({ state: "attached" });
   await page.getByRole("button", { name: /^Ghế A3,/ }).click();
   await page
     .getByRole("heading", { name: "Chào mừng trở lại", exact: true })
     .waitFor();
+  await page.waitForURL(baseURL + "/login");
+  await page.evaluate(() => {
+    history.replaceState(history.state, "", "/LoginPage?from=seat#form");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: history.state }));
+  });
+  await page.waitForURL(baseURL + "/login?from=seat#form");
+  await page.getByRole("status").filter({ hasText: "Vui lòng đăng nhập để đặt vé" }).waitFor();
   await page.getByLabel("Tên đăng nhập").fill("ui-test");
   await page.getByLabel("Mật khẩu", { exact: true }).fill("test-only-password");
   await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
   await page.getByRole("heading", { name: "Chọn ghế", exact: true }).waitFor();
+  await page.waitForURL(baseURL + "/seat-selection/11");
   assert.equal(
     await page.evaluate(
       () => JSON.parse(localStorage.getItem("userInfo")).access_token,
@@ -700,10 +744,10 @@ try {
         passedLayouts: results.length,
         layouts: results,
         checked: [
-          "editorial hero", "URL filters reload/back", "cinema context", "support without simulated send",
+          "editorial hero", "URL filters reload/back", "canonical routes and legacy aliases", "cinema context", "support without simulated send",
           "mobile menu",
           "search",
-          "trailer keyboard",
+          "external poster and trailer, trailer keyboard",
           "hold/release payload",
           "booking payload",
           "VNPay error retry",
