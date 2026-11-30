@@ -76,3 +76,63 @@ def test_label_pack_round_trip_preserves_model_inputs_without_names_or_text(tmp_
         assert tool.semantic_sha(rows)==tool.semantic_sha(reconstructed)
         assert reconstructed[0]['review_status']==rows[0]['review_status']
         if name=='train':assert reconstructed[0]['reviewer'] is None
+
+
+def test_four_dataset_report_markdown_discloses_sizes_sources_and_pilot_bootstrap_ci():
+    from pathlib import Path
+    from scripts.ai.build_four_dataset_report import render_markdown
+
+    root=Path(__file__).resolve().parents[2]
+    evidence=root/'docs/reports/evidence/2026-11-04-four-vi'
+    rendered=render_markdown(evidence)
+    saved=(root/'docs/reports/AI_GVHD_4_DATASET_2026-11-04.md').read_text(encoding='utf-8')
+    assert saved==rendered
+    for token in (
+        'seed = 42',
+        'UTS2017 Bank',
+        'UIT-ViSFD',
+        'Shopee',
+        'ViMovieABSA',
+        'AI silver',
+        'previously-consumed-development-pilot',
+        'val n=272',
+        'val n=688',
+        'val n=1.440',
+        'val n=36',
+        '426 / 36 / 100',
+        'Bootstrap 95% CI',
+    ):
+        assert token in saved
+    pilot_dir=evidence/'film-development-evaluation'
+    for name in ('phobert','visobert','videberta','mbert','xlmr','lr','qwen-reference'):
+        metrics_row=json.loads((pilot_dir/f'{name}-metrics.json').read_text(encoding='utf-8'))
+        low,high=metrics_row['bootstrap_95']['macro_f1']
+        assert f'[{low:.4f}, {high:.4f}]' in saved
+
+
+@pytest.mark.parametrize('include_pilot', [False, True], ids=['validation-only', 'pilot-without-qwen'])
+def test_four_dataset_report_markdown_accepts_optional_pilot_evidence(tmp_path, include_pilot):
+    from pathlib import Path
+    from shutil import copyfile, copytree, ignore_patterns
+
+    from scripts.ai.build_four_dataset_report import render_markdown
+
+    evidence = Path(__file__).resolve().parents[2] / 'docs/reports/evidence/2026-11-04-four-vi'
+    for name in ('summary.json', 'protocol.json'):
+        copyfile(evidence / name, tmp_path / name)
+    for audit in (evidence / 'datasets').glob('*/audit.json'):
+        destination = tmp_path / 'datasets' / audit.parent.name / audit.name
+        destination.parent.mkdir(parents=True)
+        copyfile(audit, destination)
+    if include_pilot:
+        copytree(evidence / 'film-development-evaluation', tmp_path / 'film-development-evaluation',
+                 ignore=ignore_patterns('qwen-reference-metrics.json'))
+
+    rendered = render_markdown(tmp_path)
+
+    assert 'Macro F1 trên tập validation' in rendered
+    assert 'chưa đủ cơ sở thống kê để xếp hạng' in rendered
+    assert ('## Đối chiếu miền phim' in rendered) == include_pilot
+    assert ('khoảng tin cậy bootstrap 95% của 4 model dẫn đầu' in rendered) == include_pilot
+    assert 'tham chiếu `qwen3-4b`' not in rendered
+    assert 'Với `qwen3-4b`' not in rendered
