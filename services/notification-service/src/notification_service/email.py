@@ -10,7 +10,10 @@ def build_message(data, settings):
     message = EmailMessage()
     message["Subject"] = f"Xác nhận đặt vé #{detail.bookingId}"
     message["From"], message["To"] = settings.smtp_from, str(data.to_email)
-    message["Message-ID"] = f"<cinema-booking-{detail.bookingId}-confirmation-v1@notification.local>"
+    senders = message["From"].addresses
+    if len(senders) != 1 or not senders[0].domain:
+        raise ValueError("SMTP From must be one mailbox with a domain")
+    message["Message-ID"] = f"<cinema-booking-{detail.bookingId}-confirmation-v1@{senders[0].domain}>"
     seats = ", ".join(item.seat_name for item in detail.seats)
     lines = [
         f"Xin chào {detail.fullName or ''}", "Vé của bạn đã được thanh toán và xác nhận.",

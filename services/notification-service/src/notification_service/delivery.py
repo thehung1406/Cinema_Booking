@@ -96,7 +96,11 @@ def dispatch_one(engine, settings, sender) -> bool:
         if job is None:
             return False
         if job.attempts >= settings.max_attempts:
+            expired_lease = job.status == "PROCESSING"
             job.status, job.last_error = "DEAD", "DeliveryAttemptsExhausted"
+            job.lease_token, job.lease_until = None, None
+            if expired_lease:
+                db.add(DeliveryAttempt(job_id=job.id, outcome=job.status, error_type=job.last_error))
             return True
         job.status, job.lease_token = "PROCESSING", str(uuid4())
         job.lease_until = now + timedelta(seconds=settings.lease_seconds)
@@ -109,7 +113,7 @@ def dispatch_one(engine, settings, sender) -> bool:
         error = type(exc).__name__[:100]
     with Session(engine) as db, db.begin():
         job = db.get(DeliveryJob, job_id, with_for_update=True)
-        if job.lease_token != lease_token:
+        if job.status != "PROCESSING" or job.lease_token != lease_token:
             return True
         job.last_error, job.lease_token, job.lease_until = error, None, None
         if error is None:

@@ -237,6 +237,62 @@ def test_reconciliation_repairs_missing_result_and_audits_retry(pair,monkeypatch
     with Session(pair.pay) as db: assert db.scalar(select(ReplayAudit)).reason=='Verify delivery after broker recovery'
 
 
+@pytest.mark.parametrize("expired", [False, True])
+def test_reconciliation_retry_preserves_relay_claim(pair, expired):
+    capture(pair, new_order(pair))
+    token = str(uuid4())
+    expiry = now() + timedelta(seconds=-1 if expired else 60)
+    with Session(pair.pay) as db, db.begin():
+        row = db.scalar(select(OutboxRecord))
+        row.status, row.attempts, row.lease_token, row.lease_until = "PUBLISHING", 1, token, expiry
+        service.open_case(db, 1, "PAID_UNCONFIRMED")
+        case_id = db.scalar(select(Case.id))
+
+    pair.state["permissions"] = ["reports.view"]
+    response = pair.pc.post(
+        f"/admin/payment-reconciliation/{case_id}/retry", headers=AUTH,
+        json={"reason": "Verify delivery after broker recovery"},
+    )
+
+    assert response.status_code == 200 and response.json()["queued"] is False
+    with Session(pair.pay) as db:
+        row = db.scalar(select(OutboxRecord))
+        assert row.status == "PUBLISHING" and row.attempts == 1
+        assert row.lease_token == token and row.lease_until == expiry
+        assert db.scalar(select(Payment)).status == "PAID"
+        assert db.scalar(select(ReplayAudit)).record_id == case_id
+
+
+def test_automatic_capture_retry_requires_current_old_publish_marker(pair, monkeypatch):
+    capture(pair, new_order(pair))
+    assert relay_one(pair.pay, lambda *_: None)
+    clock = now() + timedelta(seconds=31)
+    monkeypatch.setattr(reconcile, "now", lambda: clock)
+
+    with Session(pair.pay) as db, db.begin():
+        row = db.scalar(select(OutboxRecord))
+        event_id, published_at = row.event_id, row.published_at
+        row.published_at = None
+    assert reconcile.tick(pair.pay) == 1
+    with Session(pair.pay) as db, db.begin():
+        row = db.get(OutboxRecord, event_id)
+        assert row.status == "PUBLISHED" and row.attempts == 1
+        row.published_at = published_at
+
+    with Session(pair.pay) as db, db.begin():
+        cached = db.get(OutboxRecord, event_id)
+        with Session(pair.pay) as concurrent, concurrent.begin():
+            concurrent.get(OutboxRecord, event_id).published_at = clock
+        assert reconcile.retry_capture(db, 1, published_before=clock - timedelta(seconds=30)) is False
+        assert cached.status == "PUBLISHED" and cached.published_at == clock
+        cached.published_at = published_at
+
+    assert reconcile.tick(pair.pay) == 1
+    with Session(pair.pay) as db:
+        row = db.get(OutboxRecord, event_id)
+        assert row.status == "PENDING" and row.attempts == 0
+
+
 def test_provider_evidence_and_ledger_are_immutable(pair):
     bid=new_order(pair); capture(pair,bid)
     for sql in ["UPDATE provider_results SET amount=1","DELETE FROM provider_results","UPDATE payment_checkouts SET amount=1","UPDATE payments SET status='FAILED'","UPDATE payments SET merchant_ref='rewrite'"]:
@@ -268,6 +324,32 @@ def test_real_broker_commit_before_ack_and_transport_outage(pair):
         channel.basic_ack(method.delivery_tag)
         with Session(pair.book) as db: assert len(list(db.scalars(select(Ticket))))==2
     finally: publisher.close(); operator.close()
+
+
+def test_checkout_consumer_defers_outage_and_rejects_missing_checkout(pair, monkeypatch):
+    from cinema_platform.consume import RetryableEventError
+    from payment_service.worker import receive
+
+    booking_id = new_order(pair)
+    created = event_from(pair.book, 'CheckoutCreated.v1')
+
+    def unavailable(_booking_id):
+        raise HTTPException(503)
+
+    def missing(_booking_id):
+        raise HTTPException(404)
+
+    monkeypatch.setattr(clients, 'checkout', unavailable)
+    with pytest.raises(RetryableEventError), Session(pair.pay) as db, db.begin():
+        receive(db, created)
+
+    monkeypatch.setattr(clients, 'checkout', missing)
+    with pytest.raises(ValueError), Session(pair.pay) as db, db.begin():
+        receive(db, created)
+
+    with Session(pair.pay) as db:
+        assert db.get(Checkout, (booking_id, created.aggregate_version)) is None
+        assert db.get(InboxRecord, ('payment.booking.v1', str(created.event_id))) is None
 
 
 def test_checkout_events_delivered_out_of_order_do_not_reopen_expired_attempt(pair,monkeypatch):

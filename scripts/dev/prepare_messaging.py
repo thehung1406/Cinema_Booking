@@ -20,6 +20,17 @@ SERVICE_KEY_CALLERS = (
     "reporting",
     "operator",
 )
+REPORTING_SOURCES = ("booking", "payment", "catalog", "cinema", "review")
+REPORTING_QUEUE = "reporting.bootstrap.v1"
+REPORTING_ROUTES = (
+    "BookingConfirmed.v1",
+    "ReviewChanged.v1",
+    "ReviewSentimentUpdated.v1",
+) + tuple(
+    f"{event_type}.reporting-source:{source}"
+    for source in REPORTING_SOURCES
+    for event_type in ("ReportFactChanged.v1", "ReportCheckpoint.v1")
+)
 
 
 def ensure_service_keys(values, *, test_mode):
@@ -48,13 +59,13 @@ def rabbit_hash(password):
 
 def definitions(values):
     public, private = "/cinema-public", "/cinema-private"
-    users = [("reporting-consumer",values["BROKER_REPORTING_PASSWORD"],[])] + [("reporting-publisher-"+name,values["BROKER_REPORTING_"+name.upper()+"_PASSWORD"],[]) for name in ("booking","payment","catalog","cinema","review")] + [("booking-publisher", values["BROKER_PUBLISHER_PASSWORD"], []),
+    users = [("reporting-consumer",values["BROKER_REPORTING_PASSWORD"],[])] + [("reporting-publisher-"+name,values["BROKER_REPORTING_"+name.upper()+"_PASSWORD"],[]) for name in REPORTING_SOURCES] + [("booking-publisher", values["BROKER_PUBLISHER_PASSWORD"], []),
              ("notification-consumer", values["BROKER_NOTIFICATION_PASSWORD"], []),
              ("review-publisher", values["BROKER_REVIEW_PASSWORD"], []),
              ("payment-saga", values["BROKER_PAYMENT_PASSWORD"], []),
              ("booking-saga-consumer", values["BROKER_BOOKING_CONSUMER_PASSWORD"], []),
              ("cinema-operator", values["BROKER_OPERATOR_PASSWORD"], ["administrator"])]
-    permissions = [dict(user='reporting-consumer',vhost=public,configure='^$',read=r'^reporting\.bootstrap\.v1$',write='^$')] + [dict(user='reporting-publisher-'+name,vhost=public,configure='^$',read='^$',write=r'^cinema\.events\.v1$') for name in ('booking','payment','catalog','cinema','review')] + [
+    permissions = [dict(user='reporting-consumer',vhost=public,configure='^$',read=r'^reporting\.bootstrap\.v1$',write='^$')] + [dict(user='reporting-publisher-'+name,vhost=public,configure='^$',read='^$',write=r'^cinema\.events\.v1$') for name in REPORTING_SOURCES] + [
         {"user":"payment-saga","vhost":public,"configure":"^$","read":r"^payment\.booking\.v1$","write":r"^cinema\.events\.v1$"},
         {"user":"booking-saga-consumer","vhost":public,"configure":"^$","read":r"^booking\.payment\.v1$","write":"^$"},
         {"user": "review-publisher", "vhost": public, "configure": "^$", "read": "^$", "write": r"^cinema\.events\.v1$"},
@@ -75,10 +86,14 @@ def definitions(values):
         {"name": "notification.email.dead.v1", "vhost": private, "durable": True, "auto_delete": False, "arguments": {}},
     ]
     bindings = [
-        {"source": "cinema.events.v1", "vhost": public, "destination": "reporting.bootstrap.v1", "destination_type": "queue", "routing_key": "#", "arguments": {}},
         {"source": "cinema.notifications.v1", "vhost": private, "destination": "notification.email.v1", "destination_type": "queue", "routing_key": "BookingConfirmationEmailRequested.v1", "arguments": {}},
         {"source": "cinema.notifications.dead.v1", "vhost": private, "destination": "notification.email.dead.v1", "destination_type": "queue", "routing_key": "email.failed", "arguments": {}},
     ]
+    bindings.extend(
+        dict(source="cinema.events.v1", vhost=public, destination=REPORTING_QUEUE,
+             destination_type="queue", routing_key=route, arguments={})
+        for route in REPORTING_ROUTES
+    )
     exchanges.append(dict(name='cinema.saga.dead.v1',vhost=public,type='direct',durable=True,auto_delete=False,internal=False,arguments={}))
     for queue, kinds in [('booking.payment.v1',['PaymentCaptured.v1']),('payment.booking.v1',['CheckoutCreated.v1','BookingExpired.v1','PaymentBookingResult.v1'])]:
         queues.append(dict(name=queue,vhost=public,durable=True,auto_delete=False,arguments={'x-dead-letter-exchange':'cinema.saga.dead.v1','x-dead-letter-routing-key':queue}))
@@ -87,13 +102,45 @@ def definitions(values):
         for kind in kinds: bindings.append(dict(source='cinema.events.v1',vhost=public,destination=queue,destination_type='queue',routing_key=kind,arguments={}))
     queues.append(dict(name='reporting.dead.v1',vhost=public,durable=True,auto_delete=False,arguments={}))
     bindings.append(dict(source='cinema.saga.dead.v1',vhost=public,destination='reporting.dead.v1',destination_type='queue',routing_key='reporting.failed',arguments={}))
-    topics=[dict(user='reporting-publisher-'+name,vhost=public,exchange='cinema.events.v1',read='^$',write=r'^Report(FactChanged|Checkpoint)\.v1\.reporting-source:'+name+'$') for name in ('booking','payment','catalog','cinema','review')]
+    topics=[dict(user='reporting-publisher-'+name,vhost=public,exchange='cinema.events.v1',read='^$',write=r'^Report(FactChanged|Checkpoint)\.v1\.reporting-source:'+name+'$') for name in REPORTING_SOURCES]
     for user,domain,kinds in [('booking-publisher','booking','BookingConfirmed|CheckoutCreated|BookingExpired|PaymentBookingResult'),('payment-saga','payment','PaymentCaptured'),('review-publisher','review','ReviewChanged|ReviewSentimentUpdated')]:
         topics.append(dict(user=user,vhost=public,exchange='cinema.events.v1',read='.*',write=r'^(('+kinds+r')\.v1|Report(FactChanged|Checkpoint)\.v1\.reporting-source:'+domain+r')$'))
     policies=[dict(name='reporting-bootstrap-dlx',vhost=public,pattern=r'^reporting\.bootstrap\.v1$',definition={'dead-letter-exchange':'cinema.saga.dead.v1','dead-letter-routing-key':'reporting.failed'},priority=10,**{'apply-to':'queues'})]
     return {"topic_permissions":topics,"policies":policies,"vhosts": [{"name": public}, {"name": private}],
             "users": [{"name": name, "password_hash": rabbit_hash(password), "hashing_algorithm": "rabbit_password_hashing_sha256", "tags": tags} for name, password, tags in users],
             "permissions": permissions, "exchanges": exchanges, "queues": queues, "bindings": bindings}
+
+
+def merge_definitions(current, proposed):
+    # Reconcile this source/queue pair in the file. An operator must remove
+    # obsolete bindings separately from an existing broker after import.
+    current["bindings"] = [
+        binding for binding in current.get("bindings", [])
+        if not (
+            binding.get("vhost") == "/cinema-public"
+            and binding.get("source") == "cinema.events.v1"
+            and binding.get("destination_type") == "queue"
+            and binding.get("destination") == REPORTING_QUEUE
+        )
+    ]
+    keys = {
+        "users": ("name",),
+        "permissions": ("user", "vhost"),
+        "exchanges": ("name", "vhost"),
+        "queues": ("name", "vhost"),
+        "bindings": ("source", "vhost", "destination", "destination_type", "routing_key"),
+        "topic_permissions": ("user", "vhost", "exchange"),
+        "policies": ("name", "vhost"),
+    }
+    for section, fields in keys.items():
+        existing_items = current.setdefault(section, [])
+        for item in proposed[section]:
+            if not any(
+                all(existing.get(key) == item.get(key) for key in fields)
+                for existing in existing_items
+            ):
+                existing_items.append(item)
+    return current
 
 
 def main():
@@ -132,7 +179,7 @@ def main():
         parser.error(str(exc))
     for key in ("PAYMENT_DB_PASSWORD", "BROKER_PAYMENT_PASSWORD", "BROKER_BOOKING_CONSUMER_PASSWORD", "NOTIFICATION_DB_PASSWORD", "AI_DB_PASSWORD", "IDENTITY_DB_PASSWORD", "CATALOG_DB_PASSWORD", "CINEMA_DB_PASSWORD", "BOOKING_DB_PASSWORD", "REVIEW_DB_PASSWORD", "BROKER_REVIEW_PASSWORD", "BROKER_PUBLISHER_PASSWORD", "BROKER_NOTIFICATION_PASSWORD", "BROKER_OPERATOR_PASSWORD"):
         values.setdefault(key, secrets.token_hex(32))
-    for name in ('booking','payment','catalog','cinema','review'):
+    for name in REPORTING_SOURCES:
         values.setdefault('BROKER_REPORTING_'+name.upper()+'_PASSWORD','isolated-reporting-'+name+'-test-only' if args.test else secrets.token_hex(32))
     values.setdefault('BROKER_REPORTING_PASSWORD','isolated-reporting-consumer-test-only' if args.test else secrets.token_hex(32))
     values.setdefault('REPORTING_DB_PASSWORD','reporting-test-only' if args.test else secrets.token_hex(32))
@@ -148,12 +195,7 @@ def main():
     if not output.exists() or args.test:
         output.write_text(json.dumps(definitions(values), indent=2) + "\n", encoding="utf-8")
     else:
-        # Merge topology additions, preserving every existing credential hash.
-        current, proposed = json.loads(output.read_text()), definitions(values)
-        keys={'users':('name',),'permissions':('user','vhost'),'exchanges':('name','vhost'),'queues':('name','vhost'),'bindings':('source','vhost','destination','routing_key'),'topic_permissions':('user','vhost','exchange'),'policies':('name','vhost')}
-        for section,fields in keys.items():
-            for item in proposed[section]:
-                if not any(all(existing.get(k)==item.get(k) for k in fields) for existing in current.setdefault(section,[])): current[section].append(item)
+        current = merge_definitions(json.loads(output.read_text()), definitions(values))
         output.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
     print("Prepared local credentials and broker definitions (values redacted)." if not args.test else "Prepared isolated test broker credentials/topology (values redacted).")
 

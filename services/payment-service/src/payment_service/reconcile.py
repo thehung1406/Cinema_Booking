@@ -8,10 +8,18 @@ from .models import Payment,Fulfillment,Case,now
 from . import service,clients
 
 
-def retry_capture(db,payment_id):
-    row=db.get(OutboxRecord,str(uuid5(NAMESPACE_URL,f'payment:{payment_id}:PaymentCaptured.v1')))
-    if row is None: return False
-    row.status='PENDING'; row.attempts=0; row.available_at=now(); row.last_error=None
+def retry_capture(db, payment_id, *, published_before=None):
+    """Reset a capture after checking the current row under its lock."""
+    event_id = str(uuid5(NAMESPACE_URL, f"payment:{payment_id}:PaymentCaptured.v1"))
+    row = db.get(OutboxRecord, event_id, with_for_update=True, populate_existing=True)
+    if row is None or row.status == "PUBLISHING":
+        return False
+    if published_before is not None and (
+        row.status != "PUBLISHED" or row.published_at is None or row.published_at > published_before
+    ):
+        return False
+    row.status, row.attempts, row.available_at, row.last_error = "PENDING", 0, now(), None
+    row.lease_token = row.lease_until = None
     return True
 
 
@@ -38,8 +46,13 @@ def tick(engine):
             if fulfillment and fulfillment.outcome in {'CONFIRMED','REJECTED'}: continue
             outbox=db.get(OutboxRecord,str(uuid5(NAMESPACE_URL,f'payment:{payment_id}:PaymentCaptured.v1')))
             if outbox and outbox.status=='BLOCKED': service.open_case(db,payment_id,'EVENT_BLOCKED')
-            if payment.paid_at and payment.paid_at<=now()-timedelta(seconds=30):
+            retry_before = now() - timedelta(seconds=30)
+            if payment.paid_at and payment.paid_at <= retry_before:
                 service.open_case(db,payment_id,'PAID_UNCONFIRMED')
-                if outbox and outbox.status=='PUBLISHED' and outbox.published_at<=now()-timedelta(seconds=30): retry_capture(db,payment_id)
+                if (
+                    outbox and outbox.status == "PUBLISHED" and outbox.published_at is not None
+                    and outbox.published_at <= retry_before
+                ):
+                    retry_capture(db, payment_id, published_before=retry_before)
     with Session(engine) as db:
         return db.scalar(select(func.count()).select_from(Case).where(Case.status=='OPEN'))

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, text
 
 
 @pytest.fixture
-def booking_store(monkeypatch):
+def booking_store(monkeypatch, request):
     url=os.environ.get("BOOKING_DATABASE_URL", "")
     if "test" not in url: pytest.skip("Isolated Booking PostgreSQL required")
     root=create_engine(url)
@@ -21,7 +21,7 @@ def booking_store(monkeypatch):
     monkeypatch.setenv("BOOKING_DATABASE_URL",migration_url.render_as_string(hide_password=False))
     config=Config(str(Path(__file__).resolve().parents[1]/"alembic.ini"))
     try:
-        command.upgrade(config,"head")
+        command.upgrade(config, getattr(request, "param", "head"))
         yield engine
     finally:
         engine.dispose()

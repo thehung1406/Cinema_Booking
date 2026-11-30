@@ -25,6 +25,7 @@ def test_real_legacy_boundary_upgrade_and_payment_copy_preserve_all_original_fac
     # against issued historical tickets rather than manually inventing receipts.
     with ready.begin() as conn:
         # Reconstruct booking_001 before exercising the actual later migrations.
+        conn.execute(text('ALTER TABLE outbox_events DROP COLUMN lease_token, DROP COLUMN lease_until'))
         conn.execute(text('DROP VIEW reporting_export; DROP TABLE report_snapshot_rows,report_snapshots,report_source_facts,report_dirty,report_source_state;'))
         names=conn.execute(text("SELECT proname FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname LIKE 'report_touch%'" )).scalars().all()
         for name in names:conn.execute(text(f'DROP FUNCTION {name}() CASCADE' if name!='report_touch' else 'DROP FUNCTION report_touch(text,text) CASCADE'))

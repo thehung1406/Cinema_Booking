@@ -11,7 +11,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cinema_platform.events import EventEnvelope, InboxRecord, utcnow
-from notification_service.delivery import dispatch_one, receive, retry_job
+from notification_service.config import Settings
+from notification_service.delivery import EmailData, dispatch_one, receive, retry_job
 from notification_service.email import build_message, send
 from notification_service.main import create_app
 from notification_service.models import DeliveryAttempt, DeliveryJob
@@ -117,6 +118,47 @@ def test_crashed_dispatcher_lease_can_be_recovered(store, notification_settings)
     assert dispatch_one(store, notification_settings, lambda data, settings: None)
     with Session(store) as db:
         assert db.get(DeliveryJob, str(event.event_id)).status == "SENT"
+
+
+def test_expired_final_lease_is_audited_and_fences_stale_success(store, notification_settings):
+    event = email_event()
+    job_id = str(event.event_id)
+    settings = notification_settings.model_copy(update={"max_attempts": 1})
+    insert_job(store, event)
+
+    def unexpected_send(*_):
+        pytest.fail("Recovery must not send again after the attempt limit")
+
+    def send_and_lose_lease(data, settings):
+        with Session(store) as db, db.begin():
+            job = db.get(DeliveryJob, job_id)
+            job.lease_until = utcnow() - timedelta(seconds=1)
+        assert dispatch_one(store, settings, unexpected_send)
+
+    assert dispatch_one(store, settings, send_and_lose_lease)
+    assert not dispatch_one(store, settings, unexpected_send)
+
+    with Session(store) as db:
+        job = db.get(DeliveryJob, job_id)
+        assert (job.status, job.last_error, job.attempts) == ("DEAD", "DeliveryAttemptsExhausted", 1)
+        assert job.lease_token is None and job.lease_until is None and job.sent_at is None
+        attempt = db.scalars(select(DeliveryAttempt).where(DeliveryAttempt.job_id == job_id)).one()
+        assert (attempt.outcome, attempt.error_type) == ("DEAD", "DeliveryAttemptsExhausted")
+
+
+@pytest.mark.parametrize(("smtp_from", "domain"), [
+    ("Cinema Tickets <tickets@cinema.example>", "cinema.example"),
+    ("cinema@localhost", "localhost"),
+])
+def test_message_id_is_stable_and_uses_configured_sender_domain(smtp_from, domain):
+    data = EmailData.model_validate(email_event().data)
+    settings = Settings(database_url="sqlite://", smtp_from=smtp_from)
+    first = build_message(data, settings)
+    retry = build_message(data, settings)
+    expected = f"<cinema-booking-{data.booking_detail.bookingId}-confirmation-v1@{domain}>"
+
+    assert first["From"] == smtp_from
+    assert first["Message-ID"] == retry["Message-ID"] == expected
 
 
 def test_delivery_api_needs_service_key_user_token_and_current_permission(store, notification_settings):

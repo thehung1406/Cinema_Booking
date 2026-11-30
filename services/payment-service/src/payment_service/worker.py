@@ -1,7 +1,7 @@
 """Own inbox and reconciliation only; no merchant signing key or Booking DB access."""
 import threading,time
 from sqlalchemy import create_engine,select
-from cinema_platform.consume import consume_queue,once
+from cinema_platform.consume import RetryableEventError, consume_queue, once
 from cinema_platform.logging import service_logger
 from cinema_platform.payment_contracts import CheckoutChanged
 from fastapi import HTTPException
@@ -19,7 +19,10 @@ def receive(db,event):
     # No transaction/lock has been acquired when fetching an authoritative fact.
     try: fact=clients.checkout(bid)
     except HTTPException as exc:
-        if exc.status_code==404: raise ValueError('Unknown checkout event') from exc
+        if exc.status_code == 404:
+            raise ValueError('Unknown checkout event') from exc
+        if exc.status_code == 503:
+            raise RetryableEventError('Booking checkout is unavailable') from exc
         raise
     if fact.booking_version!=version or fact.reservation_id!=data.reservation_id or fact.amount!=data.amount or fact.currency!=data.currency or fact.deadline!=data.deadline: raise ValueError('Checkout event mismatch')
     if event.event_type=='BookingExpired.v1' and fact.booking_status!='EXPIRED': raise ValueError('Booking has not expired')
