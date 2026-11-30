@@ -1,6 +1,7 @@
 import { useState } from "react";
 import api from "../../config/api";
 import { formatCurrency, formatDate, formatTime, localDateInput } from "../../utils/formatters";
+import { safeWebUrl } from "../../utils/webUrls";
 import { ConfirmAction, DataTable, Dialog, Editor, Field, PageHeading, Pagination } from "./AdminShared";
 import { errorText, useAdminData } from "./adminData";
 
@@ -20,6 +21,7 @@ function DocumentReview({ documentId, onClose, onEdit, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const doc = detail.data;
+  const sourceUrl = safeWebUrl(doc?.source_url);
   const approve = async (approved) => {
     setBusy(true); setError("");
     try {
@@ -43,7 +45,9 @@ function DocumentReview({ documentId, onClose, onEdit, onSaved }) {
       {detail.error && <button onClick={detail.reload}>Thử lại</button>}
       {doc && <>
         <h3 className="admin-section-title">{doc.title}</h3>
-        <p>Nguồn: <a href={doc.source_url} target="_blank" rel="noreferrer">{doc.source_id}</a> · Phiên bản: <strong>{doc.version}</strong></p>
+        <p>Nguồn: {sourceUrl
+          ? <a href={sourceUrl} target="_blank" rel="noopener noreferrer">{doc.source_id}</a>
+          : doc.source_id} · Phiên bản: <strong>{doc.version}</strong></p>
         <p>Hiệu lực từ: {formatDate(utcStamp(doc.effective_at))} {formatTime(utcStamp(doc.effective_at))} · {doc.chunks.length} đoạn đã xử lý</p>
         {doc.provenance?.source_type && <div className="text-sm space-y-1">
           <p>Loại nguồn: {doc.provenance.source_type} · Phạm vi: {doc.provenance.scope} · Ngôn ngữ: {doc.provenance.language}</p>
@@ -56,7 +60,7 @@ function DocumentReview({ documentId, onClose, onEdit, onSaved }) {
           {doc.chunks.map(chunk => <article key={chunk.id} className="border rounded p-3 my-2">
             <strong>Đoạn #{chunk.id}{chunk.provenance?.page_start ? ` · trang PDF ${chunk.provenance.page_start}` : ''}</strong>
             <p className="whitespace-pre-wrap">{chunk.content}</p>
-            {chunk.provenance?.page_start && <a href={`${doc.source_url.split('#')[0]}#page=${chunk.provenance.page_start}`} target="_blank" rel="noreferrer">Mở trang gốc</a>}
+            {sourceUrl && chunk.provenance?.page_start && <a href={`${sourceUrl.split('#')[0]}#page=${chunk.provenance.page_start}`} target="_blank" rel="noopener noreferrer">Mở trang gốc</a>}
           </article>)}
         </details>
         <details>
@@ -129,11 +133,15 @@ export function DocumentsPage() {
       </form>
       {traceError && <p role="alert" className="admin-error">{traceError}</p>}
       {trace && <div className="mt-3"><p>{trace.sources.length} đoạn · {trace.latency_ms} ms · {trace.strategy}</p>
-        {trace.sources.map(source => <article className="border rounded p-3 my-2" key={source.id}>
-          <a href={source.url} target="_blank" rel="noreferrer">{source.title} · {source.id} · phiên bản {source.version}</a>
-          <p className="text-sm">Điểm: {Number(source.score).toFixed(4)}{source.provenance?.page_start ? ` · Trang PDF ${source.provenance.page_start}` : ''}</p>
-          <p className="whitespace-pre-wrap">{source.text}</p>
-        </article>)}
+        {trace.sources.map(source => {
+          const url = safeWebUrl(source.url);
+          const title = `${source.title} · ${source.id} · phiên bản ${source.version}`;
+          return <article className="border rounded p-3 my-2" key={source.id}>
+            {url ? <a href={url} target="_blank" rel="noopener noreferrer">{title}</a> : <span>{title}</span>}
+            <p className="text-sm">Điểm: {Number(source.score).toFixed(4)}{source.provenance?.page_start ? ` · Trang PDF ${source.provenance.page_start}` : ''}</p>
+            <p className="whitespace-pre-wrap">{source.text}</p>
+          </article>;
+        })}
       </div>}
     </details>
     <section className="admin-panel">

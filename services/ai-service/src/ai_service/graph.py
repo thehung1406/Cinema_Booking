@@ -8,7 +8,7 @@ from neo4j import GraphDatabase, Query
 from sqlmodel import select
 
 from .models import KnowledgeChunk, KnowledgeDocument, utcnow
-from .rag import folded, safe_source_url
+from .rag import folded, usable_source_url
 
 
 def cypher(name):
@@ -60,14 +60,16 @@ class KnowledgeGraph:
         with self.driver.session(database=self.database, default_access_mode="READ") as session:
             return session.run(self.revision_query, parameters).data()
 
-    def find(self, question, scope, release_ids):
+    def find(self, question, scope, eligible_sources):
+        release_ids = sorted({source["release_id"] for source in eligible_sources})
         phrase = f" {normalize_alias(question)} "
         scores = {}
         with self.driver.session(database=self.database, default_access_mode="READ") as session:
-            parameters = dict(release_ids=release_ids, phrase=phrase, scope=scope, near_aliases=[])
+            scope_parameters = dict(release_ids=release_ids, eligible_sources=eligible_sources, scope=scope)
+            parameters = scope_parameters | dict(phrase=phrase, near_aliases=[])
             matches = session.run(self.query, parameters).data()
             if not matches:
-                aliases = session.run(self.alias_query, release_ids=release_ids, scope=scope).value("alias")
+                aliases = session.run(self.alias_query, scope_parameters).value("alias")
                 if len(aliases) > 500:
                     raise ValueError("Knowledge graph returned too many aliases")
                 scores = near_aliases(phrase, aliases)
@@ -84,12 +86,16 @@ class KnowledgeGraph:
 def graph_evidence(db, graph, question, scope, limit=3):
     active = select(KnowledgeDocument).where(KnowledgeDocument.approved.is_(True),
                                              KnowledgeDocument.effective_at <= utcnow())
-    release_ids = {doc.provenance.get("graph_release_id", graph.release_id) for doc in db.exec(active).all()
-                   if doc.provenance.get("scope", "policy") == scope}
+    eligible_sources = [
+        dict(release_id=doc.provenance.get("graph_release_id", graph.release_id),
+             source_id=doc.source_id, version=doc.version, checksum=doc.provenance.get("checksum"))
+        for doc in db.exec(active).all()
+        if doc.provenance.get("scope", "policy") == scope and usable_source_url(doc.source_url)
+    ]
     db.rollback()
-    if not release_ids:
+    if not eligible_sources:
         return [], "no_match"
-    matches = graph.find(question, scope, sorted(release_ids))
+    matches = graph.find(question, scope, eligible_sources)
     if not matches:
         return [], "no_match"
     source_ids = {match["source_id"] for match in matches}
@@ -102,17 +108,20 @@ def graph_evidence(db, graph, question, scope, limit=3):
     for chunk, doc in rows:
         if doc.provenance.get("scope", "policy") != scope:
             continue
+        source_url = usable_source_url(doc.source_url)
+        if source_url is None:
+            continue
         key = (doc.provenance.get("graph_release_id", graph.release_id), doc.source_id,
                doc.version, doc.provenance.get("checksum"),
                chunk.provenance.get("block_index"), chunk.provenance.get("page_start"))
-        chunks[key].append((chunk, doc))
+        chunks[key].append((chunk, doc, source_url))
 
     evidence, groups, alias_concepts = [], defaultdict(set), defaultdict(set)
     pending_groups = set()
     for match in matches:
         key = tuple(match[field] for field in ("graph_release", "source_id", "version", "checksum", "block_index", "page"))
         excerpt = match["excerpt"]
-        for chunk, doc in chunks[key]:
+        for chunk, doc, url in chunks[key]:
             if not excerpt or excerpt not in normalize_excerpt(chunk.content):
                 continue
             group = (match["concept_id"], match["predicate"], match["qualifier"])
@@ -124,7 +133,6 @@ def graph_evidence(db, graph, question, scope, limit=3):
                 alias_concepts[alias].add(match["concept_id"])
             if match["alias_method"] == "near":
                 alias_concepts["near candidates"].add(match["concept_id"])
-            url = safe_source_url(doc.source_url)
             if match["page"]:
                 url = url.split("#", 1)[0] + f"#page={match['page']}"
             evidence.append(dict(

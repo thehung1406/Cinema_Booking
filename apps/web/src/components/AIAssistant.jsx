@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronDown, Film, History, MapPin, MessageCircle, Send, SlidersHorizontal, SquarePen, Ticket, X } from 'lucide-react';
 import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
+import { safeInternalUrl, safeWebUrl } from '../utils/webUrls';
 import api from '../config/api';
 import { getAccessToken, getCurrentUser, AUTH_SESSION_CHANGED_EVENT } from '../services/authStorage';
 import { bookingCommand, showtimeAtOrdinal } from '../services/chatBooking';
@@ -30,6 +31,7 @@ function readDraft(userId) {
 }
 
 function ShowtimeCard({ card, onNavigate, onBook }) {
+  const url = safeInternalUrl(card.url);
   return (
     <section className="assistant-showtime">
       <div className="assistant-showtime-info">
@@ -44,7 +46,7 @@ function ShowtimeCard({ card, onNavigate, onBook }) {
       </div>
       <div className="assistant-showtime-footer">
         <p><strong>{card.available_seats} ghế trống lúc tra cứu.</strong> Chưa giữ ghế hoặc xác nhận ghế liền nhau.</p>
-        <Link to={card.url} className="assistant-primary" onClick={onNavigate}>Chọn ghế <ArrowRight size={16} aria-hidden="true" /></Link>
+        {url && <Link to={url} className="assistant-primary" onClick={onNavigate}>Chọn ghế <ArrowRight size={16} aria-hidden="true" /></Link>}
         <button type="button" className="assistant-direct-link" onClick={() => onBook(card)}>Đặt trong chat</button>
       </div>
     </section>
@@ -56,7 +58,11 @@ function AssistantMessage({ message, onNavigate, onBook }) {
   const cards = message.cards || [];
   const booking = message.booking;
   const documents = (message.sources || []).filter(source => source.kind === 'document');
-  const links = (message.links || []).filter(link => !cards.some(card => card.url === link.url));
+  const cardUrls = new Set(cards.map(card => safeInternalUrl(card.url)).filter(Boolean));
+  const links = (message.links || []).flatMap(link => {
+    const url = safeInternalUrl(link.url);
+    return url && !cardUrls.has(url) ? [{ ...link, url }] : [];
+  });
   const segments = message.answer?.split(/(\[doc:[^\]\r\n]+\])/g) || [];
   const documentsByReference = new Map(documents.map(source => [`[${source.id}]`, source]));
   const citedDocuments = segments.map(segment => documentsByReference.get(segment)).filter(Boolean);
@@ -64,7 +70,7 @@ function AssistantMessage({ message, onNavigate, onBook }) {
   const citationNumbers = new Map();
   for (const source of citedDocuments.length ? citedDocuments : documents) {
     const key = JSON.stringify([source.source_id || source.title, source.version, source.url, source.provenance?.page_start]);
-    if (!groups.has(key)) groups.set(key, { source, number: groups.size + 1, excerpts: new Set() });
+    if (!groups.has(key)) groups.set(key, { source, url: safeWebUrl(source.url), number: groups.size + 1, excerpts: new Set() });
     const group = groups.get(key);
     citationNumbers.set(`[${source.id}]`, group.number);
     if (source.text) group.excerpts.add(source.text);
@@ -104,7 +110,7 @@ function AssistantMessage({ message, onNavigate, onBook }) {
         <details className="assistant-sources" ref={sourcesPanel}>
           <summary><BookOpen size={17} aria-hidden="true" /> <span>Nguồn tham chiếu ({groups.size})</span><ChevronDown size={16} aria-hidden="true" /></summary>
           <ol>
-            {Array.from(groups.values(), ({ source, number, excerpts }) => (
+            {Array.from(groups.values(), ({ source, url, number, excerpts }) => (
               <li key={source.id}>
                 <span className="assistant-source-number" aria-hidden="true">{number}</span>
                 <div className="assistant-source-body">
@@ -114,10 +120,10 @@ function AssistantMessage({ message, onNavigate, onBook }) {
                     <summary>Xem trích đoạn</summary>
                     {Array.from(excerpts, excerpt => <p key={excerpt}>{excerpt}</p>)}
                   </details>}
-                  <a href={source.url} target="_blank" rel="noreferrer">
+                  {url && <a href={url} target="_blank" rel="noopener noreferrer">
                     Mở nguồn{source.provenance?.page_start ? ` · trang PDF ${source.provenance.page_start}` : ''}
                     <ArrowUpRight size={14} aria-hidden="true" />
-                  </a>
+                  </a>}
                 </div>
               </li>
             ))}

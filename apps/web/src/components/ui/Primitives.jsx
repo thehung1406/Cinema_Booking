@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, Film, Loader2 } from "lucide-react";
+import { safeWebUrl } from "../../utils/webUrls";
 
 export function Button({
   to,
@@ -103,7 +104,7 @@ export function PageState({
 export function Poster({ src, title, className = "", ...props }) {
   return (
     <img
-      src={src || "/poster-placeholder.svg"}
+      src={safeWebUrl(src) || "/poster-placeholder.svg"}
       alt={title || "Poster phim"}
       className={`poster ${className}`}
       onError={(e) => {

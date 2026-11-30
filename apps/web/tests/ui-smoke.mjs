@@ -34,6 +34,7 @@ await context.addInitScript(
 );
 const date = localDateInput(new Date(Date.now() + 86400000));
 const mediaOrigin = "https://media.example.test";
+const trailerEmbed = "https://www.youtube.com/embed/abcdefghijk";
 const films = [
   {
     id: 1,
@@ -50,12 +51,13 @@ const films = [
     description:
       "Nội dung kiểm thử bố cục. Đây là dữ liệu riêng trong bài kiểm tra trình duyệt.",
     formats: ["2D"],
-    trailer: `${mediaOrigin}/trailer`,
+    trailer: "https://www.youtube.com/watch?v=abcdefghijk",
   },
   {
     id: 2,
     title: "Phim kiểm thử thứ hai",
     image: `${mediaOrigin}/poster.svg`,
+    trailer: `${mediaOrigin}/trailer`,
     duration: "100 phút",
     genre: "Hài",
     release_date: "2025-01-01",
@@ -64,7 +66,7 @@ const films = [
   {
     id: 3,
     title: "Phim sắp chiếu kiểm thử",
-    image: null,
+    image: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
     release_date: "2099-01-01",
   },
 ];
@@ -282,7 +284,7 @@ await context.route("**/*", async (route) => {
     body: status === 204 ? "" : JSON.stringify(body),
   });
 });
-await context.route(`${mediaOrigin}/trailer`, route => route.fulfill({
+await context.route("https://www.youtube.com/**", route => route.fulfill({
   contentType: "text/html",
   body: "<!doctype html><h1>Trailer fixture</h1>",
 }));
@@ -438,6 +440,11 @@ try {
     await layout("detail-" + width, true);
     await page.getByRole("button", { name: "Xem trailer" }).click();
     await page.getByRole("dialog").waitFor();
+    const trailer = page.locator("iframe");
+    assert.equal(await trailer.getAttribute("src"), trailerEmbed);
+    assert.equal(await trailer.getAttribute("sandbox"), "allow-scripts allow-same-origin");
+    assert.equal(await trailer.getAttribute("referrerpolicy"), "strict-origin-when-cross-origin");
+    assert.equal(await trailer.getAttribute("allowfullscreen"), "");
     await page.frameLocator("iframe").getByRole("heading", { name: "Trailer fixture" }).waitFor();
     await page.keyboard.press("Escape");
     assert.equal(
@@ -445,6 +452,14 @@ try {
       0,
       "Trailer closes by keyboard",
     );
+    await open("/movie/2", films[1].title);
+    assert.equal(await page.getByRole("button", { name: "Xem trailer" }).count(), 0);
+    assert.equal(await page.locator("iframe").count(), 0);
+    if (width === 375) {
+      await open("/movie/3", films[2].title);
+      assert.equal(await page.getByRole("img", { name: films[2].title }).getAttribute("src"),
+        "/poster-placeholder.svg");
+    }
     await open("/ticket-booking?filmId=1", "Chọn lịch chiếu");
     await page.getByLabel("2. Chọn rạp").selectOption("1");
     assert.equal(await page.getByLabel("3. Chọn ngày").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(16, 17, 23)", "Enabled date uses its normal surface");

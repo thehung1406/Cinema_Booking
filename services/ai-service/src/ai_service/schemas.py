@@ -1,8 +1,8 @@
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 class ToolContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -162,7 +162,7 @@ class DocumentWrite(AdminInput):
     source_id: str = Field(min_length=1, max_length=100)
     title: str = Field(min_length=1, max_length=200)
     version: str = Field(min_length=1, max_length=50)
-    source_url: str = Field(min_length=1, max_length=500)
+    source_url: Annotated[str, StringConstraints(strip_whitespace=False)] = Field(min_length=1, max_length=500)
     effective_at: datetime
     content: str = Field(default="", max_length=2000000)
     provenance: KnowledgeProvenance = Field(default_factory=KnowledgeProvenance)

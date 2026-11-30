@@ -37,6 +37,8 @@ const doc = { id: 8, source_id: 'ui-book', title: 'Sách kiểm thử riêng', v
   effective_at: stamp, updated_at: stamp, approved: false,
   provenance: { source_type: 'pdf', scope: 'film_education', author: 'UI fixture author', license: 'test fixture only', checksum: 'a'.repeat(64), language: 'vi' },
   chunks: [{ id: 9, content: 'Nội dung kiểm thử PDF.', provenance: { page_start: 7 } }] };
+const legacySource = { id: 'doc:11', kind: 'document', source_id: 'legacy-book', title: 'Nguồn đã lưu',
+  version: '1', text: 'Nội dung nguồn đã lưu.', url: 'data:,fixture' };
 const draft = { id: '22222222-2222-4222-8222-222222222222', title: doc.title, version: '2', published_at: null,
   document: { blocks: [{ text: 'Nội dung phiên bản PDF mới.' }] } };
 await page.route('**/*', async route => {
@@ -80,7 +82,11 @@ await page.route('**/*', async route => {
   else if (path === '/ai/conversations/'+savedChat.id) {
     const older = new URL(req.url()).searchParams.has('before_id');
     body = { ...savedChat, context: { city: 'Hà Nội' }, next_before_id: older ? null : 2, messages: [
-      { id: older ? 1 : 2, role: 'assistant', content: older ? 'Tin nhắn đầu tiên.' : 'Tin nhắn đã lưu.', metadata: {} },
+      { id: older ? 1 : 2, role: 'assistant', content: older ? 'Tin nhắn đầu tiên.' : 'Tin nhắn đã lưu.',
+        metadata: older ? {} : {
+          links: [{ title: 'Liên kết ngoài', url: 'https://example.test/external' }],
+          sources: [legacySource],
+        } },
     ] };
   }
   else if (path === '/films') body = [{ id: 1, title: 'Phim cũ' }, { id: 2, title: 'Phim mới' }];
@@ -94,7 +100,10 @@ await page.route('**/*', async route => {
     publications.push(req.postDataJSON()); body = { ...doc, version: '2' };
   }
   else if (path === '/admin/cinema-operations') body = { items: [] };
-  else if (path === '/admin/knowledge/search') body = { strategy: 'bm25', latency_ms: 12, sources: [{ id: 'doc:9', title: doc.title, version: '1', url: doc.source_url+'#page=7', score: 1.25, text: doc.chunks[0].content, provenance: { page_start: 7 } }] };
+  else if (path === '/admin/knowledge/search') body = { strategy: 'bm25', latency_ms: 12, sources: [
+    { id: 'doc:9', title: doc.title, version: '1', url: doc.source_url+'#page=7', score: 1.25, text: doc.chunks[0].content, provenance: { page_start: 7 } },
+    { ...legacySource, score: 0.7 },
+  ] };
   await route.fulfill({ status, json: body });
 });
 try {
@@ -251,6 +260,13 @@ try {
   const savedButton = page.getByRole('button', { name: /^Hội thoại đã lưu/ });
   await savedButton.click();
   await page.getByText('Tin nhắn đã lưu.', { exact: true }).waitFor();
+  assert.equal(await log.getByRole('link', { name: 'Liên kết ngoài' }).count(), 0);
+  const legacySources = page.locator('.assistant-sources').filter({ hasText: legacySource.title });
+  await legacySources.locator('summary').first().click();
+  await legacySources.getByRole('heading', { name: legacySource.title }).waitFor();
+  assert.equal(await legacySources.getByRole('link').count(), 0);
+  await legacySources.getByText('Xem trích đoạn', { exact: true }).click();
+  await legacySources.getByText(legacySource.text, { exact: true }).waitFor();
   await filters.click();
   await page.getByRole('button', { name: 'Xóa bộ lọc', exact: true }).waitFor({ timeout: 5000 });
   await page.getByRole('button', { name: 'Tải tin nhắn cũ hơn', exact: true }).click();
@@ -267,7 +283,14 @@ try {
   await page.getByRole('button', { name: 'Xem nguồn tìm được' }).click();
   await page.getByText('Nội dung kiểm thử PDF.', { exact: true }).waitFor();
   assert.ok((await page.locator('body').innerText()).includes('Trang PDF 7'));
+  const legacyTrace = page.locator('article').filter({ hasText: legacySource.text });
+  await legacyTrace.getByText(legacySource.text, { exact: true }).waitFor();
+  assert.equal(await legacyTrace.getByRole('link').count(), 0);
   await page.getByRole('button', { name: 'Xem / duyệt' }).click();
+  const review = page.getByRole('dialog');
+  assert.equal(await review.getByRole('link', { name: doc.source_id }).getAttribute('href'), doc.source_url);
+  await review.getByText('Xem từng đoạn và trang nguồn', { exact: true }).click();
+  assert.equal(await review.getByRole('link', { name: 'Mở trang gốc' }).getAttribute('href'), doc.source_url+'#page=7');
   await page.getByText('Phiên bản và lịch sử công bố', { exact: true }).click();
   await page.getByRole('button', { name: '2 · Bản nháp' }).click();
   await page.getByText('Nội dung phiên bản PDF mới.', { exact: true }).waitFor();

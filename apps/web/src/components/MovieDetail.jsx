@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import { Clock, Play, Ticket, X } from "lucide-react";
 import useFilms from "../hooks/useFilms";
 import { formatDate } from "../utils/formatters";
+import { safeTrailerUrl } from "../utils/webUrls";
 import { Button, PageState, Poster } from "./ui/Primitives";
 import FilmReviews from "./FilmReviews";
 
@@ -11,10 +12,11 @@ export default function MovieDetail() {
   const { data: movie, loading, error, retry } = useFilms(id);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const dialog = useRef(null);
+  const trailerUrl = safeTrailerUrl(movie?.trailer);
   useEffect(() => {
-    if (trailerOpen) dialog.current?.showModal();
+    if (trailerOpen && trailerUrl) dialog.current?.showModal();
     else dialog.current?.close();
-  }, [trailerOpen]);
+  }, [trailerOpen, trailerUrl]);
   useEffect(() => {
     setTrailerOpen(false);
   }, [id]);
@@ -77,7 +79,7 @@ export default function MovieDetail() {
                 <Ticket size={18} />
                 Đặt vé ngay
               </Button>
-              {movie.trailer && (
+              {trailerUrl && (
                 <button
                   className="btn btn-secondary"
                   onClick={() => setTrailerOpen(true)}
@@ -129,10 +131,12 @@ export default function MovieDetail() {
             <X />
           </button>
         </div>
-        {trailerOpen && (
+        {trailerOpen && trailerUrl && (
           <iframe
             className="w-full aspect-video"
-            src={movie.trailer}
+            src={trailerUrl}
+            sandbox="allow-scripts allow-same-origin"
+            referrerPolicy="strict-origin-when-cross-origin"
             title={`Trailer ${movie.title}`}
             allow="autoplay; encrypted-media; picture-in-picture"
             allowFullScreen

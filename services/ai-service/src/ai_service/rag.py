@@ -8,6 +8,7 @@ from collections import Counter
 from types import SimpleNamespace
 from sqlalchemy import delete
 from sqlmodel import select
+from cinema_platform.web_urls import validate_web_url
 from .models import KnowledgeDocument, KnowledgeChunk
 from .models import utcnow
 
@@ -41,12 +42,15 @@ def embed(text):
     return [v/norm for v in vector]
 
 
-def safe_source_url(url):
-    from urllib.parse import urlsplit
-    parsed = urlsplit(url)
-    if (url.startswith("/") and not url.startswith("//") and "\\" not in url) or (parsed.scheme == "https" and parsed.netloc and not parsed.username):
-        return url
-    raise ValueError("Source URL must be an internal path or HTTPS URL")
+def safe_source_url(url: str) -> str:
+    return validate_web_url(url)
+
+
+def usable_source_url(url: str) -> str | None:
+    try:
+        return safe_source_url(url)
+    except ValueError:
+        return None
 
 
 def chunk_segments(paragraph, size=1200, overlap=0):
@@ -90,9 +94,22 @@ def retrieve(db, question, limit=3, *, strategy="lexical", scope=None, embedding
     rows = db.exec(select(KnowledgeChunk, KnowledgeDocument).join(KnowledgeDocument).where(
         KnowledgeDocument.approved == True, KnowledgeDocument.effective_at <= utcnow(),
         KnowledgeChunk.embedding_version == EMBEDDING_VERSION)).all()
-    rows = [(SimpleNamespace(id=chunk.id, content=chunk.content, embedding=chunk.embedding, provenance=chunk.provenance),
-             SimpleNamespace(id=doc.id, source_id=doc.source_id, title=doc.title, source_url=doc.source_url, version=doc.version, provenance=doc.provenance))
-            for chunk, doc in rows if not scope or doc.provenance.get("scope", "policy") == scope]
+    candidates = []
+    source_urls = {}
+    for chunk, doc in rows:
+        if scope and doc.provenance.get("scope", "policy") != scope:
+            continue
+        if doc.id not in source_urls:
+            source_urls[doc.id] = usable_source_url(doc.source_url)
+        source_url = source_urls[doc.id]
+        if source_url is None:
+            continue
+        candidates.append((
+            SimpleNamespace(id=chunk.id, content=chunk.content, embedding=chunk.embedding, provenance=chunk.provenance),
+            SimpleNamespace(id=doc.id, source_id=doc.source_id, title=doc.title, source_url=source_url,
+                            version=doc.version, provenance=doc.provenance),
+        ))
+    rows = candidates
     db.rollback()  # Primitive snapshots only; release the pool connection before remote inference.
     if strategy not in {"lexical", "bm25", "dense", "hybrid", "rerank"}:
         raise ValueError("Unsupported retrieval strategy")
@@ -130,8 +147,7 @@ def retrieve(db, question, limit=3, *, strategy="lexical", scope=None, embedding
     result = []
     for score, chunk, doc in ranked[:limit]:
         page = chunk.provenance.get("page_start")
-        source_url = safe_source_url(doc.source_url)
-        url = source_url.split("#")[0] + f"#page={page}" if page else source_url
+        url = doc.source_url.split("#", 1)[0] + f"#page={page}" if page else doc.source_url
         result.append(dict(id=f"doc:{chunk.id}", title=doc.title, text=chunk.content,
             url=url, version=doc.version, kind="document", score=score,
             provenance=doc.provenance | chunk.provenance, document_id=doc.id, source_id=doc.source_id))

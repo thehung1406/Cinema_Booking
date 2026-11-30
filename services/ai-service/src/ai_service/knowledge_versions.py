@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from neo4j.exceptions import DriverError, Neo4jError
 from sqlmodel import select
 
-from .documents import archive_current, get, pin_graph_release, require_new_version, utc
+from .documents import archive_current, get, pin_graph_release, require_new_version, require_publishable_source_url, utc
 from .graph import normalize_excerpt
 from .models import KnowledgeDocument, KnowledgeRevision, utcnow
 from .rag import chunk_segments, upsert_document
@@ -92,6 +92,7 @@ def publish(db, document_id, revision_id, body, user_id, graph):
     check_timestamp(current, body.expected_updated_at)
     default_graph_release = graph.release_id if graph is not None else ""
     payload = revision.payload | {
+        "source_url": require_publishable_source_url(revision.payload.get("source_url")),
         "provenance": pin_graph_release(revision.payload["provenance"], default_graph_release),
     }
     effective_at = datetime.fromisoformat(payload["effective_at"])

@@ -53,6 +53,50 @@ def test_invalid_internal_caller_env_keeps_ai_available(monkeypatch, bad_map):
         assert client.get("/internal/v1/migration/state", headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("source_url", ["javascript:", "data:,fixture", "http://example.test/book.pdf"])
+def test_knowledge_admin_rejects_invalid_urls_on_write_and_stage(ai_store, ai_settings, source_url):
+    client, _ = client_for(ai_store, ai_settings, permissions=["knowledge.manage"])
+    body = {"source_id": "policy", "title": "Policy", "version": "1", "source_url": "/ticket-booking",
+            "effective_at": (utcnow() - timedelta(days=1)).isoformat(), "content": "Policy text."}
+    with client:
+        invalid = client.post("/admin/documents", headers=HEADERS, json=body | {"source_url": source_url})
+        assert invalid.status_code == 422
+        assert invalid.json()["detail"][0]["loc"] == ["body", "source_url"]
+        current = client.post("/admin/documents", headers=HEADERS, json=body).json()
+        document = body | {"expected_updated_at": current["updated_at"], "version": "2", "source_url": source_url}
+        invalid_draft = client.post(f"/admin/documents/{current['id']}/revisions", headers=HEADERS,
+                                    json={"document": document})
+        assert invalid_draft.status_code == 422
+        assert invalid_draft.json()["detail"][0]["loc"] == ["body", "document", "source_url"]
+
+
+def test_knowledge_admin_rejects_invalid_stored_url_on_approval_and_publication(ai_store, ai_settings):
+    from ai_service.models import KnowledgeDocument, KnowledgeRevision
+
+    client, _ = client_for(ai_store, ai_settings, permissions=["knowledge.manage"])
+    body = {"source_id": "legacy", "title": "Policy", "version": "1", "source_url": "/ticket-booking",
+            "effective_at": (utcnow() - timedelta(days=1)).isoformat(), "content": "Policy text."}
+    with client:
+        current = client.post("/admin/documents", headers=HEADERS, json=body).json()
+        stamp = {"expected_updated_at": current["updated_at"]}
+        route = f"/admin/documents/{current['id']}"
+        draft = client.post(f"{route}/revisions", headers=HEADERS,
+                            json={"document": body | stamp | {"version": "2"}}).json()
+        with Session(ai_store) as db:
+            document = db.get(KnowledgeDocument, current["id"])
+            revision = db.get(KnowledgeRevision, UUID(draft["id"]))
+            document.source_url = "javascript:"
+            revision.payload = revision.payload | {"source_url": "javascript:"}
+            db.commit()
+        assert client.put(f"{route}/approval", headers=HEADERS,
+                          json=stamp | {"version": "1", "approved": True}).status_code == 422
+        assert client.put(f"{route}/revisions/{draft['id']}/publication", headers=HEADERS,
+                          json=stamp).status_code == 422
+        unchanged = client.get(route, headers=HEADERS).json()
+        assert unchanged["version"] == "1"
+        assert unchanged["approved"] is False
+
+
 @pytest.mark.parametrize(("message", "scheduled"), [
     ("Hôm nay có những phim gì", True),
     ("Phim nào có suất chiếu hôm nay?", True),

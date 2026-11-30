@@ -130,8 +130,14 @@ def replay(client, documents, update, generation_settings=None):
         assert {source["source_id"] for source in case["response"]["sources"] if source["id"] in cited_ids} == expected, case
         case["model_trace"] = generation_trace
         case["cypher"] = cypher("retrieve.cypher")
+        eligible_sources = [
+            dict(release_id=doc["provenance"].get("graph_release_id", generation_settings.graph_release_id),
+                 source_id=doc["source_id"], version=doc["version"], checksum=doc["provenance"].get("checksum"))
+            for doc in approved.values() if doc["provenance"].get("scope") == "film_education"
+        ]
         case["cypher_parameters"] = [{
-            "release_ids": [generation_settings.graph_release_id],
+            "release_ids": sorted({source["release_id"] for source in eligible_sources}),
+            "eligible_sources": eligible_sources,
             "scope": "film_education",
             "phrase": f" {normalize_alias(part)} ",
             "near_aliases": [],

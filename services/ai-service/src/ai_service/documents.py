@@ -5,7 +5,7 @@ from sqlalchemy import delete, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from .models import KnowledgeDocument, KnowledgeChunk, KnowledgeRevision, utcnow
-from .rag import upsert_document, EMBEDDING_VERSION
+from .rag import safe_source_url, upsert_document, EMBEDDING_VERSION
 
 def get(db, model, key, *, lock=False):
     stmt = select(model).where(model.id == key)
@@ -127,10 +127,19 @@ def document_write(db, body, default_graph_release=""):
     return doc
 
 
+def require_publishable_source_url(value: str) -> str:
+    try:
+        return safe_source_url(value)
+    except ValueError as exc:
+        raise HTTPException(422, "Đường dẫn nguồn phải dùng HTTPS hoặc là đường dẫn nội bộ hợp lệ") from exc
+
+
 def document_approve(db, document_id, body, default_graph_release=""):
     doc = get(db, KnowledgeDocument, document_id, lock=True)
     if doc.version != body.version or utc(doc.updated_at) != utc(body.expected_updated_at):
         raise HTTPException(409, "Phiên bản tài liệu đã thay đổi; cần xem và duyệt lại")
+    if body.approved:
+        doc.source_url = require_publishable_source_url(doc.source_url)
     chunks = db.exec(select(KnowledgeChunk).where(KnowledgeChunk.document_id == doc.id)).all()
     if body.approved and (not chunks or any(c.embedding_version != EMBEDDING_VERSION or not c.embedding for c in chunks)):
         raise HTTPException(409, "Tài liệu chưa xử lý xong")

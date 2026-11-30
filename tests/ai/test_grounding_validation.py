@@ -35,8 +35,10 @@ def test_graph_only_excerpt_in_a_later_chunk_keeps_its_first_sentence():
     class Graph:
         release_id = "release"
 
-        def find(self, question, scope, releases):
-            assert releases == ["release"]
+        def find(self, question, scope, eligible_sources):
+            assert eligible_sources == [
+                dict(release_id="release", source_id="book", version="1", checksum="checksum"),
+            ]
             return [dict(graph_release="release", source_id="book", version="1", checksum="checksum",
                          block_index=0, page=5, excerpt=excerpt, concept_id="pan", predicate="definition",
                          qualifier="", status="verified", value="horizontal rotation", matched_aliases=["lia may"],
