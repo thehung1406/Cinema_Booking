@@ -80,11 +80,66 @@ def test_missing_year_abstains_before_model_call(monkeypatch):
     assert trace['grounding_validation']['model_called'] is False
 
 
-def test_missing_scene_context_gets_a_focused_followup_without_evidence(monkeypatch):
+@pytest.mark.parametrize("question,scope", [
+    ("Tôi nên chọn góc máy nào cho cảnh này?", "film_education"),  # Development Q23
+    ("Ghế đó của tôi chưa?", "policy"),  # Development Q24
+])
+def test_grounded_reply_uses_model_clarification(question, scope, monkeypatch):
+    follow_up = "Bạn có thể nói rõ tình huống đang hỏi không?"
+    source = dict(id="doc:1", text="Tài liệu nêu các lựa chọn chung.", provenance={"scope": scope})
+
+    def clarify(settings, schema, instructions, payload, **options):
+        assert payload["question"] == question
+        return GroundedAnswer(decision="clarify", clarification=follow_up, sentences=[])
+
+    monkeypatch.setattr(llm, "structured", clarify)
+    trace = {}
+    reply = llm.grounded_reply(None, question, [source], trace=trace)
+    assert reply == llm.KnowledgeReply("needs_clarification", follow_up)
+    assert trace["grounding_validation"]["model_called"] is True
+
     monkeypatch.setattr(llm, "structured", lambda *a, **k: pytest.fail("Should not call the model"))
-    reply = llm.grounded_reply(None, "Tôi nên chọn góc máy nào cho cảnh này?", [])
-    assert reply.status == "needs_clarification"
-    assert "cảm giác" in reply.text
+    trace = {}
+    reply = llm.grounded_reply(None, question, [], trace=trace)
+    assert reply == llm.KnowledgeReply("no_evidence")
+    assert trace["grounding_validation"]["model_called"] is False
+
+
+@pytest.mark.parametrize("question,expected_questions", [
+    (
+        "Trong cinematography, người phụ trách hình ảnh quản lý các ê-kíp kỹ thuật nào theo sách, "
+        "và bản tóm tắt nêu hai phương tiện ghi hình nào?",  # Development Q02
+        [
+            "Trong cinematography, người phụ trách hình ảnh quản lý các ê-kíp kỹ thuật nào theo sách?",
+            "bản tóm tắt nêu hai phương tiện ghi hình nào?",
+        ],
+    ),
+    (
+        "Does the Vietnamese cinematography summary mention both film and digital capture?",  # Development Q12
+        ["Does the Vietnamese cinematography summary mention both film and digital capture?"],
+    ),
+])
+def test_grounded_reply_passes_original_question_parts(question, expected_questions, monkeypatch):
+    sources = [
+        dict(id="book", title="Film book", text="Cinematographers supervise camera, lighting, and electrical crews.",
+             provenance={"scope": "film_education"}),
+        dict(id="summary", title="Bản tóm tắt điện ảnh", text="Hình ảnh được ghi bằng phim hoặc kỹ thuật số.",
+             provenance={"scope": "film_education"}),
+    ]
+    answers = {"book": "Họ quản lý đội máy quay, ánh sáng và điện.", "summary": "Ghi bằng phim hoặc kỹ thuật số."}
+    sent_questions = []
+
+    def answer(settings, schema, instructions, payload, **options):
+        sent_questions.append(payload["question"])
+        span, = payload["evidence"]
+        return GroundedAnswer(decision="answer", clarification="", sentences=[
+            dict(text=answers[span["id"].split(":")[0]], source_id=span["id"]),
+        ])
+
+    monkeypatch.setattr(llm, "structured", answer)
+    reply = llm.grounded_reply(None, question, sources)
+    assert reply.status == "ok"
+    assert sent_questions == expected_questions
 
 
 def test_question_echo_is_rejected_even_if_its_citation_exists(monkeypatch):

@@ -336,7 +336,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     previous_context = ToolContext.model_validate(previous.get("context", {}))
     submitted = request.context.model_dump(mode="json", exclude_unset=True)
     values = previous.get("context", {}) | submitted
-    from .grounding import clarification_needed, covers_specifics, explicit_questions
+    from .grounding import covers_specifics, explicit_questions
     message_text = folded(request.message)
     deterministic = detect_intent(request.message)
     personal_lookup = deterministic == "get_my_booking"
@@ -350,7 +350,6 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     pending_ordinal = None if explicit_showtime else previous.get("pending_ordinal")
     pending_tool = previous.get("pending_tool")
     listing = deterministic in {"get_showing_films", "get_upcoming_films"}
-    clarification = clarification_needed(request.message) if deterministic == "knowledge" else None
     if listing:
         # A list request starts a new film lookup even when the UI echoes a selected film or an old date.
         selected_date = request.context.show_date if request.context.show_date != previous_context.show_date else None
@@ -364,7 +363,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         "cach ", "chinh sach", "huong dan", "hoan tien", "doi ve", "huy ve", "thanh toan",
         "giu ghe bao lau", "la gi", *VENUE_HOURS_TERMS,
     ))
-    explicit_knowledge = explicit_knowledge or clarification or is_film_education(message_text) or (
+    explicit_knowledge = explicit_knowledge or is_film_education(message_text) or (
         deterministic == "knowledge" and bool(BOOKING_REQUEST.search(message_text))
     )
     refining_recommendation = (
@@ -405,7 +404,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         proposed_intent, planner_mode = "react_lookup", "react_lookup"
     elif agent_context_ready:
         proposed_intent, planner_mode = "get_showtimes", "react_fallback"
-    elif deterministic == "out_of_scope" or listing or clarification or personal_lookup or explicit_recommendation:
+    elif deterministic == "out_of_scope" or listing or personal_lookup or explicit_recommendation:
         proposed_intent = deterministic
     elif config.llm_provider == "openai" and deterministic == "knowledge" and explicit_knowledge:
         proposed_intent = "knowledge"
@@ -574,9 +573,6 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 answer, status = empty, "no_results"
         except Exception:
             answer, status = "Mình chưa tra cứu được danh sách phim lúc này. Bạn có thể xem trang Phim hoặc thử lại sau.", "tool_unavailable"
-    elif intent == "knowledge" and clarification:
-        graph_state = "disabled"
-        answer, status = clarification, "needs_clarification"
     elif intent == "knowledge":
         split = config.llm_provider != "disabled"
         retrieval_failed = False
