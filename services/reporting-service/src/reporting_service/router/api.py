@@ -37,9 +37,16 @@ class Filters(BaseModel):
 
 def create_router(app, engine, cfg):
     router = APIRouter()
+    report_engine = engine.execution_options(
+        isolation_level="REPEATABLE READ", postgresql_readonly=True
+    )
 
     def session():
         with Session(engine) as db:
+            yield db
+
+    def report_session():
+        with Session(report_engine) as db:
             yield db
 
     async def authorized(request: Request):
@@ -68,11 +75,11 @@ def create_router(app, engine, cfg):
         )
 
     @router.get("/admin/reports", dependencies=[Depends(authorized)])
-    def report(filters: Filters = Query(), db=Depends(session)):
+    def report(filters: Filters = Query(), db=Depends(report_session)):
         return reports.report(db, filters, cfg.stale_seconds)
 
     @router.get("/admin/reports.csv", dependencies=[Depends(authorized)])
-    def export(filters: Filters = Query(), db=Depends(session)):
+    def export(filters: Filters = Query(), db=Depends(report_session)):
         data = reports.report(db, filters, cfg.stale_seconds)
         out = io.StringIO(newline="")
         writer = csv.writer(out)

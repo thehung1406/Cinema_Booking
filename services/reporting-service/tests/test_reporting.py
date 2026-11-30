@@ -7,8 +7,9 @@ import httpx, pika, pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text, event
+from sqlalchemy import create_engine, select, text, event
 from sqlalchemy.orm import Session
+from psycopg2.extensions import cursor
 from cinema_platform.reporting import (
     Fact,
     materialize,
@@ -477,6 +478,269 @@ def test_report_api_auth_csv_and_stale_watermarks_without_source_http(reporting_
         csv = api.get(path.replace("/reports?", "/reports.csv?"), headers=headers)
         assert csv.status_code == 200 and "'=Safe film" in csv.text
         assert api.get("/health/ready").status_code == 200
+
+
+def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkeypatch):
+    import reporting_service.reports as reports
+
+    stamp = datetime(2026, 11, 4, tzinfo=timezone.utc)
+    monkeypatch.setattr(reports, "now", lambda: stamp)
+    with Session(reporting_store) as db:
+        generations = seed(db)
+
+        def put(source, kind, key, payload, *, version=1, deleted=False):
+            apply(
+                db,
+                Fact(
+                    source=source,
+                    generation=generations[source],
+                    kind=kind,
+                    key=str(key),
+                    version=version,
+                    changed_at=stamp,
+                    deleted=deleted,
+                    payload=payload,
+                ),
+            )
+
+        original = {
+            kind: db.get(Projection, (source, kind, str(key))).fact["payload"]
+            for source, kind, key in [
+                ("booking", "config", "10:1"),
+                ("booking", "booking", 1),
+                ("payment", "payment", 1),
+                ("review", "review", 1),
+            ]
+        }
+        # The first sale uses the matching historical config. Its current gate
+        # points to a different theater and contributes no seats to this report.
+        put(
+            "booking",
+            "config",
+            "10:2",
+            {**original["config"], "sales_version": 2, "theater_id": 9},
+            version=2,
+        )
+        for show, film, theater, day, status, deleted in [
+            (20, 1, 2, 3, "COMPLETED", False),
+            (30, 2, 2, 2, "ACTIVE", False),
+            (40, 1, 9, 2, "ACTIVE", False),
+            (50, 1, 2, 1, "ACTIVE", False),
+            (60, 1, 2, 4, "ACTIVE", False),
+            (70, 1, 2, 2, "CANCELLED", False),
+            (80, 1, 2, 2, "ACTIVE", True),
+        ]:
+            payload = dict(
+                showtime_id=show,
+                sales_version=1,
+                film_id=film,
+                theater_id=theater,
+                show_date=f"2026-11-{day:02d}",
+                status=status,
+                active_seat_ids=[1, 2],
+            )
+            put(
+                "booking",
+                "config",
+                f"{show}:1",
+                {} if deleted else payload,
+                deleted=deleted,
+            )
+            put("booking", "gate", show, dict(showtime_id=show, sales_version=1))
+            put("booking", "booked_seats", show, dict(showtime_id=show, seat_ids=[1]))
+            put(
+                "booking",
+                "booking",
+                show,
+                (
+                    {}
+                    if show == 20
+                    else {
+                        **original["booking"],
+                        "id": show,
+                        "showtime_id": show,
+                        "accepted_payment_id": show,
+                    }
+                ),
+                deleted=show == 20,
+            )
+            put(
+                "payment",
+                "payment",
+                show,
+                {**original["payment"], "id": show, "booking_id": show},
+            )
+
+        for booking_id, mismatch in [
+            (90, {"booking_id": 1}),
+            (91, {"checkout_version": 2}),
+            (92, {"currency": "USD"}),
+            (93, {"amount": "184999.00"}),
+            (94, None),
+        ]:
+            put(
+                "booking",
+                "booking",
+                booking_id,
+                {
+                    **original["booking"],
+                    "id": booking_id,
+                    "showtime_id": 20,
+                    "accepted_payment_id": booking_id,
+                },
+            )
+            put(
+                "payment",
+                "payment",
+                booking_id,
+                (
+                    {}
+                    if mismatch is None
+                    else {
+                        **original["payment"],
+                        "id": booking_id,
+                        "booking_id": booking_id,
+                        **mismatch,
+                    }
+                ),
+                deleted=mismatch is None,
+            )
+
+        put("review", "review", 4, {**original["review"], "id": 4, "film_id": 3})
+        put("review", "review", 5, {}, deleted=True)
+        for state in db.scalars(select(SourceState)):
+            state.verified_at = stamp
+        db.commit()
+
+    fact_rows = []
+
+    class CountingCursor(cursor):
+        def execute(self, statement, parameters=None):
+            self.fact_query = "report_facts" in statement.lower()
+            if self.fact_query:
+                self.row_index = len(fact_rows)
+                fact_rows.append(0)
+            return super().execute(statement, parameters)
+
+        def count(self, size):
+            if self.fact_query:
+                fact_rows[self.row_index] += size
+
+        def fetchone(self):
+            row = super().fetchone()
+            self.count(int(row is not None))
+            return row
+
+        def fetchmany(self, *args):
+            rows = super().fetchmany(*args)
+            self.count(len(rows))
+            return rows
+
+        def fetchall(self):
+            rows = super().fetchall()
+            self.count(len(rows))
+            return rows
+
+    engine = create_engine(
+        reporting_store.url, connect_args={"cursor_factory": CountingCursor}
+    )
+    user = dict(user_id=1, role="ADMIN", is_active=True, permissions=["reports.view"])
+    app = create_app(
+        Settings(service_key=KEY),
+        engine=engine,
+        auth_transport=httpx.MockTransport(lambda req: httpx.Response(200, json=user)),
+    )
+    dates = dict(start_date="2026-11-02", end_date="2026-11-03")
+    params = dict(**dates, film_id=1, theater_id=2)
+    headers = {"Authorization": "Bearer test"}
+    try:
+        with TestClient(app) as api:
+            response = api.get("/admin/reports", params=params, headers=headers)
+            assert response.status_code == 200, response.text
+            data = response.json()
+            assert Decimal(str(data["revenue"])) == Decimal("185000.00")
+            assert (data["booking_count"], data["ticket_count"]) == (1, 2)
+            assert (data["seat_slots"], data["occupied_seats"], data["occupancy"]) == (
+                2,
+                0,
+                0,
+            )
+            assert data["sentiments"] == dict(
+                positive=1, neutral=1, negative=0, total=3, pending=1, coverage=66.67
+            )
+            assert data["stale"] is False
+            assert (data["by_film"][0]["film_id"], data["by_film"][0]["title"]) == (
+                1,
+                "=Safe film",
+            )
+            # One screening, one paid sale and one aggregate review row cross
+            # the database boundary; the other projection facts stay in SQL.
+            assert sum(fact_rows) == 3
+
+            fact_rows.clear()
+            response = api.get("/admin/reports.csv", params=params, headers=headers)
+            assert response.status_code == 200, response.text
+            header, row = response.text.lstrip("\ufeff").splitlines()
+            assert header == "film_id,title,revenue_vnd,bookings,tickets,as_of,stale"
+            assert row == f"1,'=Safe film,185000.00,1,2,{stamp.isoformat()},false"
+            assert sum(fact_rows) == 3
+
+            response = api.get(
+                "/admin/reports", params=dict(**dates, film_id=3), headers=headers
+            )
+            assert response.status_code == 200, response.text
+            assert response.json()["seat_slots"] == 0
+            assert response.json()["sentiments"]["positive"] == 1
+
+            response = api.get(
+                "/admin/reports.csv",
+                params=dict(**dates, film_id=3, theater_id=2),
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            assert response.text.lstrip("\ufeff").splitlines() == [header]
+    finally:
+        engine.dispose()
+
+
+def test_report_reads_one_snapshot_as_projection_changes(reporting_store):
+    with Session(reporting_store) as db:
+        seed(db)
+        booking = db.get(Projection, ("booking", "booking", "1")).fact
+
+    changed = False
+
+    def replace_after_readiness(conn, cursor, statement, parameters, context, many):
+        nonlocal changed
+        if changed or "from report_sources" not in statement.lower():
+            return
+        changed = True
+        with Session(reporting_store) as writer, writer.begin():
+            apply(writer, {**booking, "version": 2, "deleted": True, "payload": {}})
+
+    user = dict(user_id=1, role="ADMIN", is_active=True, permissions=["reports.view"])
+    app = create_app(
+        Settings(service_key=KEY),
+        engine=reporting_store,
+        auth_transport=httpx.MockTransport(lambda req: httpx.Response(200, json=user)),
+    )
+    dates = dict(start_date="2026-11-02", end_date="2026-11-02")
+    headers = {"Authorization": "Bearer test"}
+    event.listen(reporting_store, "after_cursor_execute", replace_after_readiness)
+    try:
+        with TestClient(app) as api:
+            first = api.get("/admin/reports", params=dates, headers=headers)
+            assert first.status_code == 200, first.text
+            assert changed
+            assert first.json()["booking_count"] == 1
+            assert first.json()["watermarks"]["booking"]["verified_at"]
+
+            second = api.get("/admin/reports", params=dates, headers=headers)
+            assert second.status_code == 200, second.text
+            assert second.json()["booking_count"] == 0
+            assert second.json()["watermarks"]["booking"]["verified_at"] is None
+    finally:
+        event.remove(reporting_store, "after_cursor_execute", replace_after_readiness)
 
 
 @pytest.mark.parametrize("has_booking_titles", [True, False])
