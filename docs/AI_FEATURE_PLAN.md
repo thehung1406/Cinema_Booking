@@ -6,7 +6,7 @@ Phương án bổ sung theo yêu cầu giảm đọc tay: [AI_ASSISTED_LABELING.
 
 Ngày lập: **03/11/2026**. Cập nhật **bản 3 theo góp ý GVHD, 04/11/2026**. Mã nguồn nền: nhánh `main`, commit `7d9ca6f`; các bổ sung đang ở working tree local.
 
-Yêu cầu bàn giao bổ sung ngày 04/11: source nhóm tự commit phải có thể pull và thiết lập trên máy khác. Dùng Compose AI/Ollama CPU mặc định, khóa model/image, sinh credential mới, tải lại PDF/dataset/model theo phiên bản, không phụ thuộc `.local` hoặc đường dẫn tác giả. Snapshot kết quả gọn đi theo tài liệu; raw data/weights và secret không đưa vào Git. Bản kiểm tra clean source + fresh owner volumes đã chạy thật; chưa nhận là đã kiểm thử trên mọi hệ điều hành. Không commit/push nếu chưa được người dùng yêu cầu rõ.
+Yêu cầu bàn giao bổ sung ngày 04/11 là có thể pull mã và thiết lập trên máy khác. Lần kiểm chứng khi đó dùng Compose và Ollama CPU với owner volumes mới. [Hướng dẫn hiện hành](AI_PORTABLE_SETUP.md) dùng Responses API và tạo credential riêng cho mỗi môi trường. Snapshot kết quả đi cùng tài liệu, còn dữ liệu thô, weights và secret được lưu riêng.
 
 **Trạng thái: đang triển khai theo yêu cầu của nhóm từ 03/11/2026.** Chi tiết code đã làm, lệnh chạy, kết quả đo và phần còn thiếu được theo dõi tại [AI_RUNBOOK.md](AI_RUNBOOK.md) và [AI_IMPLEMENTATION_STATUS.md](AI_IMPLEMENTATION_STATUS.md). Model sản xuất và ngưỡng chất lượng cuối cùng chưa được chốt. Các mục tiêu/ước lượng trong plan không phải kết quả thực nghiệm; chỉ các báo cáo chạy thật trong tài liệu trạng thái được coi là bằng chứng.
 
@@ -112,7 +112,7 @@ AI chỉ truy cập dữ liệu nghiệp vụ qua API của owner. Mỗi service
 - PostgreSQL lưu lịch sử theo user; Redis phục vụ rate limit và ghi cache ngữ cảnh có TTL. TTL cache không phải thời hạn xóa lịch sử PostgreSQL.
 - Có kiểm soát cập nhật hội thoại đồng thời, cách ly tài khoản và xóa lịch sử.
 - RAG hiện là lexical hash 256 chiều; model tùy chọn chỉ chọn evidence ID, backend trả nội dung từ nguồn.
-- `AI_MODEL_URL` hiện gọi hợp đồng tùy chỉnh `/select`. Không thể chỉ đổi URL sang Ollama/Gemini để có chatbot mới.
+- Bản thử nghiệm ban đầu dùng endpoint `/select` để chọn bằng chứng. Luồng hiện hành được mô tả ở mục 4.
 - Giao diện đã có bộ lọc phim/rạp/ngày/mã suất, nguồn tham chiếu và liên kết đặt vé.
 
 **Khoảng trống:** nhận diện câu tự nhiên và nhiều điều kiện còn hạn chế; chưa có ngữ cảnh ngân sách/số vé/khung giờ; chưa có thẻ kết quả và lựa chọn trực tiếp trong chat. Catalog search hiện chủ yếu tìm theo tiêu đề. Tra lịch hiện cần biết phim, rạp và ngày. Các nhánh hỏi đáp cũng đang gọi match/context trước khi xác định có cần đọc nghiệp vụ hay không.
@@ -303,7 +303,7 @@ Trang quản trị/tiện ích demo KB cần xem được nguồn, giấy phép,
 
 Thiết kế và ca nghiệm thu nằm trong [plan đặt vé và tra đơn](superpowers/plans/2026-11-15-chat-booking.md) và [plan Function Calling và ReAct](superpowers/plans/2026-11-15-chat-agent.md). LangGraph là lựa chọn điều phối khi workflow cần lưu và tiếp tục hoặc tiêu chí đồ án yêu cầu.
 
-Nhánh ReAct dùng adapter theo `AI_LLM_PROVIDER`. Giá trị `openai` dùng giao thức Responses API, giá trị `ollama` dùng `/api/chat`. Nếu model hoặc endpoint từ chối native Function Calling hay trả về thiếu lời gọi tool, AI Service yêu cầu quyết định bước tiếp theo bằng JSON có cấu trúc. Cả hai cách đều kiểm tra tên tool, tham số và dữ kiện trước khi gọi API nghiệp vụ. Có thể đặt `AI_REACT_LOOKUP_ENABLED=false` để dùng luồng tra cứu thông thường.
+Nhánh ReAct dùng Responses API khi đặt `AI_LLM_PROVIDER=openai`. Nếu endpoint từ chối native Function Calling hoặc không trả lời gọi công cụ, AI Service yêu cầu quyết định bước tiếp theo bằng JSON có cấu trúc. AI Service kiểm tra tên công cụ, tham số và dữ kiện trước khi gọi API nghiệp vụ. Có thể đặt `AI_REACT_LOOKUP_ENABLED=false` để dùng luồng tra cứu thông thường.
 
 ### 4.5. Giao diện và kết quả
 

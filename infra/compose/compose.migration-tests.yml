@@ -189,7 +189,6 @@ services:
       AI_REDIS_URL: redis://ai-redis-test:6379/0
       AI_SERVICE_KEY: isolated-ai-service-key-32-characters-test-only
       AI_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
-      AI_MODEL_URL: ""
       REVIEW_DATABASE_URL: postgresql+psycopg2://review_test:review-test-only@review-db-test:5432/cinema_review_test
       REVIEW_SERVICE_KEY: isolated-review-service-key-32-characters-test-only
       REVIEW_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'

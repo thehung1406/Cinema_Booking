@@ -70,4 +70,4 @@ Hai mô hình dùng seed 42, 426 nhãn AI silver để train và 36 nhãn ngư�
 
 ViSoBERT dựa trên `uitnlp/visobert`, revision `196a62afad9cbe4f52a54aabad828b13f0eec59a`, của Nam Nguyen, Thang Phan, Duc-Vu Nguyen và Kiet Nguyen. Gói dự án đã fine-tune cho ba nhãn cảm xúc phim. Xem [thông tin nguồn và điều kiện nghiên cứu](NOTICE.md) và [báo cáo pilot](../../../docs/reports/AI_FILM_HUMAN_PILOT_2026-11-04.md).
 
-Qwen3:4B là mô hình chatbot riêng, tiếp tục tải theo `pipelines/configs/chat_runtime.lock.json` bằng profile Ollama. Gói này chỉ chia sẻ hai mô hình cảm xúc đã huấn luyện của dự án, không chứa cache Qwen hay toàn bộ các checkpoint thử nghiệm.
+Gói này chia sẻ hai mô hình cảm xúc đã huấn luyện của dự án. Chatbot được cấu hình riêng để gọi Responses API.

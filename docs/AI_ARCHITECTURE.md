@@ -2,7 +2,7 @@
 
 Cập nhật 04/11/2026. Phần này đóng góp vào các chương kiến trúc, cấu trúc/luồng và cài đặt của báo cáo chung. Dùng cùng [checklist](AI_GVHD_CHECKLIST.md), [plan](AI_FEATURE_PLAN.md) và [runbook](AI_RUNBOOK.md).
 
-Bổ sung triển khai: [profile Docker AI](AI_PORTABLE_SETUP.md) chạy Ollama trong mạng service, CPU mặc định, tự tải và xác minh digest model. Credential và volume theo từng máy/project; project mặc định `backend` vẫn giữ nguyên tên volume cũ. API không cần đường dẫn máy tác giả.
+Hướng dẫn [chạy chatbot qua Docker](AI_PORTABLE_SETUP.md) dùng cấu hình API LLM của từng môi trường. Credential và volume theo từng project. Project mặc định `backend` dùng tên volume hiện có.
 
 Trong generation hiện hành, `grounding.covers_specifics` loại bằng chứng thiếu năm/số/đơn vị cụ thể mà câu hỏi yêu cầu; `support_spans` chia text truy xuất thành các đoạn nguồn có ID. Model chọn ID đoạn và viết tối đa hai câu, code kiểm tra ID, dữ kiện cụ thể và câu lặp lại câu hỏi rồi ánh xạ về citation chunk gốc. Trace giữ nguyên request, response và câu nguồn do code lấy. Các kiểm tra này không chứng minh entailment/đúng nghĩa; chấm người vẫn bắt buộc. Policy trong luồng chat tiếp tục ưu tiên trích bằng chứng, không dùng model tự tạo chính sách. Replay generation có thể kiểm tra riêng cả scope policy và film education.
 
@@ -20,7 +20,7 @@ flowchart LR
   AI --> Cinema[Cinema API]
   AI --> Booking[Booking read API]
   AI --> Review
-  AI --> LLM[Ollama Qwen3]
+  AI --> LLM[Responses API qua HTTPS]
   AI --> E5[Embedding hoặc reranker inference]
   AI --> AIDB[(AI PostgreSQL)]
   AI --> Cache[(AI Redis)]
@@ -32,7 +32,9 @@ flowchart LR
 
 AI không được cấp database credential của owner khác. Web tiếp tục đặt vé qua các API nghiệp vụ sau khi người dùng mở link chọn ghế; LLM không gọi thao tác giữ ghế/thanh toán. Runtime sentiment vẫn tắt trong khi chưa có model được nghiệm thu trên review phim. Model ngân hàng được lưu trong research runs, chưa được promote vào worker.
 
-Trong `ai-service/llm.py`, lượt gọi LLM bị giới hạn đồng thời theo từng tiến trình bằng `BoundedSemaphore` có chờ timeout ngắn: Ollama local tối đa 2 slot (chờ tối đa `0.5s`), OpenAI tối đa 16 slot (chờ tối đa `1.5s`), không vượt quá thời gian còn lại của request. Vì giới hạn nằm trong bộ nhớ tiến trình, `ai-service` mặc định chạy 1 worker `uvicorn` (tăng số worker sẽ nhân giới hạn đồng thời tương ứng). Về quyền riêng tư, cấu hình triển khai mặc định dùng Ollama local để giữ nội dung hội thoại và đoạn KB trong hạ tầng nội bộ; khi bật `AI_LLM_PROVIDER=openai`, tin nhắn chat, ngữ cảnh và đoạn bằng chứng được gửi qua HTTPS tới OpenAI dù đã đặt `store=False`, nên cần thông báo chính sách dữ liệu cho người dùng và không chuyển tiếp dữ liệu nhạy cảm ngoài phạm vi tra cứu.
+Trong `ai-service/llm.py`, mỗi tiến trình có tối đa 16 lượt gọi LLM đồng thời. Lượt chờ slot có giới hạn 1,5 giây và nằm trong thời gian còn lại của yêu cầu. Image mặc định chạy một worker `uvicorn`. Tăng số worker sẽ nhân giới hạn tương ứng.
+
+Compose mặc định đặt `AI_LLM_PROVIDER=disabled`. Khi bật `openai`, AI Service gửi tin nhắn, ngữ cảnh hội thoại và đoạn bằng chứng qua HTTPS đến endpoint cấu hình bằng `AI_LLM_BASE_URL`, mặc định là `https://api.openai.com/v1`. Request đặt `store=False` và dữ liệu vẫn chịu chính sách của bên vận hành endpoint.
 
 ## Huấn luyện và suy luận cảm xúc
 
@@ -74,7 +76,7 @@ flowchart TD
   Store --> Filter
   Filter --> Retrieve[Lexical BM25 dense hybrid hoặc rerank]
   Retrieve --> Context[Top k ID và nguyên văn chunk]
-  Context --> Generate[Ollama trả JSON GroundedAnswer]
+  Context --> Generate[Responses API trả JSON GroundedAnswer]
   Generate --> Validate[Kiểm schema và citation ID]
   Validate --> Answer[Câu trả lời với nguồn và trang]
 ```

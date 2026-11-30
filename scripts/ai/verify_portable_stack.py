@@ -1,4 +1,4 @@
-"""Fresh Git-visible source + fresh owner volumes + independently downloaded chat model.
+"""Verify chatbot portability with fresh Git-visible source and owner volumes.
 
 Run only an explicitly named development project on alternate loopback ports.
 Never reads the original private env or uses the original owner volumes.
@@ -47,7 +47,7 @@ def main():
     docker('up','-d','--build','identity-service','catalog-service','cinema-service','booking-service',
         'review-service','ai-service','cinema-worker','gateway','web')
     start=time.monotonic()
-    print('Waiting for fresh owner APIs and verified CPU chat model...',flush=True)
+    print('Waiting for fresh owner APIs...',flush=True)
     while True:
         try:
             with urlopen('http://127.0.0.1:8180/health/ready',timeout=5) as response:
@@ -68,7 +68,7 @@ def main():
     # Credentials travel through stdin, never command arguments or shared logs.
     command="import json,sys,importlib.util,httpx; s=importlib.util.spec_from_file_location('demo','/app/tools/create_chat_demo.py'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); a=json.load(sys.stdin); c=httpx.Client(base_url='http://gateway:8080/api/',timeout=30,trust_env=False); r=c.post('/auth/login',data={'username':a['username'],'password':a['password']}); r.raise_for_status(); c.headers['Authorization']='Bearer '+r.json()['access_token']; d=m.provision(c); print(json.dumps({'films':len(d['films']),'showtimes':len(d['showtimes']),'seats':d['seats']})); c.close()"
     demo=json.loads(docker('exec','-T','ai-service','python','-c',command,input=json.dumps(access),capture=True).stdout)
-    # Use the real exposed gateway, real CPU model and owner databases, not fixtures.
+    # Exercise the exposed gateway and fresh owner databases.
     from urllib.parse import urlencode
     from urllib.request import Request
     with urlopen(Request('http://127.0.0.1:8180/api/auth/login',data=urlencode({'username':access['username'],'password':access['password']}).encode()),timeout=10) as response:
@@ -84,10 +84,10 @@ def main():
         web_ready=response.status==200
     report=dict(created_at=datetime.now(timezone.utc).isoformat(),stage='fresh-source-and-volumes-portability-smoke',
         original_private_env_copied=False,original_model_cache_copied=False,original_database_volumes_used=False,
-        host_ollama_used=False,host_cuda_required=False,model_runtime='CPU Docker Ollama',
+        model_runtime=config['services']['ai-service']['environment']['AI_LLM_PROVIDER'],
         code_source_manifest='source-manifest.json',demo=demo,chat=chat,web_ready=web_ready,
         chat_model_planned=chat.get('mode')=='model_planned',financial_transactions_created=False,
-        limitation='Tested fresh Linux containers on this Windows Docker host, not separate physical Windows/macOS/Linux machines; CPU fallback is recorded honestly.')
+        limitation='Run on the current Docker host. The reported chat mode shows whether this request used the planner.')
     (work/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(dict(web_ready=web_ready,chat_mode=chat.get('mode'),cards=len(chat['cards']),private_env_copied=False,model_cache_copied=False)),flush=True)
 

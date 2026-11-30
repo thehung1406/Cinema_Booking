@@ -27,7 +27,6 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=['prepare','up','status','admin','references','demo','stop'])
     p.add_argument('--project',default='cinema-ai-demo',help='Keep the same project name to reuse its own data volumes')
-    p.add_argument('--gpu',action='store_true',help='Optional NVIDIA Docker runtime; CPU is the default')
     args=p.parse_args()
     if args.action=='prepare':
         prepare()
@@ -36,8 +35,6 @@ def main():
         p.error('Run prepare first; never copy somebody else\'s private environment file')
     command=['docker','compose','--project-name',args.project,'--env-file',str(ROOT/'.env.microservices'),
         '-f',str(ROOT/'compose.yml'),'-f',str(ROOT/'compose.ai-local.yml')]
-    if args.gpu:
-        command+=['-f',str(ROOT/'compose.ai-gpu.yml')]
     if args.action=='up':
         command+=['up','-d','--build',*SERVICES]
     elif args.action=='status':

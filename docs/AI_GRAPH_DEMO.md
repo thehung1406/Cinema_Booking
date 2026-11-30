@@ -33,7 +33,7 @@ Cấu hình graph dùng BM25 cho phần truy xuất văn bản. Có thể đặt
 & $py scripts/ai/visualize_knowledge_graph.py --concept camera-movement --output .local/knowledge/graph/camera-movement.png
 ```
 
-Khi Ollama đã chạy với Qwen3:4b, thêm `--generate` vào lệnh smoke và chọn tệp đầu ra khác để lưu lần chạy có mô hình sinh. Trace gồm câu Cypher, tham số, context gửi Qwen, phản hồi gốc, đoạn căn cứ và câu trả lời API.
+Cấu hình `AI_OPENAI_API_KEY` và tùy chọn `AI_OPENAI_MODEL` hoặc `AI_LLM_BASE_URL` trước khi thêm `--generate`. Chọn tệp đầu ra khác để lưu lần chạy có mô hình sinh. Trace gồm câu Cypher, tham số, ngữ cảnh gửi đến Responses API, phản hồi gốc, đoạn căn cứ và câu trả lời của chatbot.
 
 - **Hai nguồn**. Hỏi “Chuyển động máy quay có tác dụng gì trong cinematography?”. Trong trace, kiểm tra nguồn Việt, trang PDF 63 và các trường `graph_release`, `concept_id`, `claim_id`. Neo4j Browser lắng nghe ở `http://localhost:17474` và có thể dùng truy vấn [visualize.cypher](../services/ai-service/src/ai_service/cypher/visualize.cypher).
 - **Cập nhật**. Tạo curation và dữ liệu trích xuất cho phiên bản mới, biên dịch và nạp đồ thị tương ứng. Dùng `import_knowledge.py <input> --origin http://127.0.0.1:8082 --revision-of <document-id> --graph-release-id <release-id>` để lưu bản nháp. Mở **Phiên bản và lịch sử công bố** trong quản trị, xem hai bản rồi công bố. AI Service kiểm đoạn nguồn, phiên bản và checksum trước khi chuyển bản phục vụ. Chạy lại cùng câu hỏi và kiểm tra phiên bản trả về. Chọn bản trước đã công bố để khôi phục.

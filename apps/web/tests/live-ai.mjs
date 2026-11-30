@@ -94,7 +94,7 @@ try {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.screenshot({ path: resolve(evidence, 'history-mobile.png'), fullPage: true });
   assert.deepEqual(errors, []);
-  finalReport = { stage: 'live local application with actual owner APIs, PostgreSQL, Redis and Ollama',
+  finalReport = { stage: 'live local application with actual owner APIs, PostgreSQL, Redis and the Responses API',
     checked: ['normal UI login', 'live movie/date/budget filtering', 'short title disambiguation', 'ordinal follow-up', 'actual DEMO seat hold and release', 'budget clarification', 'no-result budget', 'no automatic payment', 'history after reload'],
     demoOnly: true, createdOrders: 0, paymentCalls: 0, browserErrors: errors, turns };
   await writeFile(resolve(evidence, 'report.json'), JSON.stringify(finalReport, null, 2));

@@ -105,7 +105,7 @@ def test_knowledge_admin_rejects_invalid_stored_url_on_approval_and_publication(
 def test_showing_film_list_does_not_require_selected_film(ai_store, ai_settings, monkeypatch, message, scheduled):
     from ai_service import llm
 
-    ai_settings.llm_provider = "ollama"
+    ai_settings.llm_provider = "openai"
     ai_settings.direct_reads_enabled = True
     monkeypatch.setattr(llm, "plan", lambda *args: pytest.fail("An explicit list request should bypass the model"))
     today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date().isoformat()
@@ -319,7 +319,7 @@ def test_policy_never_displays_unverified_excerpt_when_model_fails(ai_store, ai_
     from ai_service import llm
     from ai_service.schemas import AssistantPlan
 
-    ai_settings.llm_provider = "ollama"
+    ai_settings.llm_provider = "openai"
     monkeypatch.setattr(llm, "plan", lambda *args: AssistantPlan(intent="knowledge"))
     client, _ = client_for(ai_store, ai_settings, permissions=["knowledge.manage"])
     with client:
@@ -350,7 +350,7 @@ def test_invented_citation_returns_controlled_no_evidence_in_chat(ai_store, ai_s
     from ai_service import llm
     from ai_service.schemas import AssistantPlan, GroundedAnswer
 
-    ai_settings.llm_provider = "ollama"
+    ai_settings.llm_provider = "openai"
     monkeypatch.setattr(llm, "plan", lambda *args, **kwargs: AssistantPlan(intent="knowledge"))
     monkeypatch.setattr(llm, "structured", lambda *args, **kwargs: GroundedAnswer(
         decision="answer", clarification="",
@@ -380,7 +380,7 @@ def test_invented_citation_returns_controlled_no_evidence_in_chat(ai_store, ai_s
 def test_explicit_live_fact_request_overrides_wrong_model_tool(ai_store, ai_settings, monkeypatch, message, intent):
     from ai_service.schemas import AssistantPlan
     from ai_service import llm
-    ai_settings.llm_provider = 'ollama'
+    ai_settings.llm_provider = 'openai'
     monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(intent='search_films'))
     client, _ = client_for(ai_store, ai_settings)
     with client:
@@ -396,7 +396,7 @@ def test_planner_timeout_leaves_time_for_direct_booking(ai_store, ai_settings, m
     elapsed = 0
     monkeypatch.setattr(chat, "monotonic", lambda: elapsed)
     monkeypatch.setattr(read_client, "time", SimpleNamespace(monotonic=lambda: elapsed))
-    ai_settings.llm_provider = "ollama"
+    ai_settings.llm_provider = "openai"
     ai_settings.llm_timeout_seconds = 20
     ai_settings.direct_reads_enabled = True
 
@@ -427,7 +427,7 @@ def test_knowledge_inference_shares_one_budget(ai_store, ai_settings, monkeypatc
     elapsed = 0
     monkeypatch.setattr(chat, "monotonic", lambda: elapsed)
     monkeypatch.setattr(llm, "monotonic", lambda: elapsed)
-    ai_settings.llm_provider = "ollama"
+    ai_settings.llm_provider = "openai"
     ai_settings.llm_timeout_seconds = 20
 
     def plan(settings, *_):
@@ -438,7 +438,8 @@ def test_knowledge_inference_shares_one_budget(ai_store, ai_settings, monkeypatc
     from ai_service.schemas import GroundedAnswer
 
     def answer(settings, *_args, **_kwargs):
-        assert elapsed + settings.llm_timeout_seconds < 25
+        assert elapsed == chat.PLANNER_TIMEOUT
+        assert settings.llm_timeout_seconds == pytest.approx(chat.CHAT_INFERENCE_BUDGET - elapsed)
         return GroundedAnswer(decision="answer", clarification="", sentences=[
             {"source_id": "doc:1:span:0", "text": "Đoạn trích đã duyệt."},
         ])
@@ -450,9 +451,9 @@ def test_knowledge_inference_shares_one_budget(ai_store, ai_settings, monkeypatc
     ], "disabled", []))
     client, _ = client_for(ai_store, ai_settings)
     with client:
-        response = client.post("/ai/chat", headers=HEADERS, json={"message": "Thể loại điện ảnh là gì?"})
+        response = client.post("/ai/chat", headers=HEADERS, json={"message": "Giải thích thêm giúp tôi?"})
     assert response.status_code == 200
-    assert response.json()["mode"] == "grounded_generation"
+    assert response.json()["mode"] == "grounded_extract"
 
 
 def test_recommendation_budget_followup_preserves_party_and_allows_topic_change(ai_store, ai_settings):
@@ -544,8 +545,8 @@ def test_concurrent_turn_cannot_overwrite_or_recreate_chat(ai_store, ai_settings
                     # Make the simulated competing revision unambiguously different.
                     db.execute(update(AIConversation).where(AIConversation.id == UUID(cid)).values(updated_at=utcnow() + timedelta(seconds=1)))
                 db.commit()
-            return [], "retrieval_only"
-        monkeypatch.setattr(chat, "select_evidence", concurrent)
+            return [], "disabled", []
+        monkeypatch.setattr(chat, "retrieve_knowledge", concurrent)
         response = client.post("/ai/chat", headers=HEADERS, json={"message": "Cách đặt vé?", "conversation_id": cid})
         assert response.status_code == 409
     with Session(ai_store) as db:
@@ -570,18 +571,6 @@ def test_freeze_rate_limit_invalid_context_and_read_outage(ai_store, ai_settings
         assert client.post("/ai/chat", headers=HEADERS, json={"message": "Giá vé?"}).status_code == 503
     with Session(ai_store) as db:
         assert db.scalar(select(func.count()).select_from(AIMessage)) == 0
-
-
-@pytest.mark.parametrize("ids,mode", [(["doc:1"],"model_assisted"),(["invented"],"model_unavailable")])
-def test_model_can_only_select_existing_evidence_never_replace_text_or_url(ai_settings, monkeypatch, ids, mode):
-    from ai_service.chat import select_evidence
-    original_client = httpx.Client
-    evidence = [{"id": "doc:1", "title": "Chính sách", "text": "Nội dung đã duyệt", "url": "/booking", "kind": "document"}]
-    ai_settings.model_url = "http://model.test"
-    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"evidence_ids": ids, "answer": "Giá giả", "url": "https://evil.test"}))
-    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(transport=transport, **kwargs))
-    selected, actual_mode = select_evidence("Câu hỏi", evidence, ai_settings)
-    assert selected == evidence and actual_mode == mode
 
 
 def test_failed_history_commit_cannot_leave_half_conversation(ai_store, ai_settings, monkeypatch):

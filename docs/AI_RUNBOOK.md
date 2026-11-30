@@ -2,7 +2,7 @@
 
 Cập nhật tài liệu 04/11/2026. Đọc cùng [plan](AI_FEATURE_PLAN.md) và [trạng thái thực hiện](AI_IMPLEMENTATION_STATUS.md). Tất cả thay đổi hiện ở máy cục bộ, chưa commit/push. Các lệnh chạy từ root repository, không bắt buộc đường dẫn `C:\code\Cinema_Booking`. Đây là hướng dẫn AI cho kiến trúc microservices: API trong `services/`, web trong `apps/web`, train/evaluate trong `pipelines/`, runtime tại root `compose.yml`.
 
-Máy mới sau khi pull dùng [AI_PORTABLE_SETUP.md](AI_PORTABLE_SETUP.md): `local_stack.py prepare/up`, Docker CPU mặc định, tự tải đúng model, credential/volume riêng. Các tên `.local/ai-venv` và `.local/research-cuda` bên dưới ghi môi trường đo của tác giả; không cần sao chép chúng. Môi trường nghiên cứu mới được tạo bằng `bootstrap_research.py` tại `.venv-ai-research`.
+Máy mới theo [AI_PORTABLE_SETUP.md](AI_PORTABLE_SETUP.md) để tạo credential riêng, cấu hình Responses API và khởi động Compose. Các tên `.local/ai-venv` và `.local/research-cuda` ghi lại môi trường đo trước đây. Tạo môi trường nghiên cứu mới bằng `bootstrap_research.py` tại `.venv-ai-research`.
 
 Lệnh bổ sung: `run_bank_ablation.py` khai báo trước hai cấu hình và ba seed, chỉ dùng validation; `run_rag_chunk_ablation.py` replay ba cấu hình chunk; `benchmark_rag_answers.py` xuất trace và phiếu người chấm; `score_rag_human_review.py` kiểm tra checksum, không tự điền điểm. `check.ps1 -WithBroker` trên môi trường test hiện có bật broker riêng, không còn bỏ qua test sự kiện. [Hướng dẫn hai lượt gán nhãn và phân xử](AI_HUMAN_REVIEW.md).
 
@@ -12,12 +12,12 @@ Snapshot đọc được ngay sau khi pull ở `docs/reports/evidence/2026-11-04
 
 ## 1. Thành phần đã có
 
-- AI Service: hội thoại có ngữ cảnh; trích xuất yêu cầu bằng Ollama; đọc suất/giá/ghế từ Booking; hiển thị thẻ chọn ghế; hỏi lại khi thiếu ngày hoặc ngân sách chưa rõ mỗi vé/tổng nhóm.
+- AI Service dùng Responses API để hiểu yêu cầu trong hội thoại, đọc suất, giá và ghế từ Booking, rồi hiển thị thẻ chọn ghế hoặc hỏi lại khi thiếu thông tin.
 - Review Service: worker phân tích cảm xúc; hàng đợi nhân viên xác nhận/sửa nhãn; giữ nguyên điểm dự đoán, lưu quyết định và sự kiện trong một transaction. Sửa nội dung làm kết quả cũ mất hiệu lực.
 - Knowledge Base: tài liệu có tác giả/quyền sử dụng/phạm vi/checksum; sách PDF có số trang; tài liệu mới luôn chờ duyệt. Có lexical, BM25, dense, hybrid RRF và tùy chọn reranker.
 - Nghiên cứu: nhập/xuất nhãn, giao diện gán nhãn, gợi ý bằng AI, audit/EDA, ma trận model × dataset × seed, huấn luyện, khóa final test và hình từ kết quả chạy thật.
 
-Model chat đang thử là `qwen3:4b` chạy qua Ollama. Embedding thử là `intfloat/multilingual-e5-small`, revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`. Đây chưa phải lựa chọn sản xuất đã vượt ngưỡng nghiệm thu. Sentiment sản xuất vẫn `disabled` cho tới khi có model phù hợp review phim.
+Model của Responses API được chọn qua `AI_OPENAI_MODEL`. Embedding thử là `intfloat/multilingual-e5-small`, revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`. Sentiment sản xuất vẫn `disabled` cho tới khi có model phù hợp review phim.
 
 **Yêu cầu GVHD ngày 04/11:** [checklist](AI_GVHD_CHECKLIST.md), [nguồn dữ liệu tải trực tiếp](AI_DATA_SOURCES.md) và [báo cáo Word](reports/AI_GVHD_2026-11-04.docx). Config mới `pipelines/configs/ai_research.advisor-v3.json` thay vị trí VLSP bằng nguồn mở chờ xác minh, giữ nguyên lock cũ để tái lập. Kết quả v3 ở `pipelines/ml/runs/advisor-v3`; không trộn vào kết quả v2 bên dưới.
 
@@ -38,13 +38,13 @@ $env:PYTHONPATH = "$(Get-Location);$(Join-Path (Get-Location) 'pipelines')"
 
 Transformer nhận `--learning-rate`/`--weight-decay` thật từ config. Metadata schema 2 lưu riêng `requested_arguments`, `architecture` và `training`; TrainingArguments JSON ghi cấu hình thư viện thực dùng. LR không nhận epoch/LR của transformer; bảng lấy C, solver và số vòng tối ưu thực tế. Exporter chỉ tổng hợp run có metadata và validation hoàn tất, không tự gán 0 cho ô thiếu.
 
-Khi Ollama và embedding đã nạp/ấm:
+Khi đã cấu hình `AI_OPENAI_API_KEY` trong môi trường lệnh và embedding đã sẵn sàng, chạy replay trên corpus được phép gửi tới API:
 
 ```powershell
 & $py scripts/ai/smoke_rag_answer.py --corpus .local/knowledge/booking-guide.json .local/knowledge/film-book.json .local/knowledge/cinematography-summary.json --output .local/evidence/advisor-v3/rag-in-out.json
 ```
 
-Trace chỉ bật trong CLI replay cô lập: lưu `request_body` đúng schema/messages/options gửi Ollama, `response_content`, JSON được validate và source/page/score. Không ghi HTTP headers/token. Context có nội dung tài liệu nên giữ trace trong thư mục evidence local, chỉ xuất phần được phép đưa vào báo cáo. Lượt cold embedding từng vượt timeout 8 giây; warm trace không được báo thành latency cold hay SLA.
+Trace của CLI replay lưu `request_body` gửi Responses API, `response_content`, JSON đã kiểm tra và thông tin nguồn. Trace có nội dung tài liệu. Giữ bản đầy đủ trong thư mục evidence local và chỉ xuất phần được phép đưa vào báo cáo. HTTP headers và token nằm ngoài trace.
 
 Tạo Word bằng `scripts/ai/build_advisor_report.py` trong môi trường tài liệu; sau tạo phải render và kiểm tra đủ các trang, đặc biệt trang ngang model và một trang output KB. Không tự coi file DOCX sinh thành công là đã kiểm tra bố cục.
 
@@ -209,21 +209,22 @@ Dense similarity dương chưa phải ngưỡng đủ căn cứ. Cần gold/hard
 
 Theo [runbook runtime chung](runbooks/final-runtime.md) khi chạy toàn bộ dự án. Migration owner hiện dùng AI `ai_003` và Review `review_003`. Migrate trước API/worker mới.
 
-Đã thêm các biến cấu hình vào `services/ai-service/.env.example`, `.env.microservices.example` và service AI trong `compose.yml`. Mặc định LLM disabled. Khi Ollama đã khởi động/nạp model, đặt trong cấu hình private:
+Compose mặc định đặt `AI_LLM_PROVIDER=disabled`. Để bật LLM, đặt các biến sau trong cấu hình riêng và điền khóa API.
 
 ```dotenv
-AI_LLM_PROVIDER=ollama
-AI_LLM_MODEL=qwen3:4b
-AI_LLM_BASE_URL=http://host.docker.internal:11434
+AI_LLM_PROVIDER=openai
+AI_OPENAI_MODEL=gpt-4.1-mini
+AI_OPENAI_API_KEY=
+AI_LLM_BASE_URL=
 AI_LLM_TIMEOUT_SECONDS=8
 AI_RETRIEVAL_STRATEGY=lexical
 AI_EMBEDDING_URL=
 AI_RERANKER_URL=
 ```
 
-Nếu chạy AI trực tiếp trên host, base URL Ollama là `http://127.0.0.1:11434`. Nếu thử dense trong Docker Desktop, runtime embedding phải lắng nghe trên địa chỉ host Docker truy cập được và cấu hình origin đúng; server mặc định localhost chưa tự cung cấp mạng giữa các container. Không thêm port inference vào gateway công khai.
+Để trống `AI_LLM_BASE_URL` sẽ dùng `https://api.openai.com/v1`. Nếu thử dense trong Docker Desktop, cấu hình origin embedding mà AI container truy cập được.
 
-Ollama portable hiện ở `.local/ollama/ollama.exe`, model ở `.local/ollama-models`, log trong `.local`. Model cần warmup trước bài đo; cold start có thể vượt timeout request. `AI_WRITES_ENABLED` và credential owner vẫn tuân theo runtime chung.
+`AI_WRITES_ENABLED` và credential owner theo runtime chung.
 
 LLM hỗ trợ hiểu câu hỏi và tra cứu. Giao diện chat gửi `POST /ai/booking/hold` khi khách nhập mã ghế trong suất đã xác định hoặc bấm **Giữ ghế**, và gọi `/ai/booking/release` khi khách đổi hoặc hủy giữ ghế. Sau khi giữ ghế, khách bấm **Thanh toán** để tạo đơn chỉ gồm vé hoặc **Chọn đồ ăn** để chọn món rồi bấm **Xác nhận đặt vé**. Cả hai nhánh gọi `/ai/booking/checkout` với `Idempotency-Key` và mở trang thanh toán khi có mã đơn. AI Service xác thực và chuyển tiếp Bearer token của khách tới Booking Service.
 

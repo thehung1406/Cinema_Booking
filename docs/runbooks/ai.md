@@ -18,7 +18,7 @@ Với máy local đã cấu hình và có dữ liệu, chạy từ root:
 & scripts/ai/start_chat.ps1
 ```
 
-Script khởi động các API cần cho chatbot, Cinema worker, Ollama và web. Đây là luồng demo chatbot; xem runtime chung khi cần toàn bộ worker, messaging và thanh toán.
+Script khởi động các API cần cho chatbot, Cinema worker và web. Đặt `AI_LLM_PROVIDER=openai` và `AI_OPENAI_API_KEY` trong `.env.microservices` để bật lời gọi LLM. Xem runtime chung khi cần toàn bộ worker, messaging và thanh toán.
 
 ## Ranh giới dữ liệu và suy luận
 
@@ -26,9 +26,9 @@ Script khởi động các API cần cho chatbot, Cinema worker, Ollama và web.
 - Review Service sở hữu review, sentiment và quyết định nhân viên; schema hiện tại `review_003`, API riêng cổng 8083. `review-worker` poll công việc có lease; `review-relay` phát outbox.
 - AI xác thực qua Identity và đọc dữ liệu động qua owner APIs của Catalog, Cinema, Booking và Review. Không truy vấn chéo database.
 - Web ở `apps/web`, gọi gateway tại `/api`. AI nhận các tuyến `/api/ai/*`, `/api/admin/documents*`, `/api/admin/knowledge*`.
-- Qwen3:4b chạy qua Ollama riêng; embedding/reranker là tiến trình suy luận riêng. Huấn luyện và đánh giá ở `pipelines/ml`, ngoài API image/request.
-- Giới hạn concurrency suy luận LLM áp theo từng tiến trình `ai-service`: Ollama local 2 slot (chờ tối đa `0.5s`), OpenAI 16 slot (chờ tối đa `1.5s`), bị chặn bởi deadline còn lại của request. Ảnh Docker chạy 1 worker `uvicorn`; nếu tăng `--workers`, tổng slot đồng thời sẽ nhân theo số worker.
-- Quyền riêng tư khi chọn provider: ưu tiên mặc định Ollama local để giữ nội dung chat và dữ liệu KB trong mạng nội bộ. Nếu bật `AI_LLM_PROVIDER=openai`, prompt chứa tin nhắn người dùng, ngữ cảnh hội thoại và đoạn bằng chứng truy xuất sẽ đi ra API bên thứ ba qua HTTPS (request đã bật `store=False` và không gửi DB credential/JWT/payment secret), nhưng vẫn phụ thuộc chính sách dữ liệu API của OpenAI và cần thông báo rõ khi triển khai.
+- Chatbot gọi Responses API qua HTTPS. Embedding và reranker chạy ở tiến trình riêng. Huấn luyện và đánh giá ở `pipelines/ml`.
+- Mỗi tiến trình `ai-service` có tối đa 16 lượt gọi LLM đồng thời. Lượt chờ slot có giới hạn 1,5 giây và nằm trong thời gian còn lại của yêu cầu. Image chạy một worker `uvicorn` theo mặc định.
+- Khi bật LLM, tin nhắn, ngữ cảnh và đoạn bằng chứng được gửi đến `AI_LLM_BASE_URL`, mặc định là `https://api.openai.com/v1`. Request đặt `store=False` và dữ liệu vẫn chịu chính sách của bên vận hành endpoint.
 - Tài liệu KB nhập bằng `scripts/ai/import_knowledge.py` luôn ở trạng thái draft; người có quyền duyệt theo phiên bản. Giá, ghế và suất lấy từ owner API, không dùng KB tĩnh thay thế.
 
 ## Kiểm tra và khôi phục

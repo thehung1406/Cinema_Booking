@@ -7,18 +7,13 @@ from typing import Literal, NamedTuple
 
 import httpx
 
-_LOCAL_SLOTS = threading.BoundedSemaphore(2)
 _OPENAI_SLOTS = threading.BoundedSemaphore(16)
 
 
-def _acquire_slot(settings, timeout=None):
-    slots = _OPENAI_SLOTS if settings.llm_provider == "openai" else _LOCAL_SLOTS
-    wait = 1.5 if settings.llm_provider == "openai" else 0.5
-    if timeout is not None:
-        wait = min(wait, max(0.0, timeout))
-    if not slots.acquire(timeout=wait):
+def _acquire_slot(timeout):
+    if not _OPENAI_SLOTS.acquire(timeout=min(1.5, timeout)):
         raise RuntimeError("LLM concurrency limit")
-    return slots
+    return _OPENAI_SLOTS
 
 
 def _remaining_time(deadline):
@@ -28,62 +23,50 @@ def _remaining_time(deadline):
     return timeout
 
 
+def _responses_request(settings, body, deadline, *, native_tools=False):
+    headers = {"Authorization": f"Bearer {settings.openai_api_key.get_secret_value().strip()}"}
+    with httpx.Client(timeout=_remaining_time(deadline), trust_env=False, follow_redirects=False) as client:
+        response = client.post(settings.llm_base_url + "/responses", json=body, headers=headers)
+        if native_tools and response.status_code in {400, 422, 501}:
+            raise ToolsUnsupported("Provider rejected the native tool request")
+        response.raise_for_status()
+        if len(response.content) > 100000:
+            raise ValueError("Model response too large")
+        return response.json()
+
+
 def structured(settings, schema, system, payload, *, trace=None, format_schema=None, deadline=None):
     if settings.llm_provider == "disabled":
         raise RuntimeError("LLM is disabled")
     request_deadline = monotonic() + settings.llm_timeout_seconds
     if deadline is not None:
         request_deadline = min(request_deadline, deadline)
-    slots = _acquire_slot(settings, _remaining_time(request_deadline))
+    slots = _acquire_slot(_remaining_time(request_deadline))
     try:
         output_schema = format_schema if format_schema is not None else schema.model_json_schema()
-        prompt = json.dumps(payload, ensure_ascii=False)
-        use_openai = settings.llm_provider == "openai"
-        headers = {}
-        if use_openai:
-            url = settings.llm_base_url + "/responses"
-            headers["Authorization"] = f"Bearer {settings.openai_api_key.get_secret_value().strip()}"
-            request_body = {
-                "model": settings.openai_model,
-                "instructions": system,
-                "input": prompt,
-                "temperature": 0,
-                "max_output_tokens": 700,
-                "store": False,
-                "text": {"format": {
-                    "type": "json_schema", "name": schema.__name__, "schema": output_schema, "strict": False,
-                }},
-            }
-        else:
-            url = settings.llm_base_url + "/api/chat"
-            request_body = {
-                "model": settings.llm_model, "stream": False, "think": False, "keep_alive": settings.llm_keep_alive,
-                "format": output_schema,
-                "options": {"temperature": 0, "num_predict": 700, "num_ctx": 4096},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            }
+        request_body = {
+            "model": settings.openai_model,
+            "instructions": system,
+            "input": json.dumps(payload, ensure_ascii=False),
+            "temperature": 0,
+            "max_output_tokens": 700,
+            "store": False,
+            "text": {"format": {
+                "type": "json_schema", "name": schema.__name__, "schema": output_schema, "strict": False,
+            }},
+        }
         if trace is not None:
             trace["request_body"] = request_body
-        with httpx.Client(timeout=_remaining_time(request_deadline), trust_env=False, follow_redirects=False) as client:
-            response = client.post(url, json=request_body, headers=headers)
-            response.raise_for_status()
-            if len(response.content) > 100000:
-                raise ValueError("Model response too large")
-            response_body = response.json()
-        if use_openai:
-            if response_body["status"] != "completed":
-                raise ValueError("OpenAI response did not complete")
-            content = "".join(
-                part["text"] for item in response_body["output"] if item["type"] == "message"
-                for part in item["content"] if part["type"] == "output_text"
-            )
-            inference_fields = ("model", "status", "usage")
-        else:
-            content = response_body["message"]["content"]
-            inference_fields = ("model", "done", "done_reason", "total_duration", "load_duration", "prompt_eval_count", "eval_count")
+        response_body = _responses_request(settings, request_body, request_deadline)
+        if response_body["status"] != "completed":
+            raise ValueError("OpenAI response did not complete")
+        content = "".join(
+            part["text"] for item in response_body["output"] if item["type"] == "message"
+            for part in item["content"] if part["type"] == "output_text"
+        )
         if trace is not None:
             trace.update(response_content=content,
-                         inference={key: response_body.get(key) for key in inference_fields})
+                         inference={key: response_body.get(key) for key in ("model", "status", "usage")})
         result = schema.model_validate_json(content)
         if trace is not None:
             trace["validated_output"] = result.model_dump(mode="json")
@@ -136,73 +119,39 @@ class FunctionCall(NamedTuple):
     name: str
     arguments: dict
     reply: list[dict]
-    call_id: str | None = None
+    call_id: str
 
     def record_result(self, transcript, result):
         content = json.dumps(result, ensure_ascii=False)
         transcript.extend(self.reply)
-        if self.call_id is None:
-            transcript.append({"role": "tool", "tool_name": self.name, "content": content})
-        else:
-            transcript.append({"type": "function_call_output", "call_id": self.call_id, "output": content})
+        transcript.append({"type": "function_call_output", "call_id": self.call_id, "output": content})
 
 
 def function_step(settings, instructions, tools, transcript, deadline):
+    if settings.llm_provider == "disabled":
+        raise ToolsUnsupported("LLM is disabled")
     request_deadline = min(deadline, monotonic() + settings.llm_timeout_seconds)
-    slots = _acquire_slot(settings, _remaining_time(request_deadline))
+    slots = _acquire_slot(_remaining_time(request_deadline))
     try:
-        use_openai = settings.llm_provider == "openai"
-        if use_openai:
-            path = "/responses"
-            headers = {"Authorization": f"Bearer {settings.openai_api_key.get_secret_value().strip()}"}
-            body = {"model": settings.openai_model, "instructions": instructions, "input": transcript,
-                    "tools": tools, "parallel_tool_calls": False, "store": False, "max_output_tokens": 500,
-                    "include": ["reasoning.encrypted_content"]}
-        elif settings.llm_provider == "ollama":
-            path, headers = "/api/chat", {}
-            body = {"model": settings.llm_model, "stream": False, "think": False, "keep_alive": settings.llm_keep_alive,
-                    "options": {"temperature": 0, "num_predict": 500, "num_ctx": 4096},
-                    "messages": [{"role": "system", "content": instructions}, *transcript],
-                    "tools": [{"type": "function", "function": {key: tool[key] for key in ("name", "description", "parameters")}}
-                              for tool in tools]}
-        else:
-            raise ToolsUnsupported("No native tool protocol for this provider")
-        with httpx.Client(timeout=_remaining_time(request_deadline), trust_env=False, follow_redirects=False) as client:
-            response = client.post(settings.llm_base_url + path, headers=headers, json=body)
-            if response.status_code in {400, 422, 501}:
-                raise ToolsUnsupported("Provider rejected the native tool request")
-            response.raise_for_status()
-            if len(response.content) > 100000:
-                raise ValueError("Model response too large")
-            result = response.json()
+        body = {"model": settings.openai_model, "instructions": instructions, "input": transcript,
+                "tools": tools, "parallel_tool_calls": False, "store": False, "max_output_tokens": 500,
+                "include": ["reasoning.encrypted_content"]}
+        result = _responses_request(settings, body, request_deadline, native_tools=True)
         if not isinstance(result, dict):
             raise ValueError("Invalid function step response")
-        if use_openai:
-            output = result.get("output") if result.get("status") == "completed" else None
-            if not isinstance(output, list) or len(output) > 16 or any(not isinstance(item, dict) for item in output):
-                raise ValueError("Invalid Responses output")
-            calls = [item for item in output if item.get("type") == "function_call"]
-        else:
-            message = result.get("message") if result.get("done") is True else None
-            if not isinstance(message, dict) or message.get("role") != "assistant":
-                raise ValueError("Invalid Ollama message")
-            output, calls = [message], message.get("tool_calls", [])
-        if not isinstance(calls, list) or len(calls) > 1 or any(not isinstance(call, dict) for call in calls):
+        output = result.get("output") if result.get("status") == "completed" else None
+        if not isinstance(output, list) or len(output) > 16 or any(not isinstance(item, dict) for item in output):
+            raise ValueError("Invalid Responses output")
+        calls = [item for item in output if item.get("type") == "function_call"]
+        if len(calls) > 1:
             raise ValueError("Expected at most one function call")
         if not calls:
             return None
-        call_id = None
-        if use_openai:
-            call = calls[0]
-            call_id = call.get("call_id")
-            if not isinstance(call_id, str) or not call_id or len(call_id) > 128:
-                raise ValueError("Invalid call ID")
-            arguments = json.loads(call.get("arguments", ""))
-        else:
-            call = calls[0].get("function")
-            if not isinstance(call, dict):
-                raise ValueError("Invalid Ollama function call")
-            arguments = call.get("arguments")
+        call = calls[0]
+        call_id = call.get("call_id")
+        if not isinstance(call_id, str) or not call_id or len(call_id) > 128:
+            raise ValueError("Invalid call ID")
+        arguments = json.loads(call.get("arguments", ""))
         name = call.get("name")
         if not isinstance(name, str) or not isinstance(arguments, dict):
             raise ValueError("Invalid function name or arguments")
