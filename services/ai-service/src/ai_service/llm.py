@@ -219,7 +219,7 @@ class KnowledgeReply(NamedTuple):
 
 def grounded_reply(settings, question, sources, *, trace=None, extractive=False, single_part=False, deadline=None):
     from .schemas import GroundedAnswer
-    from .grounding import clarification_needed, covers_specifics, echoes_question, explicit_questions, folded, support_spans
+    from .grounding import covers_specifics, echoes_question, explicit_questions, support_spans
     from .knowledge_retrieval import requested_source, text_query
     from .rag import bm25_scores
 
@@ -228,8 +228,6 @@ def grounded_reply(settings, question, sources, *, trace=None, extractive=False,
             trace["grounding_validation"] = {"accepted": False, "reason": reason, "model_called": model_called}
         return KnowledgeReply("needs_clarification", clarification) if clarification else KnowledgeReply("no_evidence")
 
-    if clarification := clarification_needed(question):
-        return decline("missing_user_context", clarification=clarification)
     # Two explicit questions each need their own evidence check. Otherwise a
     # model can spend both answer slots on the first question.
     parts = explicit_questions(question)
@@ -304,16 +302,13 @@ def grounded_reply(settings, question, sources, *, trace=None, extractive=False,
             "Với insufficient hoặc clarify, để sentences rỗng; clarification chỉ dùng cho một câu hỏi lại. "
             "Chỉ trả về JSON theo schema."
         )
-    model_question = question
-    if film_education and re.search(r"\bphuong tien ghi hinh\b", folded(question)):
-        model_question += " Trong câu hỏi, “phương tiện ghi hình” chỉ chất liệu hoặc dạng ghi hình (recording medium)."
     if deadline is not None:
         timeout = min(settings.llm_timeout_seconds, deadline - monotonic())
         if timeout <= 0:
             raise TimeoutError("Chat inference budget exhausted")
         settings = settings.model_copy(update={"llm_timeout_seconds": timeout})
     result = structured(settings, GroundedAnswer, instructions,
-        {"question": model_question, "evidence": evidence}, format_schema=format_schema, deadline=deadline, **trace_options)
+        {"question": question, "evidence": evidence}, format_schema=format_schema, deadline=deadline, **trace_options)
     if result.decision == "insufficient":
         return decline("model_found_insufficient_evidence", model_called=True)
     if result.decision == "clarify":

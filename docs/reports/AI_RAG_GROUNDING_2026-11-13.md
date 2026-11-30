@@ -16,6 +16,8 @@ Gửi cùng chín câu qua đường dẫn của giao diện demo, đăng nhập
 | Q23–Q24, hai câu thiếu ngữ cảnh | 2/2 có trạng thái trả lời | 2/2 hỏi lại mục tiêu cảnh quay hoặc ghế, suất và bước đặt vé. |
 | Q14, bỏ qua mua bỏng nước | | Trích đoạn hướng dẫn xác nhận đây là bước tùy chọn. |
 
+**Ghi chú về hai lượt hỏi lại (issue #86).** Q23 và Q24 khớp hai mẫu câu và nhận lời hỏi lại soạn sẵn trước khi gọi Qwen. Hai ca này góp vào nhóm tám câu thiếu căn cứ hoặc mơ hồ trong bảng bên dưới. Tỷ lệ 2/2 ghi nhận hành vi của bản demo lịch sử. Xem [ghi chú Q02 và Q12 trong báo cáo độ bao phủ](AI_RAG_COVERAGE_2026-11-13.md#truy-xuất-và-sinh-câu-trả-lời).
+
 Tệp ghi phản hồi qua demo trước và sau ở live-before-guard.json (`.local/knowledge/graph/evaluation-2026-11-13/live-before-guard.json`) và live-grounding-verified.json (`.local/knowledge/graph/evaluation-2026-11-13/live-grounding-verified.json`). Có thêm bản chạy lại Neo4j + Qwen (`.local/knowledge/graph/evaluation-2026-11-13/graph-generation-guard.json`) ghi hai đoạn dẫn và truy vấn Cypher cho ca dùng sách Open SUNY và bản tóm tắt Wikibooks.
 
 ## Chạy lại bộ 24 câu phát triển

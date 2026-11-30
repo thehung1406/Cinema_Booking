@@ -9,6 +9,8 @@
 | BM25 | 0,625 → 0,906 | 7/16 → 14/16 | 0/8 → 0/8 |
 | BM25 + Neo4j | 0,719 → 1,000 | 9/16 → 16/16 | 0/8 → 0/8 |
 
+**Ghi chú về số liệu phát triển (issue #86).** Trong cấu hình lịch sử, Q23 và Q24 khớp luật hỏi lại soạn sẵn trước khi gọi mô hình. Ý hỏi về “phương tiện ghi hình” ở Q02 khớp luật chèn lời giải nghĩa vào câu hỏi gửi mô hình. Q12 trong tệp v3 viết bằng tiếng Anh nên không khớp biểu thức tiếng Việt này. Các tỷ lệ trên ghi lại lượt phát triển có các luật đó. Số liệu 14/14 và 10/10 thuộc [lượt phát triển ngày 04/11](../AI_GVHD_CHECKLIST.md#bổ-sung-lần-triển-khai-tiếp-theo-ngày-04-tháng-11).
+
 Sau sửa, BM25 vẫn bỏ sót Q03 và Q12. Graph bổ sung căn cứ giúp cả hai câu có câu trả lời. Trạng thái có câu trả lời chưa chấm mức đúng hay đầy đủ. Ví dụ Q08 vẫn nêu được tác dụng của key light nhưng chưa giải thích fill light bù sáng vào vùng tối. Một số đáp án vẫn dùng tiếng Anh của nguồn gốc.
 
 ## Đối chiếu bảy câu với nguồn

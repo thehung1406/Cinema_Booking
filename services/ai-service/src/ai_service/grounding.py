@@ -24,15 +24,6 @@ def explicit_questions(question):
     return (question,)
 
 
-def clarification_needed(question):
-    query = folded(canonical(question))
-    if re.fullmatch(r"(?:toi |minh |em )?nen (?:chon|dung) (?:goc may|goc quay|co canh) nao cho (?:canh|phan doan) (?:nay|do)[?.! ]*", query):
-        return "Bạn muốn cảnh đó tạo cảm giác gì, chẳng hạn nhân vật trông yếu thế hay mạnh mẽ? Mình sẽ gợi ý góc máy theo mục tiêu của cảnh."
-    if re.fullmatch(r"(?:chiec )?ghe (?:do|nay|kia) (?:la )?(?:cua (?:toi|minh|em) )?(?:cua (?:toi|minh|em)|chua|roi chua|phai khong)[?.! ]*", query):
-        return "Bạn đang nói đến ghế và suất chiếu nào? Bạn đã chọn ghế hay đã thanh toán trên giao diện?"
-    return ""
-
-
 def echoes_question(question, answer):
     question = folded(canonical(question))
     answer = folded(canonical(answer))

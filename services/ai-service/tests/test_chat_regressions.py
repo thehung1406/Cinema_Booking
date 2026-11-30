@@ -87,6 +87,32 @@ def test_detect_intent_regressions(message, expected):
     assert chat.detect_intent(message) == expected
 
 
+@pytest.mark.parametrize("question", [
+    "Tôi nên chọn góc máy nào cho cảnh này?",  # Development Q23
+    "Ghế đó của tôi chưa?",  # Development Q24
+])
+def test_ambiguous_chat_questions_use_normal_retrieval(question, monkeypatch):
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    settings = Settings(database_url="sqlite://", redis_url="redis://localhost/0", llm_provider="disabled")
+    retrieved_questions = []
+
+    def retrieve_empty(db, query, scope, **options):
+        retrieved_questions.append(query)
+        return [], "disabled", []
+
+    monkeypatch.setattr(chat, "retrieve_knowledge", retrieve_empty)
+    with Session(engine) as db:
+        result = chat.chat(db, 1, ChatRequest(message=question), FakeCache(), Reader(), settings)
+    engine.dispose()
+
+    assert retrieved_questions == [question]
+    assert result["status"] == "no_evidence"
+    assert result["sources"] == []
+    assert result["tool"] is None
+    assert "booking" not in result
+
+
 def test_knowledge_retrieval_fallback_failure_returns_tool_unavailable(monkeypatch):
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
