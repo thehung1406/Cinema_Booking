@@ -1,4 +1,5 @@
 import pytest
+from alembic import command
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
@@ -6,6 +7,7 @@ from identity_service.bootstrap import initialize, PERMISSIONS
 from identity_service.models import Permission, Role, RolePermission, User
 from identity_service.main import create_app
 from identity_service.tokens import passwords
+from identity_support import roles_with_permission
 
 BODY = dict(
     username="first-admin",
@@ -16,10 +18,11 @@ BODY = dict(
 
 
 def test_fresh_bootstrap_login_rbac_and_register_without_legacy(
-    identity_store, identity_settings
+    identity_schema, identity_alembic, identity_settings
 ):
-    initialize(identity_store, BODY)
-    with Session(identity_store) as db:
+    command.upgrade(identity_alembic, "head")
+    initialize(identity_schema, BODY)
+    with Session(identity_schema) as db:
         user = db.scalar(select(User))
         assert user.role == "ADMIN" and passwords.verify(
             BODY["password"], user.password
@@ -34,8 +37,9 @@ def test_fresh_bootstrap_login_rbac_and_register_without_legacy(
             )
             == PERMISSIONS
         )
+        assert roles_with_permission(db, "bookings.manage") == {"MANAGER", "ADMIN"}
         original_hash = user.password
-    with TestClient(create_app(identity_settings, engine=identity_store)) as client:
+    with TestClient(create_app(identity_settings, engine=identity_schema)) as client:
         pair = client.post(
             "/auth/login",
             data={"username": BODY["username"], "password": BODY["password"]},
@@ -59,9 +63,9 @@ def test_fresh_bootstrap_login_rbac_and_register_without_legacy(
         assert customer.status_code == 200
     with pytest.raises(RuntimeError, match="not empty"):
         initialize(
-            identity_store, {**BODY, "password": "Never-overwrite-this-password"}
+            identity_schema, {**BODY, "password": "Never-overwrite-this-password"}
         )
-    with Session(identity_store) as db:
+    with Session(identity_schema) as db:
         assert (
             db.scalar(select(User).where(User.username == BODY["username"])).password
             == original_hash

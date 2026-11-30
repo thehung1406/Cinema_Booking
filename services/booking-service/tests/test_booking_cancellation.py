@@ -59,6 +59,19 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     with TestClient(app) as client:
         assert client.patch(path, headers=auth, params=params).status_code == 403
         principal["permissions"] = ["reviews.moderate"]
+        assert client.patch(path, headers=auth, params=params).status_code == 403
+        with Session(ready) as db:
+            booking = db.get(Booking, booking_id)
+            assert (booking.booking_status, booking.payment_status) == ("PENDING", "PENDING")
+            assert db.get(Reservation, reservation_id).status == "CHECKOUT"
+            seats = list(db.scalars(select(SeatStatus)))
+            assert {seat.seat_id: seat.version for seat in seats} == held_versions
+            for seat in seats:
+                assert seat.status == "HOLD"
+                assert seat.reservation_id == reservation_id
+                assert seat.hold_by_user_id == booking.user_id
+
+        principal["permissions"] = ["bookings.manage"]
         missing = client.patch("/bookings/99999/payment-status", headers=auth, params=params)
         assert missing.status_code == 404
         response = client.patch(path, headers=auth, params=params)

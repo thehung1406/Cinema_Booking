@@ -1,5 +1,5 @@
 from fastapi import APIRouter,Depends,Header,HTTPException,Query
-from ..dependencies import get_session,get_current_user,require_staff
+from ..dependencies import get_session,get_current_user,require_permission
 from ..schemas.booking import BookingCreateRequest,BookingDetailResponse
 from ..booking_repo import BookingRepository
 from .. import bookings
@@ -21,6 +21,14 @@ def detail(booking_id:int,db=Depends(get_session),user=Depends(get_current_user)
     if booking.user_id!=user.id: raise HTTPException(403,'Bạn không có quyền xem đơn này')
     return BookingRepository.get_booking_with_details(db,booking_id)
 
-@router.patch('/{booking_id}/payment-status',response_model=BookingDetailResponse)
-def cancel(booking_id:int,payment_status:str=Query(pattern='^(FAILED|CANCELLED)$'),db=Depends(get_session),staff=Depends(require_staff)):
-    return bookings.cancel(db,booking_id,payment_status)
+@router.patch(
+    '/{booking_id}/payment-status',
+    response_model=BookingDetailResponse,
+    dependencies=[Depends(require_permission("bookings.manage"))],
+)
+def cancel(
+    booking_id: int,
+    payment_status: str = Query(pattern='^(FAILED|CANCELLED)$'),
+    db=Depends(get_session),
+):
+    return bookings.cancel(db, booking_id, payment_status)

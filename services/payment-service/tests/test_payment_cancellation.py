@@ -12,7 +12,7 @@ from test_saga import AUTH, deliver, new_order, pair, signed, start
 def test_late_capture_after_cancellation_needs_reconciliation(pair):
     booking_id = new_order(pair)
     callback = signed(pair, start(pair, booking_id))
-    pair.state["permissions"] = ["reviews.moderate", "reports.view"]
+    pair.state["permissions"] = ["bookings.manage", "reports.view"]
     cancel_path = f"/bookings/{booking_id}/payment-status"
     cancel_params = {"payment_status": "CANCELLED"}
     cancelled = pair.bc.patch(cancel_path, headers=AUTH, params=cancel_params)
@@ -79,7 +79,7 @@ def test_staff_cannot_cancel_paid_booking(pair):
     assert pair.pc.get("/payment/vnpay-ipn", params=callback).json()["RspCode"] == "00"
     assert deliver(pair).data["outcome"] == "CONFIRMED"
 
-    pair.state["permissions"] = ["reviews.moderate"]
+    pair.state["permissions"] = ["bookings.manage"]
     response = pair.bc.patch(
         f"/bookings/{booking_id}/payment-status",
         headers=AUTH,

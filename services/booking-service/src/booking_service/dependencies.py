@@ -29,8 +29,6 @@ def require_permission(permission):
         return user
     return check
 
-require_staff=require_permission('reviews.moderate')
-
 def writes(request:Request):
     if not request.app.state.settings.writes_enabled: raise HTTPException(503,'Booking đang chuyển dữ liệu')
 
