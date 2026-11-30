@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from pydantic import BaseModel, Field
 
-from sqlalchemy import select, func, text
+from sqlalchemy import case, select, func, text
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -20,7 +20,7 @@ from cinema_platform.auth import AuthError, require_service_caller
 
 from ..models import Theater, CinemaRoom, Seat, SeatType, Showtime, Operation
 
-from ..schemas import RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
+from ..schemas import OperationRead, RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
 
 from ..public_schemas import (
     TheaterRead,
@@ -73,6 +73,8 @@ def operation_data(op):
         result=op.result,
         created_at=op.created_at,
         updated_at=op.updated_at,
+        retry_count=op.retry_count,
+        next_retry_at=op.next_retry_at,
     )
 
 
@@ -623,21 +625,24 @@ def create_router(app, engine, settings, logger):
             user,
         )
 
-    @router.get("/admin/cinema-operations")
+    @router.get("/admin/cinema-operations", response_model=dict[str, list[OperationRead]])
     def operations(user=Depends(current), db=Depends(database)):
         allowed = [kind for kind, p in PERMISSIONS.items() if p in user.permissions]
         if not allowed:
             raise HTTPException(403, "Bạn không có quyền xem tác vụ Cinema")
-        query = select(Operation).order_by(Operation.created_at.desc()).limit(50)
-        return {
-            "items": [
-                operation_data(op)
-                for op in db.scalars(query)
-                if needed(op.kind) in user.permissions
-            ]
-        }
+        query = (
+            select(Operation)
+            .where(func.split_part(Operation.kind, "_", 1).in_(allowed))
+            .order_by(
+                case((Operation.status == "NEEDS_ATTENTION", 0), else_=1),
+                Operation.updated_at.desc(),
+                Operation.id,
+            )
+            .limit(50)
+        )
+        return {"items": [operation_data(op) for op in db.scalars(query)]}
 
-    @router.get("/admin/cinema-operations/{operation_id}")
+    @router.get("/admin/cinema-operations/{operation_id}", response_model=OperationRead)
     def operation(operation_id: str, user=Depends(current), db=Depends(database)):
         op = db.get(Operation, operation_id)
         if op is None:
@@ -645,6 +650,29 @@ def create_router(app, engine, settings, logger):
         if needed(op.kind) not in user.permissions:
             raise HTTPException(403, "Bạn không có quyền xem tác vụ này")
         return operation_data(op)
+
+    @router.post(
+        "/admin/cinema-operations/{operation_id}/retry",
+        dependencies=[Depends(writes)],
+        response_model=OperationRead,
+        responses={
+            401: {"description": "Identity authentication required"},
+            403: {"description": "Permission required for this operation kind"},
+            404: {"description": "Operation not found"},
+            409: {"description": "Operation cannot currently be resumed"},
+            503: {"description": "Cinema writes or a required service are unavailable"},
+        },
+    )
+    def retry_operation(operation_id: str, user=Depends(current), db=Depends(database)):
+        op = db.get(Operation, operation_id, with_for_update=True)
+        if op is None:
+            raise HTTPException(404, "Tác vụ không tồn tại")
+        if needed(op.kind) not in user.permissions:
+            raise HTTPException(403, "Bạn không có quyền tiếp tục tác vụ này")
+        service.requeue_operation(db, op)
+        result = operation_data(op)
+        db.commit()
+        return result
 
     class MatchRequest(BaseModel):
         message: str = Field(max_length=2000)

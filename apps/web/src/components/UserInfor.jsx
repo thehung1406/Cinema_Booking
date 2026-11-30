@@ -27,7 +27,7 @@ export default function UserInfo() {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!user || !getAccessToken()) {
-      navigate("/loginpage");
+      navigate("/login");
       return;
     }
     const controller = new AbortController();
@@ -40,7 +40,7 @@ export default function UserInfo() {
         if (e.code === "ERR_CANCELED") return;
         if (e.response?.status === 401) {
           clearSession();
-          navigate("/loginpage");
+          navigate("/login");
         } else
           setHistoryError("Không thể tải lịch sử đặt vé. Vui lòng thử lại.");
       })

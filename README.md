@@ -8,7 +8,7 @@ Hai mô hình cảm xúc phim LR/ViSoBERT đã huấn luyện được chia sẻ
 
 Hệ thống đặt vé FastAPI/React đã chuyển sang **9 service có database riêng**: Identity, Catalog, Cinema, Booking, Payment, Review, AI, Notification và Reporting. Gateway cung cấp API chung; Booking giữ ghế/cấp vé, Payment xử lý VNPay và saga, Reporting đọc projection từ sự kiện. Runtime cuối không chạy monolith/Celery cũ.
 
-Source monolith đã được xóa; test/CI hiện chỉ dùng package service và fixture SQL độc lập. Xem [kết quả dọn source](docs/migration/backend-removal.md).
+Source monolith đã được xóa và test/CI hiện dùng package service cùng fixture SQL độc lập. Hợp đồng API của monolith được lưu làm tài liệu lịch sử của mốc trước khi chuyển đổi. [OpenAPI monolith](contracts/openapi/monolith.v1.json) · [Kết quả dọn source](docs/migration/backend-removal.md)
 
 Kết quả và giới hạn kiểm chứng: [M10](docs/migration/reporting-phase.md). Quy trình chạy, bootstrap và phục hồi: [runbook runtime](docs/runbooks/final-runtime.md). Lịch sử từng mốc: [kế hoạch M1–M10](MICROSERVICES_MIGRATION_PLAN.md).
 

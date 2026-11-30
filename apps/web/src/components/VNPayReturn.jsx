@@ -18,7 +18,11 @@ const copies = {
 };
 
 export default function VNPayReturn() {
-  const location = useLocation();
+  const { search } = useLocation();
+  return <PaymentReturn key={search} search={search} />;
+}
+
+function PaymentReturn({ search }) {
   const [booking, setBooking] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [stage, setStage] = useState("loading");
@@ -27,9 +31,18 @@ export default function VNPayReturn() {
   const [bookingId, setBookingId] = useState(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    const query = new URLSearchParams(search);
+    const keys = [...query.keys()];
+    setBooking(null); setTickets([]); setReview(false); setBookingId(null);
+    if (new Set(keys).size !== keys.length) {
+      setStage("UNKNOWN");
+      setMessage("Kết quả thanh toán không hợp lệ vì có tham số bị lặp.");
+      return;
+    }
+
+    const params = Object.fromEntries(query);
     let active = true, timer;
-    const params = Object.fromEntries(new URLSearchParams(location.search));
-    setStage("loading"); setMessage(""); setBooking(null); setTickets([]); setReview(false);
+    setStage("loading"); setMessage("");
     async function verify() {
       try {
         const response = params.vnp_SecureHash
@@ -60,7 +73,7 @@ export default function VNPayReturn() {
     }
     verify();
     return () => { active = false; clearTimeout(timer); };
-  }, [location.search, attempt]);
+  }, [search, attempt]);
   if (stage === "loading") return <PageState loading title="Đang xác minh kết quả thanh toán…" />;
   const copy = copies[stage], Icon = copy[2];
   return <div className="shell page-section max-w-3xl">

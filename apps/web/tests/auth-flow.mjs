@@ -28,16 +28,20 @@ async function signup() {
   await page.getByRole('button', { name: 'Đăng ký tài khoản', exact: true }).click();
   await page.getByRole('heading', { name: 'Tạo tài khoản', exact: true }).waitFor();
 }
-async function fill(password) {
+async function fill(password, email = 'auth-test@example.com') {
   await page.getByLabel('Tên đăng nhập', { exact: true }).fill('auth-test');
   await page.getByLabel('Họ và tên', { exact: true }).fill('Người kiểm thử');
-  await page.getByLabel('Email', { exact: true }).fill('auth-test@gmail.com');
+  await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Mật khẩu', { exact: true }).fill(password);
   await page.getByLabel('Xác nhận mật khẩu', { exact: true }).fill(password);
 }
 try {
   await signup();
   assert.equal(await page.getByLabel('Mật khẩu', { exact: true }).getAttribute('minlength'), '8');
+  await fill('12345678', 'invalid-email');
+  assert.equal(await page.getByLabel('Email', { exact: true }).evaluate(input => input.validity.typeMismatch), true);
+  await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
+  assert.equal(registrations.length, 0, 'Native email validation blocks malformed addresses');
   await fill('1234567');
   await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
   assert.equal(registrations.length, 0, 'Native validation prevents a short password request');
@@ -60,6 +64,7 @@ try {
   await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click();
   await page.waitForURL(base + '/');
   assert.equal(registrations.length, 2);
+  assert.deepEqual(registrations.map(({ email }) => email), ['auth-test@example.com', 'auth-test@example.com']);
   assert.equal(logins.length, 1, 'Registration still automatically logs in');
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });

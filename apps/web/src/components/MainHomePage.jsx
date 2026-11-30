@@ -21,8 +21,8 @@ export default function MainHomePage() {
           <h1>{movie?.title || "Phim & lịch chiếu tại CGV"}</h1>
           <p className="hero-lead">{movie ? [movie.genre, movie.duration].filter(Boolean).join(" · ") : "Xem danh sách phim và chọn lịch chiếu phù hợp với bạn."}</p>
           <div className="hero-actions">
-            <Button to={movie ? `/TicketBooking?filmId=${movie.id}` : "/movie"}><Ticket size={18} aria-hidden="true" />{movie ? "Đặt vé ngay" : "Xem danh sách phim"}</Button>
-            {movie && <Link to={`/MovieDetail/${movie.id}`} className="btn btn-secondary">Chi tiết phim <ArrowUpRight size={18} aria-hidden="true" /></Link>}
+            <Button to={movie ? `/ticket-booking?filmId=${movie.id}` : "/movie"}><Ticket size={18} aria-hidden="true" />{movie ? "Đặt vé ngay" : "Xem danh sách phim"}</Button>
+            {movie && <Link to={`/movie/${movie.id}`} className="btn btn-secondary">Chi tiết phim <ArrowUpRight size={18} aria-hidden="true" /></Link>}
           </div>
           <div className="hero-note"><span>Phim. Rạp. Suất chiếu.</span><Link to="/ticket-booking">Chọn buổi xem của bạn <ArrowRight size={16} aria-hidden="true" /></Link></div>
         </div>

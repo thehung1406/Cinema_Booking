@@ -45,7 +45,7 @@ export default function FoodSelection() {
   useEffect(() => {
     const user = getCurrentUser();
     if (!user?.id || !user.access_token) {
-      navigate("/loginpage", { state: { redirectTo: `/seat-selection/${showtimeId}` } });
+      navigate("/login", { state: { redirectTo: `/seat-selection/${showtimeId}` } });
       return;
     }
     const controller = new AbortController();
@@ -103,7 +103,7 @@ export default function FoodSelection() {
     if (submitting.current || (!pendingCheckout && (!validSeats || seatError || (!skipFood && (menuError || menuLoading))))) return;
     const user = getCurrentUser();
     if (!user?.id || !user.access_token) {
-      navigate("/loginpage", { state: { redirectTo: `/seat-selection/${showtimeId}` } });
+      navigate("/login", { state: { redirectTo: `/seat-selection/${showtimeId}` } });
       return;
     }
     submitting.current = true;
@@ -128,7 +128,7 @@ export default function FoodSelection() {
       } else if (submitted) setPendingCheckout(submitted);
       if (e.response?.status === 401) {
         clearSession();
-        navigate("/loginpage", { state: { redirectTo: `/seat-selection/${showtimeId}` } });
+        navigate("/login", { state: { redirectTo: `/seat-selection/${showtimeId}` } });
       } else {
         setError(errorText(e, "Không thể tạo đơn. Vui lòng thử lại."));
         setAttempt(v => v + 1);

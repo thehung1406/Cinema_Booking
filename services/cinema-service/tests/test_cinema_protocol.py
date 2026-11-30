@@ -1,9 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from threading import Barrier
 from uuid import uuid4
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
@@ -14,6 +17,7 @@ from cinema_service import service
 from cinema_service.clients import Clients,RemoteFailure
 from cinema_service.config import Settings
 from cinema_service.main import create_app
+from cinema_service.worker import due_operation_ids
 
 
 def seed(engine):
@@ -21,8 +25,8 @@ def seed(engine):
         db.add(Theater(id=1,name="Test cinema",address="Test",city="Test")); db.flush()
         db.add(CinemaRoom(id=1,theater_id=1,name="Room",capacity=1,status="ACTIVE")); db.flush()
         db.add(SeatType(id=1,room_id=1,name="Standard",base_price=75000)); db.flush()
-        db.add(Seat(id=1,room_id=1,seat_type_id=1,seat_name="A1",status="ACTIVE"))
-        db.add(Showtime(id=1,film_id=101,format_id=201,room_id=1,show_date=date.today()+timedelta(days=5),
+        db.add(Seat(room_id=1,seat_type_id=1,seat_name="A1",status="ACTIVE"))
+        db.add(Showtime(film_id=101,format_id=201,room_id=1,show_date=date.today()+timedelta(days=5),
             start_time=__import__('datetime').time(18),end_time=__import__('datetime').time(20),
             catalog_binding_id=str(uuid4()),catalog_film_snapshot={"id":101,"title":"Independent film","catalog_version":1,"format_ids":[201],"format_name":"2D"}))
         db.commit()
@@ -41,8 +45,18 @@ class Peer:
     def reference(self,*args): return {}
 
 
-def test_operation_drains_holds_retries_exact_publication_and_opens_only_after_ack(cinema_store):
+class Clock:
+    def __init__(self, monkeypatch):
+        self.now = datetime.now(timezone.utc)
+        monkeypatch.setattr(service, "utcnow", lambda: self.now)
+
+    def advance(self, seconds):
+        self.now += timedelta(seconds=seconds)
+
+
+def test_operation_drains_holds_retries_exact_publication_and_opens_only_after_ack(cinema_store, monkeypatch):
     seed(cinema_store); peer=Peer(); peer.holds=1
+    clock = Clock(monkeypatch)
     with Session(cinema_store) as db:
         op_id=service.create_operation(db,"PRICE_UPDATE",dict(room_id=1,name="Standard",base_price="90000.00"),1,1,91)
     service.execute(cinema_store,op_id,peer)
@@ -59,6 +73,9 @@ def test_operation_drains_holds_retries_exact_publication_and_opens_only_after_a
         assert pub.snapshot["seats"][0]["price"]=="90000.00" and not pub.acknowledged
     assert not peer.opened
     peer.fail_import=False; service.execute(cinema_store,op_id,peer)
+    assert peer.versions == [1]
+    clock.advance(2)
+    service.execute(cinema_store,op_id,peer)
     with Session(cinema_store) as db:
         assert db.get(Operation,op_id).status=="DONE"
         assert db.get(CinemaRoom,1).operation_id is None
@@ -69,18 +86,141 @@ def test_operation_drains_holds_retries_exact_publication_and_opens_only_after_a
     assert len(peer.opened)==1
 
 
-def test_paid_or_referenced_seat_cannot_be_disabled_after_drain(cinema_store):
+def test_retry_budget_parks_applied_work_and_admin_resumes_same_publication(cinema_store, monkeypatch):
+    seed(cinema_store)
+    clock = Clock(monkeypatch)
+    peer = Peer()
+    peer.fail_import = True
+    with Session(cinema_store) as db:
+        op_id = service.create_operation(db, "PRICE_UPDATE", dict(room_id=1, name="Standard", base_price="80000"), 1, 1, 91)
+    for index, delay in enumerate((2, 4, 8, 16, 32), start=1):
+        service.execute(cinema_store, op_id, peer)
+        with Session(cinema_store) as db:
+            op = db.get(Operation, op_id)
+            assert (op.status, op.phase, op.retry_count) == ("RETRY", "PUBLISHING", index)
+            assert op.next_retry_at == clock.now + timedelta(seconds=delay)
+            assert op_id not in due_operation_ids(db, clock.now)
+            assert op_id in due_operation_ids(db, op.next_retry_at)
+        clock.advance(delay)
+    service.execute(cinema_store, op_id, peer)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase, op.retry_count, op.next_retry_at) == ("NEEDS_ATTENTION", "PUBLISHING", 5, None)
+        assert db.get(CinemaRoom, 1).operation_id == op_id
+        assert op_id not in due_operation_ids(db, clock.now)
+        progress, result = op.progress, op.result
+        digest = db.get(Publication, (1, 1)).digest
+        assert db.get(SeatType, 1).base_price == 80000
+        with pytest.raises(HTTPException, match="Phòng đang có tác vụ"):
+            service.create_operation(db, "CLOSE", {}, 1, 1, 91)
+    clock.advance(1000)
+    service.execute(cinema_store, op_id, peer)
+    assert peer.versions == [1] * 6
+
+    identity = {"user_id": 99, "role": "ADMIN", "permissions": ["rooms.manage"], "is_active": True}
+    app = create_app(Settings(writes_enabled=True), engine=cinema_store,
+                     auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=identity)))
+    headers = {"Authorization": "Bearer test"}
+    path = f"/admin/cinema-operations/{op_id}"
+    with TestClient(app) as client:
+        assert client.post(path + "/retry").status_code == 401
+        assert client.post(path + "/retry", headers=headers).status_code == 403
+        assert client.get("/admin/cinema-operations", headers=headers).json() == {"items": []}
+        identity["permissions"] = ["seat_types.manage"]
+        assert client.post("/admin/cinema-operations/absent/retry", headers=headers).status_code == 404
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(lambda _: client.post(path + "/retry", headers=headers), range(2)))
+        assert sorted(reply.status_code for reply in replies) == [200, 409]
+        accepted = next(reply.json() for reply in replies if reply.status_code == 200)
+        assert (accepted["operation_id"], accepted["status"], accepted["retry_count"], accepted["next_retry_at"]) == (op_id, "RETRY", 0, None)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.phase, op.progress, op.result, op.actor_id) == ("PUBLISHING", progress, result, 91)
+    peer.fail_import = False
+    service.execute(cinema_store, op_id, peer)
+    with Session(cinema_store) as db:
+        assert db.get(Operation, op_id).status == "DONE"
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert db.get(Publication, (1, 1)).digest == digest
+        assert db.get(Showtime, 1).sales_version == 1
+    assert peer.versions == [1] * 7
+    assert peer.closed == [(1, 1)]
+
+
+@pytest.mark.parametrize("cinema_store", ["cinema_002"], indirect=True)
+def test_retry_migration_preserves_existing_work_and_makes_it_due(cinema_store):
+    with cinema_store.begin() as conn:
+        conn.execute(text("INSERT INTO theaters (id, name, address, city) VALUES (1, 'Cinema', 'Test', 'Test')"))
+        conn.execute(text("INSERT INTO cinema_rooms (id, theater_id, name, capacity, status, operation_id) "
+                          "VALUES (1, 1, 'Room', 1, 'ACTIVE', 'existing')"))
+        conn.execute(text("INSERT INTO cinema_operations (id, room_id, kind, payload, progress, phase, status, message, actor_id, created_at, updated_at) "
+                          "VALUES ('existing', 1, 'PRICE_UPDATE', '{}', CAST(:progress AS json), "
+                          "'PUBLISHING', 'RETRY', 'Lost ACK', 91, now(), now())"),
+                     {"progress": '{"rooms":[1],"import:2":7}'})
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    with Session(cinema_store) as db:
+        op = db.get(Operation, "existing")
+        assert (op.phase, op.status, op.retry_count, op.next_retry_at) == ("PUBLISHING", "RETRY", 0, None)
+        assert op.progress == {"rooms": [1], "import:2": 7}
+        assert db.get(CinemaRoom, 1).operation_id == op.id
+        assert due_operation_ids(db, datetime.now(timezone.utc)) == [op.id]
+
+
+@pytest.mark.parametrize("kind", ["SEAT_UPDATE", "SEAT_DELETE"])
+def test_paid_or_referenced_seat_cannot_be_changed_after_drain(cinema_store, kind):
     seed(cinema_store); peer=Peer(); peer.holds=1
     with Session(cinema_store) as db:
-        op_id=service.create_operation(db,"SEAT_UPDATE",dict(seat_name="A1",seat_type_id=1,status="INACTIVE"),1,1,91)
+        op_id=service.create_operation(db,kind,dict(seat_name="A1",seat_type_id=1,status="INACTIVE"),1,1,91)
     service.execute(cinema_store,op_id,peer)
     peer.holds=0; peer.refs=1; peer.bookings=1
     service.execute(cinema_store,op_id,peer)
     with Session(cinema_store) as db:
         assert db.get(Operation,op_id).status=="FAILED"
         assert db.get(Seat,1).status=="ACTIVE"
+        assert db.get(Seat,1).deleted_at is None
         assert db.get(Showtime,1).sales_state=="CLOSED"
     assert not peer.opened
+
+
+def test_seat_delete_keeps_history_and_allows_same_name_at_capacity(cinema_store):
+    seed(cinema_store)
+    peer = Peer()
+    with Session(cinema_store) as db:
+        publish_id = service.create_operation(db, "PUBLISH", {}, 1, 1, 91)
+    service.execute(cinema_store, publish_id, peer)
+    with Session(cinema_store) as db:
+        old = db.get(Publication, (1, 1))
+        old_snapshot, old_digest = old.snapshot, old.digest
+        delete_id = service.create_operation(db, "SEAT_DELETE", {}, 1, 1, 91)
+    service.execute(cinema_store, delete_id, peer)
+    with Session(cinema_store) as db:
+        assert db.get(Operation, delete_id).status == "DONE"
+        tombstone = db.get(Seat, 1)
+        assert (tombstone.seat_name, tombstone.seat_type_id) == ("A1", 1)
+        assert tombstone.deleted_at is not None
+        new_snapshot = db.get(Publication, (1, 2)).snapshot
+        assert (new_snapshot["seat_count"], new_snapshot["seats"]) == (0, [])
+        operations = [
+            ("SEAT_DELETE", {}, 404),
+            ("SEAT_UPDATE", dict(seat_name="A1", seat_type_id=1), 404),
+            ("PRICE_DELETE", {}, 409),
+        ]
+        for kind, body, status in operations:
+            with pytest.raises(HTTPException) as error:
+                service.create_operation(db, kind, body, 1, 1, 91)
+            assert error.value.status_code == status
+            db.rollback()
+        create_id = service.create_operation(db, "SEAT_CREATE", dict(seat_name="A1", seat_type_id=1), 1, None, 91)
+    service.execute(cinema_store, create_id, peer)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, create_id)
+        assert op.status == "DONE" and op.target_id != 1
+        assert db.get(Seat, op.target_id).deleted_at is None
+        new_seat, = db.get(Publication, (1, 3)).snapshot["seats"]
+        assert (new_seat["id"], new_seat["seat_name"]) == (op.target_id, "A1")
+        old = db.get(Publication, (1, 1))
+        assert (old.snapshot, old.digest) == (old_snapshot, old_digest)
+        assert old.snapshot["seats"][0]["id"] == 1
 
 
 @pytest.mark.parametrize("kind",["capacity","schedule"])
@@ -164,6 +304,115 @@ def test_terminal_bind_rejection_seals_operation_then_releases_reservation(cinem
     assert peer.released==(binding_id,"release","cinema-operation:"+op_id)
     with Session(cinema_store) as db:
         assert db.get(Operation,op_id).status=="FAILED" and db.get(CinemaRoom,1).operation_id is None
+
+
+def test_database_rejection_compensates_binding_without_retrying_mutation(cinema_store, monkeypatch):
+    seed(cinema_store)
+    clock = Clock(monkeypatch)
+
+    class CatalogPeer(Peer):
+        def __init__(self):
+            super().__init__()
+            self.binds = []
+            self.releases = []
+            self.fail_release = True
+
+        def catalog(self, method, path, *, json):
+            self.binds.append(json["id"])
+            # The concurrent writer commits after Cinema's preflight check. The
+            # database exclusion constraint must still reject Cinema's mutation.
+            with Session(cinema_store) as db:
+                db.add(Showtime(room_id=1, film_id=101, format_id=201,
+                                show_date=date.fromisoformat(json["show_date"]),
+                                start_time=__import__("datetime").time(18),
+                                end_time=__import__("datetime").time(20)))
+                db.commit()
+            return {"id": json["id"], "film_snapshot": {"id": 101}}
+
+        def reference(self, *command):
+            self.releases.append(command)
+            if self.fail_release:
+                raise RemoteFailure(503, "Catalog unavailable")
+
+    peer = CatalogPeer()
+    with Session(cinema_store) as db:
+        body = dict(film_id=101, format_id=201, room_id=1, show_date=(date.today() + timedelta(days=6)).isoformat(),
+                    start_time="18:00", end_time="20:00")
+        op_id = service.create_operation(db, "SHOW_CREATE", body, 1, None, 91)
+    service.execute(cinema_store, op_id, peer)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        binding_id = op.progress["binding_id"]
+        assert (op.status, op.phase, op.retry_count) == ("RETRY", "COMPENSATING", 0)
+        assert len(db.scalars(select(Showtime)).all()) == 2
+        assert db.scalars(select(Publication)).all() == []
+    for delay in (2, 4, 8, 16, 32):
+        service.execute(cinema_store, op_id, peer)
+        clock.advance(delay)
+    service.execute(cinema_store, op_id, peer)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id, with_for_update=True)
+        assert (op.status, op.phase) == ("NEEDS_ATTENTION", "COMPENSATING")
+        assert db.get(CinemaRoom, 1).operation_id is None
+        owner_id = service.create_operation(db, "CLOSE", {}, 1, 1, 92)
+        service.requeue_operation(db, op)
+        db.commit()
+    peer.fail_release = False
+    service.execute(cinema_store, op_id, peer)
+    with Session(cinema_store) as db:
+        assert db.get(Operation, op_id).status == "FAILED"
+        assert db.get(CinemaRoom, 1).operation_id == owner_id
+    assert peer.binds == [binding_id]
+    assert peer.releases == [(binding_id, "release", "cinema-operation:" + op_id)] * 7
+
+
+def test_database_integrity_failure_after_apply_parks_without_releasing_room(cinema_store):
+    seed(cinema_store)
+
+    class BrokenPublish(Peer):
+        def install(self, payload, epoch):
+            raise IntegrityError("publication update", None, RuntimeError("constraint failed"))
+
+    with Session(cinema_store) as db:
+        op_id = service.create_operation(db, "PRICE_UPDATE", dict(room_id=1, name="Standard", base_price="80000"), 1, 1, 91)
+    service.execute(cinema_store, op_id, BrokenPublish())
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase, op.retry_count) == ("NEEDS_ATTENTION", "PUBLISHING", 0)
+        assert db.get(CinemaRoom, 1).operation_id == op_id
+        assert db.get(SeatType, 1).base_price == 80000
+
+
+def test_expired_lost_open_ack_is_fenced_by_a_persisted_close_epoch(cinema_store, monkeypatch):
+    seed(cinema_store)
+    clock = Clock(monkeypatch)
+
+    class LostOpenAndClose(Peer):
+        def open(self, payload, epoch):
+            super().open(payload, epoch)
+            raise RemoteFailure(503, "Lost OPEN ACK")
+
+        def close(self, show_id, epoch):
+            super().close(show_id, epoch)
+            if len(self.closed) == 2:
+                raise RemoteFailure(503, "Lost CLOSE ACK")
+
+    peer = LostOpenAndClose()
+    with Session(cinema_store) as db:
+        op_id = service.create_operation(db, "PRICE_UPDATE", dict(room_id=1, name="Standard", base_price="80000"), 1, 1, 91)
+    service.execute(cinema_store, op_id, peer)
+    monkeypatch.setattr(service, "may_open", lambda _: False)
+    clock.advance(2)
+    service.execute(cinema_store, op_id, peer)
+    clock.advance(4)
+    service.execute(cinema_store, op_id, peer)
+    assert peer.opened == [(1, 3)]
+    assert peer.closed == [(1, 1), (1, 4), (1, 4)]
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert op.status == "DONE" and op.progress["expired-close:1"] == 4
+        assert db.get(Showtime, 1).sales_state == "CLOSED"
+        assert db.get(CinemaRoom, 1).operation_id is None
 
 
 def test_bootstrap_retry_after_lost_open_ack_does_not_replay_older_close(cinema_store):

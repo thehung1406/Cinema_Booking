@@ -1235,6 +1235,12 @@
             "minItems": 1,
             "title": "Seat Ids",
             "description": "Danh sách ID ghế cần giữ"
+          },
+          "require_exact_selection": {
+            "type": "boolean",
+            "title": "Require Exact Selection",
+            "description": "Chỉ dùng lại lượt giữ có cùng danh sách ghế",
+            "default": false
           }
         },
         "type": "object",

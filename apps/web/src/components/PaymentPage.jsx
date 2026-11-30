@@ -29,7 +29,7 @@ export default function PaymentPage() {
       return;
     }
     if (!getAccessToken()) {
-      navigate("/loginpage");
+      navigate("/login");
       return;
     }
     Promise.all([api.get(`/bookings/${cleanId}`, { signal: controller.signal }), api.get(`/payment/status/${cleanId}`, { signal: controller.signal })])
@@ -45,7 +45,7 @@ export default function PaymentPage() {
         if (e.code === "ERR_CANCELED") return;
         if (e.response?.status === 401) {
           clearSession();
-          navigate("/loginpage");
+          navigate("/login");
         } else
           setError(
             e.response?.status === 404
@@ -138,7 +138,7 @@ export default function PaymentPage() {
               <ExternalLink size={16} />
             </Button>
           ) : (
-            <Button to="/TicketBooking" className="w-full">
+            <Button to="/ticket-booking" className="w-full">
               Chọn lịch chiếu khác
             </Button>
           )}

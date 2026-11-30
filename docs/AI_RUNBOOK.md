@@ -223,7 +223,9 @@ AI_RERANKER_URL=
 
 Nếu chạy AI trực tiếp trên host, base URL Ollama là `http://127.0.0.1:11434`. Nếu thử dense trong Docker Desktop, runtime embedding phải lắng nghe trên địa chỉ host Docker truy cập được và cấu hình origin đúng; server mặc định localhost chưa tự cung cấp mạng giữa các container. Không thêm port inference vào gateway công khai.
 
-Ollama portable hiện ở `.local/ollama/ollama.exe`, model ở `.local/ollama-models`, log trong `.local`. Model cần warmup trước bài đo; cold start có thể vượt timeout request. `AI_WRITES_ENABLED` và credential owner vẫn tuân theo runtime chung. Trợ lý hiện không tự giữ ghế/tạo đơn/thanh toán.
+Ollama portable hiện ở `.local/ollama/ollama.exe`, model ở `.local/ollama-models`, log trong `.local`. Model cần warmup trước bài đo; cold start có thể vượt timeout request. `AI_WRITES_ENABLED` và credential owner vẫn tuân theo runtime chung.
+
+LLM hỗ trợ hiểu câu hỏi và tra cứu. Giao diện chat gửi `POST /ai/booking/hold` khi khách nhập mã ghế trong suất đã xác định hoặc bấm **Giữ ghế**, và gọi `/ai/booking/release` khi khách đổi hoặc hủy giữ ghế. Sau khi giữ ghế, khách bấm **Thanh toán** để tạo đơn chỉ gồm vé hoặc **Chọn đồ ăn** để chọn món rồi bấm **Xác nhận đặt vé**. Cả hai nhánh gọi `/ai/booking/checkout` với `Idempotency-Key` và mở trang thanh toán khi có mã đơn. AI Service xác thực và chuyển tiếp Bearer token của khách tới Booking Service.
 
 ```powershell
 & $py scripts/ai/smoke_planner.py

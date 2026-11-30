@@ -31,6 +31,8 @@ const writes = [];
 let cinemaOperation = null;
 let pendingPrice = null;
 let operationDone = false;
+let operationPaused = false;
+let retryAttempts = 0;
 let reportStale = true;
 
 
@@ -48,10 +50,20 @@ await page.route("**/*", async (route) => {
     return respond({ user: { ...user, role }, permissions: role === "MANAGER" ? permissions.slice(0, 4) : permissions });
   }
   if (path === "/admin/cinema-operations") return respond({ items: cinemaOperation ? [cinemaOperation] : [] });
+  if (path === "/admin/cinema-operations/async-price/retry" && method === "POST") {
+    assert.equal(cinemaOperation.status, "NEEDS_ATTENTION");
+    retryAttempts += 1;
+    if (retryAttempts === 1) return respond({ detail: "Chưa thể tiếp tục tác vụ" }, 409);
+    operationPaused = false;
+    cinemaOperation = { ...cinemaOperation, status: "RETRY", message: "Đã xếp lịch tiếp tục tác vụ" };
+    return respond(cinemaOperation);
+  }
   if (path === "/admin/cinema-operations/async-price") {
     if (operationDone) {
       Object.assign(prices[0], pendingPrice);
       cinemaOperation = { ...cinemaOperation, status: "DONE", phase: "DONE", message: "Đã hoàn tất và xác nhận cấu hình bán vé" };
+    } else if (operationPaused) {
+      cinemaOperation = { ...cinemaOperation, status: "NEEDS_ATTENTION", phase: "PUBLISHING", message: "Mất xác nhận công bố" };
     }
     return respond(cinemaOperation);
   }
@@ -163,6 +175,16 @@ try {
   await page.getByRole("dialog").getByRole("status").filter({ hasText: "Đang chờ hold" }).waitFor();
   assert.equal(prices[0].base_price, "75000", "202 acceptance must not display a completed price change");
   assert.equal(await page.getByRole("dialog").getByRole("button", { name: "Lưu thay đổi" }).isDisabled(), true);
+  operationPaused = true;
+  const editor = page.getByRole("dialog");
+  await editor.getByRole("status").filter({ hasText: "giữ quyền thay đổi phòng" }).waitFor();
+  assert.equal(await editor.getByText("Đã hoàn tất thay đổi.", { exact: true }).count(), 0);
+  const retryButton = editor.getByRole("button", { name: "Tiếp tục tác vụ" });
+  await retryButton.click();
+  await editor.getByRole("alert").filter({ hasText: "Chưa thể tiếp tục tác vụ" }).waitFor();
+  await retryButton.click();
+  await editor.getByRole("status").filter({ hasText: "Đã xếp lịch tiếp tục tác vụ" }).waitFor();
+  assert.equal(retryAttempts, 2);
   operationDone = true;
   await page.getByRole("dialog").getByText("Đã hoàn tất thay đổi.", { exact: true }).waitFor();
   await page.getByRole("dialog").getByRole("button", { name: "Đóng", exact: true }).last().click();

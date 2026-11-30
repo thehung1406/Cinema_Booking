@@ -48,11 +48,13 @@ Xác nhận 9 API healthy, gateway `/health/ready`, đủ 5 verified watermark, 
 
 Mỗi service chỉ có own DB owner credential. Report source capture chạy bằng image owner và DB owner tương ứng; Reporting bootstrap chỉ nhận own DB + private HTTP key, không nhận DSN nguồn. JWT signing key ring chỉ Identity; VNPay merchant key chỉ Payment API; SMTP password chỉ Notification dispatcher. RabbitMQ publisher/consumer có permission theo vai trò và topic producer cụ thể. Root runtime không dùng broad `env_file` trên service.
 
-API AI không có model thì trả trạng thái phụ thuộc tương ứng; Review sentiment backend mặc định `disabled`. `model-store/` đang rỗng; chỉ mount artifact được duyệt read-only vào Review inference worker. Train/evaluate ở `pipelines/ml`, không ở request hoặc API image.
+API AI không có model thì trả trạng thái phụ thuộc tương ứng; Review sentiment backend mặc định `disabled`. Hai mô hình cảm xúc phim đã có trong `pipelines/models/sentiment-demo`; kiểm tra bằng `python scripts/ai/check_sentiment_models.py`, rồi chạy Review với cả `compose.yml` và `compose.ai-sentiment-demo.yml` theo [hướng dẫn kích hoạt](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Profile gắn artifact read-only và có đủ thư viện suy luận. Chỉ chạy Compose cơ bản sẽ giữ phân tích ở trạng thái tắt. Train/evaluate ở `pipelines/ml`, không ở request hoặc API image.
 
 ## Giám sát và diễn tập
 
 Theo dõi health/readiness, queue depth/consumer count, outbox pending/failed age, DLQ, Reporting `stale`/watermark age và reconciliation cases Payment. Không chỉ dựa vào API 200 để kết luận report mới nhất. Reporting readiness yêu cầu đủ snapshot; freshness là field riêng, broker outage không xóa projection.
+
+Khi `CATALOG_WRITES_ENABLED=true`, mỗi tiến trình Catalog xóa tối đa 1.000 quote đã hết hạn ít nhất 7 ngày mỗi phút. Log `Expired quotes purged` ghi số dòng đã xóa. Khi gặp lỗi DB, `Quote cleanup deferred` ghi loại lỗi và tiến trình thử lại ở lượt kế tiếp. Chế độ bảo trì `CATALOG_WRITES_ENABLED=false` dừng cả cleanup và ghi qua API. Snapshot món và giá trong Booking vẫn dùng được sau khi Catalog xóa quote.
 
 Scripts: `smoke_final_outages.py` điều phối local Identity/AI/broker outage với marker host; `smoke_reporting_dlq.py` gửi poison kỹ thuật và audited replay cùng ID. Chỉ chạy có cửa sổ bảo trì và operator role đúng DB/broker. Không dùng fixture tiền giả trên runtime thật. Xem [kết quả M10](../migration/reporting-phase.md) và [Reporting recovery](reporting.md).
 

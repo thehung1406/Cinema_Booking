@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, text
 
 
 @pytest.fixture
-def cinema_store(monkeypatch):
+def cinema_store(monkeypatch, request):
     url=os.environ.get("CINEMA_DATABASE_URL", "")
     if "test" not in url: pytest.skip("Isolated Cinema PostgreSQL required")
     root=create_engine(url)
@@ -21,7 +21,7 @@ def cinema_store(monkeypatch):
     monkeypatch.setenv("CINEMA_DATABASE_URL",migration_url.render_as_string(hide_password=False))
     config=Config(str(Path(__file__).resolve().parents[1]/"alembic.ini"))
     try:
-        command.upgrade(config,"head")
+        command.upgrade(config, getattr(request, "param", "head"))
         yield engine
     finally:
         engine.dispose()

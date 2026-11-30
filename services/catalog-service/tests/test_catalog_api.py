@@ -5,11 +5,12 @@ from threading import Barrier
 from zoneinfo import ZoneInfo
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select, func
+from sqlalchemy import select, func, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from catalog_service import service
+from catalog_service import quote_cleanup, service
 from catalog_service.models import Film, Format, ScheduleBinding, FoodQuote, FoodItem, utcnow
-from catalog_service.schemas import BindingRequest
+from catalog_service.schemas import BindingRequest, FoodWrite, QuoteRequest
 from catalog_support import HEADERS, film_body, binding_body
 
 
@@ -135,6 +136,51 @@ def test_quote_preserves_price_components_and_versions_after_menu_edit(catalog_c
     assert len(second["lines"][0]["components"]) == 1
 
 
+def test_menu_and_quote_can_overlap_but_food_write_waits(catalog_client, catalog_store, catalog_settings):
+    selections = QuoteRequest.model_validate({"selections": [{"food_item_id": 3, "quantity": 2}]}).selections
+    edit = FoodWrite.model_validate(dict(name="Changed combo", category="COMBO", price="29999.99",
+        components=[{"food_item_id": 1, "quantity": 2}]))
+
+    with Session(catalog_store) as reader, Session(catalog_store) as concurrent:
+        assert len(service.menu(reader)) == 3
+        concurrent.execute(text("SET LOCAL lock_timeout = '2s'"))
+        assert len(service.menu(concurrent)) == 3
+        concurrent.rollback()
+        concurrent.execute(text("SET LOCAL lock_timeout = '2s'"))
+        assert service.quote(concurrent, selections, catalog_settings).total == Decimal("50000")
+
+        concurrent.execute(text("SET LOCAL lock_timeout = '500ms'"))
+        with pytest.raises(OperationalError) as blocked:
+            service.food_write(concurrent, edit, 3)
+        assert blocked.value.orig.pgcode == "55P03"
+        concurrent.rollback()
+        reader.rollback()
+        assert service.food_write(concurrent, edit, 3)["catalog_version"] == 2
+
+
+def test_quote_waits_for_exclusive_food_write(catalog_client, catalog_store, catalog_settings, monkeypatch):
+    selections = QuoteRequest.model_validate({"selections": [{"food_item_id": 3, "quantity": 2}]}).selections
+    edit = FoodWrite.model_validate(dict(name="Changed combo", category="COMBO", price="29999.99",
+        components=[{"food_item_id": 1, "quantity": 2}]))
+    save = service.save
+    with Session(catalog_store) as writer, Session(catalog_store) as reader:
+        def save_after_checking_reader(db):
+            if db is writer:
+                reader.execute(text("SET LOCAL lock_timeout = '500ms'"))
+                with pytest.raises(OperationalError) as blocked:
+                    service.quote(reader, selections, catalog_settings)
+                assert blocked.value.orig.pgcode == "55P03"
+                reader.rollback()
+            return save(db)
+
+        monkeypatch.setattr(service, "save", save_after_checking_reader)
+        service.food_write(writer, edit, 3)
+        quote = service.quote(reader, selections, catalog_settings)
+        assert quote.total == Decimal("59999.98")
+        assert quote.lines[0]["catalog_version"] == 2
+        assert quote.lines[0]["components"] == [{"food_item_id": 1, "name": "Popcorn", "quantity": 2}]
+
+
 def test_quote_validation_server_price_and_component_availability(catalog_client, catalog_settings):
     client = catalog_client
     headers = caller_headers("booking")
@@ -163,3 +209,19 @@ def test_expiry_and_maintenance_block_new_quotes_and_bindings(catalog_client, ca
     assert client.post('/internal/v1/food-quotes', headers=booking_headers, json={"selections": []}).status_code == 503
     assert client.post('/internal/v1/schedule-bindings', headers=cinema_headers, json=binding_body()).status_code == 503
     assert client.get('/films/').status_code == 200
+
+
+def test_expired_quote_lookup_returns_404_after_purge(catalog_client, catalog_store, catalog_settings):
+    headers = private(catalog_settings)
+    response = catalog_client.post('/internal/v1/food-quotes', headers=headers,
+                                  json={"selections": [{"food_item_id": 1, "quantity": 1}]})
+    assert response.status_code == 200
+    quote_id = response.json()["id"]
+    path = '/internal/v1/food-quotes/' + quote_id
+    assert catalog_client.get(path, headers=headers).status_code == 200
+
+    with Session(catalog_store) as db, db.begin():
+        db.get(FoodQuote, quote_id).expires_at = utcnow() - timedelta(days=8)
+    assert catalog_client.get(path, headers=headers).status_code == 409
+    assert quote_cleanup.purge_expired_quotes(catalog_store, catalog_settings) == 1
+    assert catalog_client.get(path, headers=headers).status_code == 404
