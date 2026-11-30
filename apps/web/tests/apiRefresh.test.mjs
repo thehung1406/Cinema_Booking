@@ -256,7 +256,7 @@ test('a direct 401 from /auth/refresh passes through without ending the session'
   assert.deepEqual(state(), { token: expiredAccess, cleared: 0, redirects: 0 });
 });
 
-test('a 401 from a retried request passes through without another refresh', async () => {
+test('a 401 from a retried request ends the matching session without another refresh', async () => {
   let refreshCalls = 0;
   let retryError;
   const bookingAuth = [];
@@ -277,5 +277,5 @@ test('a 401 from a retried request passes through without another refresh', asyn
   await assert.rejects(client.get('/bookings'), (error) => error === retryError);
   assert.equal(refreshCalls, 1);
   assert.deepEqual(bookingAuth, [`Bearer ${expiredAccess}`, `Bearer ${freshAccess}`]);
-  assert.deepEqual(state(), { token: freshAccess, cleared: 0, redirects: 0 });
+  assert.deepEqual(state(), { token: null, cleared: 1, redirects: 1 });
 });
