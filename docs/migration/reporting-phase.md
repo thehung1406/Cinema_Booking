@@ -42,6 +42,19 @@ Benchmark tách khỏi CI mặc định, PostgreSQL test độc lập, RabbitMQ 
 
 M0.7 hoàn tất ở mức tải local trên. Đây không phải SLA production; cần capacity test trên hạ tầng và workload đích trước triển khai thật.
 
+### Đo lại báo cáo sau khi sửa issue #83
+
+Đo ngày 30/11/2026 trên cùng máy với PostgreSQL 15 và RabbitMQ test. Mỗi phiên bản chạy ba lượt M10 với 100 request, 8 client, 1.000 đơn và 2.000 vé. Bản trước sửa dựa trên commit `0cd31b8`. Bảng ghi trung vị của ba lượt.
+
+| Phiên bản | p95 | Request/giây | Lỗi |
+| --- | ---: | ---: | ---: |
+| Trước sửa | 879,63 ms | 13,20 | 0/300 |
+| Sau sửa | 261,80 ms | 40,81 | 0/300 |
+
+p95 giảm 70,2% và thông lượng đạt 3,09 lần so với bản trước sửa trên cùng máy. Cả ba lượt sau sửa đạt ngưỡng p95 ≤ 2.000 ms. Mốc lịch sử của M10 là 925,61 ms và 11,79 request/giây.
+
+M10 đặt toàn bộ đơn mẫu trong phạm vi báo cáo. Kiểm tra thêm trên 90.173 projection bằng `EXPLAIN (ANALYZE, BUFFERS)` cho kết quả nghiệp vụ giống bản trước sửa. PostgreSQL dùng index cho cấu hình suất chiếu theo bộ lọc và cho booking theo phiên bản suất chiếu. Số dòng projection và kết quả tổng hợp chuyển về ứng dụng giảm xuống 41 khi chỉ lọc theo ngày chiếu và 3 khi thêm phim hoặc rạp.
+
 ## Giới hạn vận hành còn lại
 
 M1–M10 và cutover local đã hoàn tất. Deploy production, thời hạn lưu backup thực tế, secret rotation/monitoring theo hạ tầng, merchant/SMTP thật và SLA sản xuất thuộc cấu hình vận hành môi trường đích. `model-store/` local đang rỗng và sentiment backend tắt: chưa có model production được cung cấp/đánh giá, không tự sinh nhãn hoặc train từ dữ liệu chưa duyệt. Không có tuyên bố đã thực hiện refund/settlement với VNPay thật. Legacy archive giữ tối thiểu 30 ngày và chỉ dọn trong đợt riêng sau phê duyệt lưu trữ.
