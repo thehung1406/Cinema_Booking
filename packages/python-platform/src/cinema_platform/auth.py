@@ -1,7 +1,19 @@
-"""Fail-closed, uncached identity adapter; no JWT signing key in consumers."""
+"""Fail-closed, uncached identity adapter and per-caller internal service auth."""
+
+from collections.abc import Callable, Collection, Mapping
+import hashlib
+import hmac
+import re
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_SERVICE_AUTH_DETAILS = {
+    503: "Service caller credentials are not configured",
+    401: "Invalid service credential",
+    403: "Service caller is not permitted",
+}
 
 
 class Principal(BaseModel):
@@ -16,6 +28,65 @@ class AuthError(Exception):
     def __init__(self, status_code: int):
         self.status_code = status_code
         super().__init__("Identity validation failed")
+
+
+def hash_service_key(raw_key: str) -> str:
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def verify_service_caller(
+    x_service_key: str,
+    caller_key_hashes: Mapping[str, str],
+    allowed: Collection[str],
+) -> str:
+    allowed_set = frozenset(allowed)
+    if not allowed_set:
+        raise ValueError("Allowed callers must not be empty")
+    if not caller_key_hashes:
+        raise AuthError(503)
+    seen: set[str] = set()
+    for caller, expected in caller_key_hashes.items():
+        if not caller or not isinstance(expected, str) or not _SHA256_HEX.fullmatch(expected):
+            raise AuthError(503)
+        if expected in seen:
+            raise AuthError(503)
+        seen.add(expected)
+    if len(x_service_key) < 32 or len(x_service_key) > 512:
+        raise AuthError(401)
+    digest = hash_service_key(x_service_key)
+    matched: str | None = None
+    # Scan every entry without short-circuiting so response timing does not leak slot order.
+    for caller, expected in caller_key_hashes.items():
+        if hmac.compare_digest(digest, expected):
+            matched = caller
+    if matched is None:
+        raise AuthError(401)
+    if matched not in allowed_set:
+        raise AuthError(403)
+    return matched
+
+
+def require_service_caller(
+    caller_key_hashes: Mapping[str, str] | Callable[[], Mapping[str, str]],
+    allowed: Collection[str],
+):
+    from fastapi import Header, HTTPException
+
+    allowed_set = frozenset(allowed)
+    if not allowed_set:
+        raise ValueError("Allowed callers must not be empty")
+
+    def dependency(x_service_key: str = Header(default="")) -> str:
+        hashes = caller_key_hashes() if callable(caller_key_hashes) else caller_key_hashes
+        try:
+            return verify_service_caller(x_service_key, hashes, allowed_set)
+        except AuthError as exc:
+            raise HTTPException(
+                exc.status_code,
+                _SERVICE_AUTH_DETAILS.get(exc.status_code, "Service authentication failed"),
+            ) from exc
+
+    return dependency
 
 
 class AuthClient:

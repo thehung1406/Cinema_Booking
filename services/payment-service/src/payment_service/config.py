@@ -1,11 +1,12 @@
 from contextvars import ContextVar
 import httpx
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings,SettingsConfigDict
 
 class Settings(BaseSettings):
     database_url:str
     service_key:str=''
+    caller_key_hashes:dict[str,str]=Field(default_factory=dict,repr=False)
     identity_origin:str='http://identity-service:8084'
     booking_origin:str='http://booking-service:8087'
     writes_enabled:bool=False

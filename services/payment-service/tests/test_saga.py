@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select,text,func
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
+from cinema_platform.auth import hash_service_key
 from cinema_platform.events import EventEnvelope,OutboxRecord,InboxRecord,ReplayAudit
 from cinema_platform.outbox import relay_one
 from cinema_platform.broker import Publisher,connect
@@ -25,19 +26,25 @@ from payment_service.main import create_app
 from payment_service.models import Payment,Checkout,ProviderResult,Fulfillment,Case,now
 from payment_service import clients,service,reconcile
 
-KEY='isolated-internal-service-key-32-characters-test-only'
+BOOKING_KEY='isolated-booking-service-key-32-characters-test-only'
+PAYMENT_KEY='isolated-payment-service-key-32-characters-test-only'
+REPORTING_KEY='isolated-reporting-service-key-32-characters-test-only'
+AI_KEY='isolated-ai-service-key-32-characters-test-only'
+KEY=REPORTING_KEY
 AUTH={'Authorization':'Bearer isolated-token'}
 
 @pytest.fixture
 def pair(ready,payment_store,monkeypatch):
     state=dict(user_id=1,role='USER',is_active=True,permissions=[])
     with ready.begin() as conn: conn.execute(text("UPDATE payment_ownership SET owner='service'"))
-    ba=booking_app(BookingSettings(service_key=KEY,writes_enabled=True),engine=ready,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
-    cfg=Settings(service_key=KEY,writes_enabled=True,tmn_code='isolated-test-merchant',hash_secret='isolated-test-payment-key')
+    booking_hashes={'ai':hash_service_key(AI_KEY),'booking':hash_service_key(BOOKING_KEY),'payment':hash_service_key(PAYMENT_KEY),'reporting':hash_service_key(REPORTING_KEY)}
+    payment_hashes={'payment':hash_service_key(PAYMENT_KEY),'reporting':hash_service_key(REPORTING_KEY)}
+    ba=booking_app(BookingSettings(service_key=BOOKING_KEY,caller_key_hashes=booking_hashes,writes_enabled=True),engine=ready,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
+    cfg=Settings(service_key=PAYMENT_KEY,caller_key_hashes=payment_hashes,writes_enabled=True,tmn_code='isolated-test-merchant',hash_secret='isolated-test-payment-key')
     pa=create_app(cfg,engine=payment_store,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
     with TestClient(ba) as bc,TestClient(pa) as pc:
         def call(path):
-            res=bc.get(path,headers={'X-Service-Key':KEY})
+            res=bc.get(path,headers={'X-Service-Key':PAYMENT_KEY})
             if res.status_code!=200: raise HTTPException(res.status_code,'Booking unavailable')
             return res.json()
         monkeypatch.setattr(clients,'booking_call',call)
@@ -141,6 +148,8 @@ def test_auth_private_checkout_and_single_owner_fence(pair):
     bid=new_order(pair)
     assert pair.pc.post('/payment/vnpay-url',json={'bookingId':bid}).status_code==401
     assert pair.bc.get(f'/internal/v1/checkouts/{bid}').status_code==401
+    assert pair.bc.get(f'/internal/v1/checkouts/{bid}',headers={'X-Service-Key':AI_KEY}).status_code==403
+    assert pair.bc.get('/internal/v1/payment-results/1',headers={'X-Service-Key':AI_KEY}).status_code==403
     pair.state['user_id']=2
     assert pair.pc.post('/payment/vnpay-url',headers=AUTH,json={'bookingId':bid}).status_code==403
     assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).status_code==403

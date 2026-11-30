@@ -200,16 +200,35 @@ def test_showtime_facts_apply_start_time_before_limit(booking_store):
             db.add(SalesGate(showtime_id=identifier, sales_version=1, is_open=is_open))
         db.commit()
 
-    key = "a" * 32
-    app = create_app(Settings(service_key=key), engine=booking_store)
+    from cinema_platform.auth import hash_service_key
+
+    ai_key = "a" * 32
+    payment_key = "p" * 32
+    app = create_app(
+        Settings(
+            service_key="b" * 32,
+            caller_key_hashes={
+                "ai": hash_service_key(ai_key),
+                "payment": hash_service_key(payment_key),
+            },
+        ),
+        engine=booking_store,
+    )
     payload = {"call": {"name": "get_showtimes", "context": {"film_id": 1, "theater_id": 2,
                                                             "show_date": day.isoformat()}}}
-    headers = {"X-Service-Key": key}
+    headers = {"X-Service-Key": ai_key}
     path = "/internal/v1/booking-read/tool"
     with TestClient(app) as client:
         response = client.post(path, json=payload, headers=headers)
         assert response.status_code == 200, response.text
         assert [row["id"] for row in response.json()] == [f"showtime:{identifier}" for identifier in range(10, 30)]
+
+        # Same AI key must be rejected with 403 on payment and sales endpoints; payment key cannot call AI tool.
+        assert client.get("/internal/v1/payment-results/1", headers=headers).status_code == 403
+        assert client.get("/internal/v1/checkouts/1", headers=headers).status_code == 403
+        assert client.get("/internal/v1/sales/1/state", headers=headers).status_code == 403
+        assert client.post(path, json=payload, headers={"X-Service-Key": payment_key}).status_code == 403
+        assert client.get("/internal/v1/payment-results/1", headers={"X-Service-Key": payment_key}).status_code == 404
 
         for start_after in ("20:00:00", "20:15:00"):
             payload["call"]["context"]["start_after"] = start_after

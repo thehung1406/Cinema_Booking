@@ -50,22 +50,25 @@ def test_real_identity_booking_payment_notification_through_gateway(
                 request=req,
             )
 
+    import os
+    booking_key = os.environ["BOOKING_SERVICE_KEY"]
+
     def introspect(req):
         response = identity_client.post(
             "/internal/v1/auth/introspect",
-            headers={"X-Service-Key": identity_settings.service_key},
+            headers={"X-Service-Key": req.headers["x-service-key"]},
             json=json.loads(req.content),
         )
         return httpx.Response(response.status_code, json=response.json(), request=req)
 
     auth_http = httpx.AsyncClient(transport=httpx.MockTransport(introspect))
-    auth = AuthClient(auth_http, "http://identity.test", identity_settings.service_key)
+    auth = AuthClient(auth_http, "http://identity.test", booking_key)
     pair.bc.app.state.auth = pair.pc.app.state.auth = auth
 
     def contact(user_id):
         result = identity_client.post(
             "/internal/v1/users/profiles",
-            headers={"X-Service-Key": identity_settings.service_key},
+            headers={"X-Service-Key": booking_key},
             json={"user_ids": [user_id]},
         )
         assert result.status_code == 200

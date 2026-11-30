@@ -1,7 +1,5 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from secrets import compare_digest
-
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Query, Response
@@ -12,7 +10,7 @@ from sqlalchemy import func, or_, text
 
 from sqlmodel import Session, select
 
-from cinema_platform.auth import AuthError
+from cinema_platform.auth import AuthError, require_service_caller
 
 from .. import chat as chat_service, documents, history, knowledge_versions
 from ..booking_tools import BookingTools, CheckoutRequest, ReleaseSelection, SeatSelection
@@ -70,11 +68,8 @@ def create_router(app, engine, settings, logger, cache):
         if not settings.writes_enabled:
             raise HTTPException(503, "AI đang chuyển dữ liệu; chưa mở quyền ghi")
 
-    def private(x_service_key: str = Header(default="")):
-        if len(settings.service_key) < 32:
-            raise HTTPException(503, "Service credential is not configured")
-        if not compare_digest(x_service_key.encode(), settings.service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
+    def allow(*callers: str):
+        return Depends(require_service_caller(lambda: settings.caller_key_hashes, callers))
 
     @router.get("/health/live")
     def live():
@@ -94,7 +89,7 @@ def create_router(app, engine, settings, logger, cache):
 
     @router.get(
         "/internal/v1/migration/state",
-        dependencies=[Depends(private)],
+        dependencies=[allow("ai", "operator")],
         include_in_schema=False,
     )
     def migration_state():

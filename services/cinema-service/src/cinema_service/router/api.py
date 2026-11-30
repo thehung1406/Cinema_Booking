@@ -2,8 +2,6 @@
 
 from datetime import date, datetime
 
-from secrets import compare_digest
-
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Header, HTTPException, Query
@@ -18,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from sqlalchemy.orm import Session
 
-from cinema_platform.auth import AuthError
+from cinema_platform.auth import AuthError, require_service_caller
 
 from ..models import Theater, CinemaRoom, Seat, SeatType, Showtime, Operation
 
@@ -89,11 +87,8 @@ def create_router(app, engine, settings, logger):
         if not settings.writes_enabled:
             raise HTTPException(503, "Cinema đang chuyển dữ liệu")
 
-    def private(x_service_key: str = Header(default="")):
-        if len(settings.service_key) < 32:
-            raise HTTPException(503, "Cinema service credential is not configured")
-        if not compare_digest(x_service_key.encode(), settings.service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
+    def allow(*callers: str):
+        return Depends(require_service_caller(lambda: settings.caller_key_hashes, callers))
 
     async def current(authorization: str = Header(default="")):
         scheme, _, token = authorization.partition(" ")
@@ -158,7 +153,7 @@ def create_router(app, engine, settings, logger):
 
     @router.get(
         "/internal/v1/migration/state",
-        dependencies=[Depends(private)],
+        dependencies=[allow("cinema", "operator")],
         include_in_schema=False,
     )
     def migration_state():
@@ -660,7 +655,7 @@ def create_router(app, engine, settings, logger):
         offset: int = Field(default=0, ge=0)
         limit: int = Field(default=20, ge=1, le=100)
 
-    @router.post("/internal/v1/theaters/search", dependencies=[Depends(private)], include_in_schema=False)
+    @router.post("/internal/v1/theaters/search", dependencies=[allow("ai")], include_in_schema=False)
     def theater_search(body: TheaterSearch, db=Depends(database)):
         query = select(Theater).where(Theater.deleted_at.is_(None))
         if body.q:
@@ -673,7 +668,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/theaters/matches",
-        dependencies=[Depends(private)],
+        dependencies=[allow("ai")],
         include_in_schema=False,
     )
     def theater_matches(body: MatchRequest, db=Depends(database)):
@@ -694,5 +689,7 @@ def create_router(app, engine, settings, logger):
 
     from cinema_platform.reporting import source_router
 
-    router.include_router(source_router(engine, settings.service_key, "cinema"))
+    router.include_router(
+        source_router(engine, lambda: settings.caller_key_hashes, "cinema")
+    )
     return router

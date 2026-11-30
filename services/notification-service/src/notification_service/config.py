@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     amqp_url: str = ""
     identity_origin: str = "http://fastapi:8000"
     service_key: str = ""
+    caller_key_hashes: dict[str, str] = Field(default_factory=dict, repr=False)
     smtp_host: str = "mailpit"
     smtp_port: int = Field(default=1025, ge=1, le=65535)
     smtp_user: str = ""

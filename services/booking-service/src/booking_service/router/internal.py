@@ -1,52 +1,52 @@
 from datetime import date
 from fastapi import APIRouter,Depends,HTTPException,Request
 from pydantic import BaseModel,Field
-from ..dependencies import private,writes,get_session
+from ..dependencies import allow,writes,get_session
 from ..schemas.sales import SalesCommand,ImportSales,OpenSales
 from .. import sales,facts
 from ..schemas.options import BookingOptions
 
-router=APIRouter(dependencies=[Depends(private)],include_in_schema=False)
+router=APIRouter(include_in_schema=False)
 
 
-@router.post('/internal/v1/booking-read/options')
+@router.post('/internal/v1/booking-read/options',dependencies=[allow('ai')])
 def booking_options(body:BookingOptions,db=Depends(get_session)):
     from ..options import discover
     return discover(db,body)
 
-@router.get('/internal/v1/migration/state')
+@router.get('/internal/v1/migration/state',dependencies=[allow('booking','operator')])
 def migration(request:Request): return dict(writes_enabled=request.app.state.settings.writes_enabled)
 
-@router.post('/internal/v1/sales/{showtime_id}/close',dependencies=[Depends(writes)])
+@router.post('/internal/v1/sales/{showtime_id}/close',dependencies=[allow('cinema'),Depends(writes)])
 def close(showtime_id:int,body:SalesCommand,db=Depends(get_session)): return sales.close(db,showtime_id,body.epoch)
 
-@router.post('/internal/v1/sales/{showtime_id}/import',dependencies=[Depends(writes)])
+@router.post('/internal/v1/sales/{showtime_id}/import',dependencies=[allow('cinema'),Depends(writes)])
 def install(showtime_id:int,body:ImportSales,db=Depends(get_session)):
     if showtime_id!=body.snapshot.showtime_id: raise HTTPException(409,'Sai suất công bố')
     return sales.install(db,body.snapshot,body.digest,body.epoch)
 
-@router.post('/internal/v1/sales/{showtime_id}/open',dependencies=[Depends(writes)])
+@router.post('/internal/v1/sales/{showtime_id}/open',dependencies=[allow('cinema'),Depends(writes)])
 def open_sales(showtime_id:int,body:OpenSales,db=Depends(get_session)): return sales.open_sales(db,showtime_id,body.sales_version,body.digest,body.epoch)
 
-@router.get('/internal/v1/sales/{showtime_id}/state')
+@router.get('/internal/v1/sales/{showtime_id}/state',dependencies=[allow('cinema')])
 def state(showtime_id:int,seat_id:int|None=None,db=Depends(get_session)):
     row=sales.gate(db,showtime_id,lock=True,create=True)
     result=dict(epoch=row.epoch,is_open=row.is_open,sales_version=row.sales_version,**sales.stats(db,showtime_id,seat_id=seat_id))
     db.commit(); return result
 
-@router.get('/internal/v1/booking-read/report')
+@router.get('/internal/v1/booking-read/report',dependencies=[allow('reporting','operator')])
 def report(start_date:date,end_date:date,film_id:int|None=None,theater_id:int|None=None,db=Depends(get_session)):
     if end_date<start_date: raise HTTPException(422,'Sai khoảng ngày')
     return facts.report(db,start_date,end_date,film_id,theater_id)
 
 class Verification(BaseModel): items:list[dict]=Field(max_length=100)
 
-@router.post('/internal/v1/booking-read/verified')
+@router.post('/internal/v1/booking-read/verified',dependencies=[allow('review')])
 def verified(body:Verification,db=Depends(get_session)):
     if any(set(i)!={'user_id','film_id'} or not all(isinstance(v,int) and v>0 for v in i.values()) for i in body.items): raise HTTPException(422,'Sai danh sách xác minh')
     return facts.verified(db,body.items)
 
-@router.get('/internal/v1/booking-read/candidates')
+@router.get('/internal/v1/booking-read/candidates',dependencies=[allow('ai','review')])
 def candidates(theater_id:int|None=None,show_date:date|None=None,evening:bool=False,db=Depends(get_session)):
     from ..models import SalesConfiguration as Config
     query=sales.future_query(theater_id=theater_id,show_date=show_date,evening=evening).subquery()
@@ -59,7 +59,7 @@ class Context(BaseModel):
     showtime_id:int|None=Field(default=None,gt=0)
     show_date:date|None=None
 
-@router.post('/internal/v1/booking-read/context')
+@router.post('/internal/v1/booking-read/context',dependencies=[allow('ai')])
 def context(body:Context,db=Depends(get_session)):
     if body.showtime_id:
         item=sales.configuration(db,body.showtime_id)
@@ -70,12 +70,12 @@ class Invocation(BaseModel):
     call:dict
     evening:bool=False
 
-@router.post('/internal/v1/booking-read/tool')
+@router.post('/internal/v1/booking-read/tool',dependencies=[allow('ai')])
 def tool(body:Invocation,db=Depends(get_session)):
     context(Context.model_validate(body.call.get('context') or {}),db)
     return facts.tool(db,body.call,body.evening)
 
-@router.get('/internal/v1/checkouts/{booking_id}')
+@router.get('/internal/v1/checkouts/{booking_id}',dependencies=[allow('payment')])
 def checkout(booking_id:int,db=Depends(get_session)):
     from ..booking_repo import BookingRepository
     from ..checkout import require_checkout
@@ -87,7 +87,7 @@ def checkout(booking_id:int,db=Depends(get_session)):
 
 class Bridge(BaseModel): booking_id:int=Field(gt=0)
 
-@router.post('/internal/v1/booking-read/legacy-email',dependencies=[Depends(writes)])
+@router.post('/internal/v1/booking-read/legacy-email',dependencies=[allow('operator'),Depends(writes)])
 def legacy_email(body:Bridge,db=Depends(get_session)):
     from ..booking_repo import BookingRepository
     from ..events import booking_confirmed
@@ -100,12 +100,12 @@ def legacy_email(body:Bridge,db=Depends(get_session)):
     db.commit(); return dict(migrated=True,sent=False)
 
 
-@router.get('/internal/v1/payment-ownership')
+@router.get('/internal/v1/payment-ownership',dependencies=[allow('payment','operator')])
 def payment_ownership(db=Depends(get_session)):
     from ..payment_ownership import owner
     return dict(owner=owner(db))
 
-@router.get('/internal/v1/payment-results/{payment_id}')
+@router.get('/internal/v1/payment-results/{payment_id}',dependencies=[allow('payment')])
 def payment_result(payment_id:int,db=Depends(get_session)):
     from ..models.payment_saga import PaymentReceipt
     row=db.get(PaymentReceipt,payment_id)

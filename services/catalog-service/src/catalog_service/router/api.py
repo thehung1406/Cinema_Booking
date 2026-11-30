@@ -2,8 +2,6 @@
 
 from datetime import datetime, timezone
 
-from secrets import compare_digest
-
 from zoneinfo import ZoneInfo
 
 import unicodedata
@@ -16,7 +14,7 @@ from sqlalchemy import select, func, text
 
 from sqlalchemy.orm import Session
 
-from cinema_platform.auth import AuthError
+from cinema_platform.auth import AuthError, require_service_caller
 
 from ..models import Film, Format, Genre, FoodQuote, ScheduleBinding, utcnow
 
@@ -57,11 +55,8 @@ def create_router(app, engine, settings, logger):
         with Session(engine) as db:
             yield db
 
-    def private(x_service_key: str = Header(default="")):
-        if len(settings.service_key) < 32:
-            raise HTTPException(503, "Catalog service credential is not configured")
-        if not compare_digest(x_service_key.encode(), settings.service_key.encode()):
-            raise HTTPException(401, "Invalid service credential")
+    def allow(*callers: str):
+        return Depends(require_service_caller(lambda: settings.caller_key_hashes, callers))
 
     def writes():
         if not settings.writes_enabled:
@@ -103,7 +98,7 @@ def create_router(app, engine, settings, logger):
 
     @router.get(
         "/internal/v1/migration/state",
-        dependencies=[Depends(private)],
+        dependencies=[allow("catalog", "operator")],
         include_in_schema=False,
     )
     def migration_state():
@@ -206,7 +201,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/films/batch",
-        dependencies=[Depends(private)],
+        dependencies=[allow("ai", "review")],
         include_in_schema=False,
     )
     def batch(body: FilmIds, db=Depends(database)):
@@ -217,7 +212,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/films/search",
-        dependencies=[Depends(private)],
+        dependencies=[allow("ai")],
         include_in_schema=False,
     )
     def search(body: FilmSearch, db=Depends(database)):
@@ -246,7 +241,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/films/matches",
-        dependencies=[Depends(private)],
+        dependencies=[allow("ai")],
         include_in_schema=False,
     )
     def matches(body: FilmMatch, db=Depends(database)):
@@ -260,7 +255,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/schedule-bindings",
-        dependencies=[Depends(private), Depends(writes)],
+        dependencies=[allow("cinema"), Depends(writes)],
         include_in_schema=False,
     )
     def bind(body: BindingRequest, db=Depends(database)):
@@ -271,7 +266,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/schedule-bindings/{binding_id}/{action}",
-        dependencies=[Depends(private), Depends(writes)],
+        dependencies=[allow("cinema"), Depends(writes)],
         include_in_schema=False,
     )
     def reference(
@@ -318,7 +313,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/food-quotes",
-        dependencies=[Depends(private), Depends(writes)],
+        dependencies=[allow("booking"), Depends(writes)],
         include_in_schema=False,
     )
     def quote(body: QuoteRequest, db=Depends(database)):
@@ -326,7 +321,7 @@ def create_router(app, engine, settings, logger):
 
     @router.get(
         "/internal/v1/food-quotes/{quote_id}",
-        dependencies=[Depends(private)],
+        dependencies=[allow("booking")],
         include_in_schema=False,
     )
     def read_quote(quote_id: str, db=Depends(database)):
@@ -344,5 +339,7 @@ def create_router(app, engine, settings, logger):
 
     from cinema_platform.reporting import source_router
 
-    router.include_router(source_router(engine, settings.service_key, "catalog"))
+    router.include_router(
+        source_router(engine, lambda: settings.caller_key_hashes, "catalog")
+    )
     return router

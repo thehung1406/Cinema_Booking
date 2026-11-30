@@ -19,8 +19,10 @@ from booking_service.booking_repo import BookingRepository
 
 
 def test_booking_uses_real_catalog_quote_and_keeps_combo_snapshot_after_menu_edit(ready,catalog_client,catalog_settings,monkeypatch):
+    import os
+    booking_key=os.environ['BOOKING_SERVICE_KEY']
     def call(method,path,**kwargs):
-        response=catalog_client.request(method,path,headers={'X-Service-Key':catalog_settings.service_key},**kwargs)
+        response=catalog_client.request(method,path,headers={'X-Service-Key':booking_key},**kwargs)
         if response.status_code!=200: raise HTTPException(response.status_code,response.text)
         return response.json()
     monkeypatch.setattr(catalog,'call',call)

@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     database_url: str = "sqlite:///./identity.db"
     service_key: str = ""
+    caller_key_hashes: dict[str, str] = Field(default_factory=dict, repr=False)
     writes_enabled: bool = False
     issuer: str = "cinema-identity"
     audience: str = "cinema-api"

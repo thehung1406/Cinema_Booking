@@ -137,7 +137,7 @@ services:
       AI_MODEL_URL: ${AI_MODEL_URL:-}
       AI_REDIS_URL: redis://ai-redis:6379/0
       AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-10}
-      AI_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY}
       AI_WRITES_ENABLED: ${AI_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -174,7 +174,8 @@ services:
       AI_RERANKER_URL: ${AI_RERANKER_URL:-}
       AI_REDIS_URL: redis://ai-redis:6379/0
       AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-10}
-      AI_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY}
+      AI_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       AI_WRITES_ENABLED: ${AI_WRITES_ENABLED:-false}
       AI_DIRECT_READS_ENABLED: 'true'
     healthcheck:
@@ -234,7 +235,7 @@ services:
       BOOKING_CATALOG_ORIGIN: http://catalog-service:8085
       BOOKING_DATABASE_URL: postgresql+psycopg2://booking_owner:${BOOKING_DB_PASSWORD}@booking-db:5432/cinema_booking
       BOOKING_IDENTITY_ORIGIN: http://identity-service:8084
-      BOOKING_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      BOOKING_SERVICE_KEY: ${BOOKING_SERVICE_KEY}
       BOOKING_WRITES_ENABLED: ${BOOKING_WRITES_ENABLED:-false}
       BOOKING_PAYMENT_STORAGE_OWNER: service
     networks:
@@ -300,7 +301,8 @@ services:
       BOOKING_CATALOG_ORIGIN: http://catalog-service:8085
       BOOKING_DATABASE_URL: postgresql+psycopg2://booking_owner:${BOOKING_DB_PASSWORD}@booking-db:5432/cinema_booking
       BOOKING_IDENTITY_ORIGIN: http://identity-service:8084
-      BOOKING_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      BOOKING_SERVICE_KEY: ${BOOKING_SERVICE_KEY}
+      BOOKING_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       BOOKING_WRITES_ENABLED: ${BOOKING_WRITES_ENABLED:-false}
       BOOKING_PAYMENT_STORAGE_OWNER: service
     healthcheck:
@@ -379,7 +381,7 @@ services:
       CATALOG_DATABASE_URL: postgresql+psycopg2://catalog_owner:${CATALOG_DB_PASSWORD}@catalog-db:5432/cinema_catalog
       CATALOG_IDENTITY_ORIGIN: http://identity-service:8084
       CATALOG_QUOTE_SECONDS: ${CATALOG_QUOTE_SECONDS:-120}
-      CATALOG_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CATALOG_SERVICE_KEY: ${CATALOG_SERVICE_KEY}
       CATALOG_WRITES_ENABLED: ${CATALOG_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -396,7 +398,8 @@ services:
       CATALOG_DATABASE_URL: postgresql+psycopg2://catalog_owner:${CATALOG_DB_PASSWORD}@catalog-db:5432/cinema_catalog
       CATALOG_IDENTITY_ORIGIN: http://identity-service:8084
       CATALOG_QUOTE_SECONDS: ${CATALOG_QUOTE_SECONDS:-120}
-      CATALOG_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CATALOG_SERVICE_KEY: ${CATALOG_SERVICE_KEY}
+      CATALOG_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       CATALOG_WRITES_ENABLED: ${CATALOG_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s
@@ -456,7 +459,7 @@ services:
       CINEMA_CATALOG_ORIGIN: http://catalog-service:8085
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
       CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
-      CINEMA_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
       CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -474,7 +477,8 @@ services:
       CINEMA_CATALOG_ORIGIN: http://catalog-service:8085
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
       CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
-      CINEMA_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
+      CINEMA_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s
@@ -513,7 +517,7 @@ services:
       CINEMA_CATALOG_ORIGIN: http://catalog-service:8085
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
       CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
-      CINEMA_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
       CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -557,7 +561,7 @@ services:
       IDENTITY_CURRENT_KID: ${IDENTITY_CURRENT_KID}
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_owner:${IDENTITY_DB_PASSWORD}@identity-db:5432/cinema_identity
       IDENTITY_REFRESH_DAYS: ${IDENTITY_REFRESH_DAYS:-7}
-      IDENTITY_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      IDENTITY_SERVICE_KEY: ${IDENTITY_SERVICE_KEY}
       IDENTITY_SIGNING_KEYS: ${IDENTITY_SIGNING_KEYS}
       IDENTITY_WRITES_ENABLED: ${IDENTITY_WRITES_ENABLED:-false}
     networks:
@@ -576,7 +580,8 @@ services:
       IDENTITY_CURRENT_KID: ${IDENTITY_CURRENT_KID}
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_owner:${IDENTITY_DB_PASSWORD}@identity-db:5432/cinema_identity
       IDENTITY_REFRESH_DAYS: ${IDENTITY_REFRESH_DAYS:-7}
-      IDENTITY_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      IDENTITY_SERVICE_KEY: ${IDENTITY_SERVICE_KEY}
+      IDENTITY_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","identity":"${IDENTITY_SERVICE_KEY_SHA256}","notification":"${NOTIFICATION_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       IDENTITY_SIGNING_KEYS: ${IDENTITY_SIGNING_KEYS}
       IDENTITY_WRITES_ENABLED: ${IDENTITY_WRITES_ENABLED:-false}
     healthcheck:
@@ -610,7 +615,8 @@ services:
     environment:
       NOTIFICATION_DATABASE_URL: postgresql+psycopg2://notification_owner:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/cinema_notification
       NOTIFICATION_IDENTITY_ORIGIN: http://identity-service:8084
-      NOTIFICATION_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      NOTIFICATION_SERVICE_KEY: ${NOTIFICATION_SERVICE_KEY}
+      NOTIFICATION_CALLER_KEY_HASHES: '{"operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
     healthcheck:
       interval: 10s
       retries: 5
@@ -651,7 +657,7 @@ services:
       NOTIFICATION_AMQP_URL: amqp://notification-consumer:${BROKER_NOTIFICATION_PASSWORD}@rabbitmq:5672/%2Fcinema-private
       NOTIFICATION_DATABASE_URL: postgresql+psycopg2://notification_owner:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/cinema_notification
       NOTIFICATION_IDENTITY_ORIGIN: http://identity-service:8084
-      NOTIFICATION_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      NOTIFICATION_SERVICE_KEY: ${NOTIFICATION_SERVICE_KEY}
     networks:
       backend: null
     restart: unless-stopped
@@ -696,7 +702,7 @@ services:
     environment:
       NOTIFICATION_DATABASE_URL: postgresql+psycopg2://notification_owner:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/cinema_notification
       NOTIFICATION_IDENTITY_ORIGIN: http://identity-service:8084
-      NOTIFICATION_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      NOTIFICATION_SERVICE_KEY: ${NOTIFICATION_SERVICE_KEY}
       NOTIFICATION_SMTP_HOST: ${NOTIFICATION_SMTP_HOST:-mailpit}
       NOTIFICATION_SMTP_PORT: ${NOTIFICATION_SMTP_PORT:-1025}
       NOTIFICATION_SMTP_TLS: ${NOTIFICATION_SMTP_TLS:-false}
@@ -721,7 +727,7 @@ services:
     environment:
       NOTIFICATION_DATABASE_URL: postgresql+psycopg2://notification_owner:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/cinema_notification
       NOTIFICATION_IDENTITY_ORIGIN: http://identity-service:8084
-      NOTIFICATION_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      NOTIFICATION_SERVICE_KEY: ${NOTIFICATION_SERVICE_KEY}
     networks:
       backend: null
     image: cinema-notification:local
@@ -762,7 +768,7 @@ services:
       PAYMENT_BOOKING_ORIGIN: http://booking-service:8087
       PAYMENT_DATABASE_URL: postgresql+psycopg2://payment_owner:${PAYMENT_DB_PASSWORD}@payment-db:5432/cinema_payment
       PAYMENT_IDENTITY_ORIGIN: http://identity-service:8084
-      PAYMENT_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      PAYMENT_SERVICE_KEY: ${PAYMENT_SERVICE_KEY}
       PAYMENT_WRITES_ENABLED: ${PAYMENT_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -804,7 +810,8 @@ services:
       PAYMENT_FRONTEND_URL: ${PAYMENT_FRONTEND_URL:-http://localhost:5173}
       PAYMENT_HASH_SECRET: ${PAYMENT_HASH_SECRET:-}
       PAYMENT_IDENTITY_ORIGIN: http://identity-service:8084
-      PAYMENT_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      PAYMENT_SERVICE_KEY: ${PAYMENT_SERVICE_KEY}
+      PAYMENT_CALLER_KEY_HASHES: '{"payment":"${PAYMENT_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       PAYMENT_TMN_CODE: ${PAYMENT_TMN_CODE:-}
       PAYMENT_VNPAY_URL: ${PAYMENT_VNPAY_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
       PAYMENT_WRITES_ENABLED: ${PAYMENT_WRITES_ENABLED:-false}
@@ -848,7 +855,7 @@ services:
       PAYMENT_BOOKING_ORIGIN: http://booking-service:8087
       PAYMENT_DATABASE_URL: postgresql+psycopg2://payment_owner:${PAYMENT_DB_PASSWORD}@payment-db:5432/cinema_payment
       PAYMENT_IDENTITY_ORIGIN: http://identity-service:8084
-      PAYMENT_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      PAYMENT_SERVICE_KEY: ${PAYMENT_SERVICE_KEY}
       PAYMENT_WRITES_ENABLED: ${PAYMENT_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -897,7 +904,7 @@ services:
       REVIEW_SENTIMENT_MODEL_PATH: /models/sentiment
       REVIEW_SENTIMENT_REVIEW_THRESHOLD: ${REVIEW_SENTIMENT_REVIEW_THRESHOLD:-0.65}
       REVIEW_SENTIMENT_WINDOW_DAYS: ${REVIEW_SENTIMENT_WINDOW_DAYS:-30}
-      REVIEW_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      REVIEW_SERVICE_KEY: ${REVIEW_SERVICE_KEY}
       REVIEW_WRITES_ENABLED: ${REVIEW_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -944,7 +951,8 @@ services:
       REVIEW_SENTIMENT_MODEL_PATH: /models/sentiment
       REVIEW_SENTIMENT_REVIEW_THRESHOLD: ${REVIEW_SENTIMENT_REVIEW_THRESHOLD:-0.65}
       REVIEW_SENTIMENT_WINDOW_DAYS: ${REVIEW_SENTIMENT_WINDOW_DAYS:-30}
-      REVIEW_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      REVIEW_SERVICE_KEY: ${REVIEW_SERVICE_KEY}
+      REVIEW_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       REVIEW_WRITES_ENABLED: ${REVIEW_WRITES_ENABLED:-false}
       REVIEW_DIRECT_READS_ENABLED: 'true'
     healthcheck:
@@ -1021,7 +1029,7 @@ services:
     environment: &id002
       REPORTING_DATABASE_URL: postgresql+psycopg2://reporting_owner:${REPORTING_DB_PASSWORD}@reporting-db:5432/cinema_reporting
       REPORTING_IDENTITY_ORIGIN: http://identity-service:8084
-      REPORTING_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      REPORTING_SERVICE_KEY: ${REPORTING_SERVICE_KEY}
       REPORTING_WRITES_ENABLED: ${REPORTING_WRITES_ENABLED:-false}
     command:
     - alembic
@@ -1059,7 +1067,7 @@ services:
     environment:
       REPORTING_DATABASE_URL: postgresql+psycopg2://reporting_owner:${REPORTING_DB_PASSWORD}@reporting-db:5432/cinema_reporting
       REPORTING_IDENTITY_ORIGIN: http://identity-service:8084
-      REPORTING_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      REPORTING_SERVICE_KEY: ${REPORTING_SERVICE_KEY}
       REPORTING_WRITES_ENABLED: ${REPORTING_WRITES_ENABLED:-false}
       REPORTING_AMQP_URL: amqp://reporting-consumer:${BROKER_REPORTING_PASSWORD}@rabbitmq:5672/%2Fcinema-public
     command:

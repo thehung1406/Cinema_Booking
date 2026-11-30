@@ -1,4 +1,3 @@
-from secrets import compare_digest
 from fastapi import Depends,Header,HTTPException,Request
 from sqlmodel import Session
 from cinema_platform.auth import Principal,AuthError
@@ -33,8 +32,3 @@ require_staff=require_permission('reviews.moderate')
 
 def writes(request:Request):
     if not request.app.state.settings.writes_enabled: raise HTTPException(503,'Payment đang chuyển dữ liệu')
-
-def private(request:Request,x_service_key:str=Header(default='')):
-    key=request.app.state.settings.service_key
-    if len(key)<32: raise HTTPException(503,'Credential is not configured')
-    if not compare_digest(key.encode(),x_service_key.encode()): raise HTTPException(401,'Invalid service credential')

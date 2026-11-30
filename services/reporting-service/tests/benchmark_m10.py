@@ -241,7 +241,7 @@ def test_local_report_contention_and_broker_confirmation_baseline(
                 for s in SOURCES
             ],
         )
-    cfg = Settings(service_key="isolated-internal-service-key-32-characters-test-only")
+    cfg = Settings(service_key="isolated-reporting-service-key-32-characters-test-only")
     app = create_app(
         cfg,
         engine=reporting_store,
