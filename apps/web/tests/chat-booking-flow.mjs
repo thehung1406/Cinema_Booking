@@ -291,6 +291,8 @@ try {
   await run({ typed: false, food: false, conflict: true });
   await run({ typed: true, holdFailure: 'conflict' });
   await run({ typed: true, reopen: true });
+  await run({ typed: true, reopen: true, holdFailure: 'conflict' });
+  await run({ typed: true, reopen: true, holdFailure: 'delayed' });
   await run({ typed: true, holdFailure: 'lost' });
   await run({ typed: true, holdFailure: 'delayed' });
   await run({ typed: true, food: true, reloadMenu: true });

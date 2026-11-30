@@ -43,12 +43,24 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     return () => { mounted.current = false; };
   }, []);
 
+  const reportHoldFailure = useCallback(exception => {
+    const status = exception.response?.status;
+    if (!status || status >= 500) setUnconfirmedHold(true);
+    else setError(errorText(exception, 'Không giữ được ghế. Hãy kiểm tra danh sách mới.'));
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     async function readInventory() {
       // Wait for a hold started before this panel was dismissed.
       const inFlight = pendingSeatHolds.get(holdScope);
-      if (inFlight) await inFlight.catch(() => {});
+      if (inFlight) {
+        try { await inFlight; }
+        catch (exception) {
+          if (controller.signal.aborted) return;
+          reportHoldFailure(exception);
+        }
+      }
       if (controller.signal.aborted) return;
       const [info, inventory] = await Promise.all([
         api.get(`/showtimes/${showtimeId}`, { signal: controller.signal, timeout: 5000 }),
@@ -63,7 +75,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     }
     readInventory().catch(() => { if (!controller.signal.aborted) setLoadError(true); });
     return () => controller.abort();
-  }, [showtimeId, revision, pendingSeatHolds, holdScope]);
+  }, [showtimeId, revision, pendingSeatHolds, holdScope, reportHoldFailure]);
 
   useEffect(() => {
     if (!choosingFood || !hasActiveHold || pending) return;
@@ -118,15 +130,13 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       refresh();
     } catch (exception) {
       if (!mounted.current) return;
-      const status = exception.response?.status;
-      if (!status || status >= 500) setUnconfirmedHold(true);
-      else setError(errorText(exception, 'Không giữ được ghế. Hãy kiểm tra danh sách mới.'));
+      reportHoldFailure(exception);
       refresh();
     } finally {
       pendingSeatHolds.delete(holdScope);
       finishOperation();
     }
-  }, [reservation, pending, unconfirmedHold, startOperation, showtimeId, onReservation, refresh, finishOperation, pendingSeatHolds, holdScope]);
+  }, [reservation, pending, unconfirmedHold, startOperation, showtimeId, onReservation, refresh, finishOperation, pendingSeatHolds, holdScope, reportHoldFailure]);
 
   useEffect(() => {
     if (!draft.command || !seats || busy || !consumeCommand(draft.command)) return;
