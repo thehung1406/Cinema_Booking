@@ -12,6 +12,7 @@ from .schemas import EmployeeCreate
 from .tokens import passwords
 
 PERMISSIONS = {
+    "bookings.manage",
     "tickets.check_in",
     "reviews.moderate",
     "seat_types.manage",
@@ -25,7 +26,12 @@ PERMISSIONS = {
     "notifications.manage",
 }
 STAFF = {"tickets.check_in", "reviews.moderate", "seat_types.manage"}
-MANAGER = STAFF | {"films.manage", "rooms.manage", "showtimes.manage"}
+MANAGER = STAFF | {
+    "bookings.manage",
+    "films.manage",
+    "rooms.manage",
+    "showtimes.manage",
+}
 
 
 def initialize(engine, body):

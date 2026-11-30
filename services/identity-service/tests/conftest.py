@@ -1,1 +1,7 @@
-from identity_support import identity_store, identity_settings, identity_client
+from identity_support import (
+    identity_alembic,
+    identity_client,
+    identity_schema,
+    identity_settings,
+    identity_store,
+)

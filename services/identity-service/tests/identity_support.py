@@ -1,8 +1,10 @@
 import os
+from pathlib import Path
 from uuid import uuid4
 import pytest
+from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 from identity_service.config import Settings
 from identity_service.main import create_app
@@ -11,7 +13,7 @@ from identity_service.tokens import passwords
 
 
 @pytest.fixture
-def identity_store():
+def identity_schema():
     url = os.environ.get("IDENTITY_DATABASE_URL", "")
     if "test" not in url:
         pytest.skip("Dedicated Identity test DB required")
@@ -19,15 +21,38 @@ def identity_store():
     schema = "identity_test_" + uuid4().hex
     with root.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    engine = create_engine(root.url.update_query_dict({"options": f"-csearch_path={schema}"}))
     try:
-        Base.metadata.create_all(engine)
         yield engine
     finally:
         engine.dispose()
         with root.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         root.dispose()
+
+
+@pytest.fixture
+def identity_store(identity_schema):
+    Base.metadata.create_all(identity_schema)
+    return identity_schema
+
+
+@pytest.fixture
+def identity_alembic(identity_schema, monkeypatch):
+    monkeypatch.setenv(
+        "IDENTITY_DATABASE_URL", identity_schema.url.render_as_string(hide_password=False)
+    )
+    return Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+
+
+def roles_with_permission(db, code):
+    grants = (
+        select(Role.code)
+        .join(RolePermission)
+        .join(Permission)
+        .where(Permission.code == code)
+    )
+    return set(db.scalars(grants))
 
 
 @pytest.fixture
