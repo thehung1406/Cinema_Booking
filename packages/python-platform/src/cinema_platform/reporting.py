@@ -299,23 +299,28 @@ def main():
     )
     log = service_logger("report-source-" + args.source)
     last_checkpoint = 0
-    while True:
-        try:
-            materialize(engine, args.source)
-            if time.monotonic() - last_checkpoint >= 10:
-                checkpoint(engine, args.source)
-                last_checkpoint = time.monotonic()
-            for _ in range(100):
-                if not relay_one(
-                    engine,
-                    publisher,
-                    event_types=["ReportFactChanged.v1", "ReportCheckpoint.v1"],
-                ):
-                    break
-        except Exception as exc:
-            publisher.close()
-            log.warning("capture deferred type=%s", type(exc).__name__)
-        time.sleep(1)
+    try:
+        while True:
+            try:
+                publisher.service_connections()
+                materialize(engine, args.source)
+                if time.monotonic() - last_checkpoint >= 10:
+                    checkpoint(engine, args.source)
+                    last_checkpoint = time.monotonic()
+                for _ in range(100):
+                    publisher.service_connections()
+                    if not relay_one(
+                        engine,
+                        publisher,
+                        event_types=["ReportFactChanged.v1", "ReportCheckpoint.v1"],
+                    ):
+                        break
+            except Exception as exc:
+                publisher.close()
+                log.warning("capture deferred type=%s", type(exc).__name__)
+            time.sleep(1)
+    finally:
+        publisher.close()
 
 
 if __name__ == "__main__":

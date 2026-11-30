@@ -1,5 +1,7 @@
 # Thiết kế bootstrap Reporting và lưu sự kiện chuyển tiếp
 
+> Tài liệu lưu thiết kế chuyển tiếp M1–M10. Xem [runbook Reporting hiện hành](../runbooks/reporting.md) để cập nhật binding trên broker đang chạy.
+
 ## Đã có trong đợt M1–M2
 
 - Public vhost có durable queue `reporting.bootstrap.v1` bind `cinema.events.v1` với `#`. Publisher mandatory không được đánh dấu thành công nếu không có queue nhận.

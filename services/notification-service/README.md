@@ -48,7 +48,7 @@ Test runner độc lập chỉ cài package service; mọi lỗi làm runner th�
 
 - Callback trùng không tạo thêm event/job; replay event đã nhận không tự gửi lại email.
 - SMTP lỗi không rollback payment/booking: việc gửi nằm sau commit và được retry trong store Notification.
-- Crash sau SMTP nhận thư nhưng trước commit SENT có thể gây thư lặp khi lease hết hạn. Message-ID cố định dùng để truy vết, không hứa exactly-once ở SMTP.
+- Gửi SMTP theo cơ chế at-least-once. Nếu dispatcher dừng sau khi SMTP nhận thư và trước khi commit `SENT`, lần gửi sau có thể tạo thư trùng. Message-ID cố định theo booking và domain của `NOTIFICATION_SMTP_FROM` để hỗ trợ truy vết.
 - Legacy Celery email task còn như bridge cho backlog; ở events mode nó chỉ ghi private outbox, không dùng SMTP. Không bật lại flag legacy khi chưa đối chiếu pending outbox/jobs.
 - Broker local một node, chưa phải HA production. Tham số retention, replica/TLS và SMTP thật được cấu hình theo môi trường triển khai.
 

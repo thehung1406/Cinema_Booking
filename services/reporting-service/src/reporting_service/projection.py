@@ -1,7 +1,7 @@
 from datetime import datetime
 from sqlalchemy import select, text
 from cinema_platform.events import fingerprint
-from cinema_platform.consume import once
+from cinema_platform.consume import RetryableEventError, once
 from cinema_platform.reporting import Fact, Checkpoint, digest_facts
 from .models import Projection, SourceState, now
 from .config import SOURCES
@@ -90,8 +90,10 @@ def receive(db, event):
         from .reports import readiness
 
         if not readiness(db):
-            raise RuntimeError("Bootstrap must cover legacy business events before ACK")
-        return once(db, "reporting.legacy-audit.v1", event, lambda: None)
+            raise RetryableEventError(
+                "Bootstrap must cover legacy business events before ACK"
+            )
+        return
     data = Checkpoint.model_validate(event.data).model_dump(mode="json")
     if (
         event.producer != "reporting-source:" + data["source"]

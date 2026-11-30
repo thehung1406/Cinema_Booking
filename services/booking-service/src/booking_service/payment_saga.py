@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlmodel import select as model_select
 from cinema_platform.events import EventEnvelope
 from cinema_platform.outbox import enqueue
-from cinema_platform.consume import once
+from cinema_platform.consume import RetryableEventError, once
 from cinema_platform.payment_contracts import Captured,BookingResult
 from .models import BookingDetail,Reservation
 from .models.payment_saga import PaymentReceipt
@@ -15,7 +15,7 @@ from .events import booking_confirmed
 from .payment_ownership import owner
 
 def receive(db,event):
-    if owner(db)!='service': raise RuntimeError('Booking payment consumer is frozen')
+    if owner(db)!='service': raise RetryableEventError('Booking payment consumer is frozen')
     if event.event_type!='PaymentCaptured.v1' or event.producer!='payment' or event.aggregate_version!=1: raise ValueError('Unsupported payment event')
     data=Captured.model_validate(event.data)
     if event.aggregate_id!=f'payment:{data.payment_id}': raise ValueError('Wrong payment aggregate')

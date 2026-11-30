@@ -25,6 +25,8 @@ Chỉ dùng hai file gateway sẽ không áp dụng overlay Notification. Không
 
 - Monolith outbox: PENDING đang chờ, PUBLISHED đã có broker confirm, BLOCKED cần xử lý. `last_error` chỉ lưu loại lỗi, không lưu URL chứa password.
 - Delivery: PENDING → PROCESSING → SENT; lỗi → RETRY → DEAD sau số lần cấu hình. Lịch sử nằm ở delivery_attempts.
+- Khi lease của lần thử cuối hết hạn, dispatcher chuyển job sang `DEAD` và ghi một lần thử với lỗi `DeliveryAttemptsExhausted`.
+- Gửi SMTP theo cơ chế at-least-once. Nếu dispatcher dừng sau khi SMTP nhận thư và trước khi commit `SENT`, lần gửi sau có thể tạo thư trùng. Dùng Message-ID cố định theo booking và domain của `NOTIFICATION_SMTP_FROM` để truy vết.
 - SMTP/Notification DB/broker dừng: booking vẫn xác nhận bằng transaction DB nguồn; outbox giữ event, consumer/dispatcher tiếp tục khi phục hồi. Readiness API không có nghĩa worker/SMTP chắc chắn đang chạy; kiểm tra process và lag/job status.
 - Payload hỏng/không hỗ trợ: vào `notification.email.dead.v1`, không tạo delivery job. Không replay hàng loạt dữ liệu chưa xác minh hoặc đổi event ID chỉ để bỏ qua dedup.
 - `reporting.bootstrap.v1` giữ public facts cho giai đoạn Reporting; không purge queue để làm đẹp số liệu.

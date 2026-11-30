@@ -6,7 +6,7 @@ import json
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import DateTime, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Index, Integer, JSON, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -37,7 +37,14 @@ class MessagingBase(DeclarativeBase):
 
 class OutboxRecord(MessagingBase):
     __tablename__ = "outbox_events"
-    __table_args__ = (UniqueConstraint("event_type", "aggregate_id", "aggregate_version", name="uq_outbox_aggregate_event"),)
+    __table_args__ = (
+        UniqueConstraint("event_type", "aggregate_id", "aggregate_version", name="uq_outbox_aggregate_event"),
+        Index(
+            "ix_outbox_events_lease_until", "lease_until",
+            postgresql_where=text("lease_until IS NOT NULL"),
+            sqlite_where=text("lease_until IS NOT NULL"),
+        ),
+    )
     event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     event_type: Mapped[str] = mapped_column(String(100))
     aggregate_id: Mapped[str] = mapped_column(String(150))
@@ -47,6 +54,8 @@ class OutboxRecord(MessagingBase):
     status: Mapped[str] = mapped_column(String(20), default="PENDING", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

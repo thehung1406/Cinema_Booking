@@ -1,7 +1,11 @@
 from datetime import datetime, timezone, date, timedelta
+from decimal import Decimal
+from pathlib import Path
 from uuid import uuid4
 import hashlib, json, os, time
 import httpx, pika, pytest
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text, event
 from sqlalchemy.orm import Session
@@ -15,6 +19,7 @@ from cinema_platform.reporting import (
 )
 from cinema_platform.events import EventEnvelope, OutboxRecord, InboxRecord
 from cinema_platform.broker import Publisher, connect
+from cinema_platform.consume import RetryableEventError
 from reporting_service.models import Projection, SourceState
 from reporting_service.projection import apply, receive, source_digest
 from reporting_service.config import Settings, SOURCES
@@ -321,6 +326,81 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
         )
 
 
+@pytest.mark.parametrize("booking_store", ["booking_004"], indirect=True)
+def test_booking_title_migration_revises_existing_facts(pair, reporting_store):
+    checkout_id = new_order(pair, ids=(1,))
+    capture(pair, checkout_id)
+    deliver(pair)
+    historical_id = new_order(pair, ids=(2,))
+    with pair.book.begin() as conn:
+        conn.execute(text("ALTER TABLE bookings DISABLE TRIGGER booking_checkout"))
+        conn.execute(
+            text(
+                "UPDATE bookings SET catalog_film_snapshot=CAST(:film AS json) WHERE id=:id"
+            ),
+            [
+                {
+                    "id": checkout_id,
+                    "film": '{"title":"At checkout","image":"private-test-value"}',
+                },
+                {"id": historical_id, "film": "{}"},
+            ],
+        )
+        conn.execute(text("ALTER TABLE bookings ENABLE TRIGGER booking_checkout"))
+
+    def streamed_facts():
+        with Session(pair.book) as db:
+            return [
+                EventEnvelope.model_validate(payload)
+                for payload in db.scalars(
+                    select(OutboxRecord.payload).where(
+                        OutboxRecord.event_type == "ReportFactChanged.v1"
+                    )
+                )
+            ]
+
+    initial = snapshot(pair.book, "booking")
+    previous_events = streamed_facts()
+    previous = {event.aggregate_id: event for event in previous_events}
+    with Session(reporting_store) as db, db.begin():
+        for event in previous_events:
+            receive(db, event)
+        assert source_digest(db, "booking") == (initial["count"], initial["sha256"])
+
+    booking_ini = (
+        Path(__file__).resolve().parents[2] / "booking-service" / "alembic.ini"
+    )
+    command.upgrade(Config(str(booking_ini)), "head")
+    updated = snapshot(pair.book, "booking")
+    assert updated["generation"] == initial["generation"]
+    assert updated["count"] == initial["count"]
+    assert updated["sha256"] != initial["sha256"]
+
+    prior_ids = {event.event_id for event in previous_events}
+    updates = {
+        event.aggregate_id: event
+        for event in streamed_facts()
+        if event.event_id not in prior_ids
+    }
+    assert set(updates) == {
+        f"booking:booking:{checkout_id}",
+        f"booking:booking:{historical_id}",
+    }
+    with Session(reporting_store) as db, db.begin():
+        for booking_id, title in [
+            (checkout_id, "At checkout"),
+            (historical_id, "Only in Catalog"),
+        ]:
+            key = f"booking:booking:{booking_id}"
+            old, new = previous[key], updates[key]
+            assert "film_title" not in old.data["payload"]
+            assert new.aggregate_version == old.aggregate_version + 1
+            assert new.data["payload"] == {**old.data["payload"], "film_title": title}
+            assert receive(db, new)
+            assert receive(db, old) is False
+        assert source_digest(db, "booking") == (updated["count"], updated["sha256"])
+
+
 def test_report_api_auth_csv_and_stale_watermarks_without_source_http(reporting_store):
     with Session(reporting_store) as db:
         seed(db)
@@ -357,6 +437,135 @@ def test_report_api_auth_csv_and_stale_watermarks_without_source_http(reporting_
         assert api.get("/health/ready").status_code == 200
 
 
+@pytest.mark.parametrize("has_booking_titles", [True, False])
+def test_report_missing_catalog_label_keeps_paid_sales_in_json_and_csv(
+    reporting_store, has_booking_titles
+):
+    with Session(reporting_store) as db:
+        seed(db)
+        booking = db.get(Projection, ("booking", "booking", "1")).fact
+        payment = db.get(Projection, ("payment", "payment", "1")).fact
+        for booking_id, status, title in [
+            (7, "CONFIRMED", "=Latest checkout title"),
+            (4, "CONFIRMED", "Older checkout title"),
+            (8, "PENDING", "Ignore this booking"),
+        ]:
+            payload = {
+                **booking["payload"],
+                "id": booking_id,
+                "booking_status": status,
+                "accepted_payment_id": booking_id,
+                "seats": [],
+            }
+            if has_booking_titles:
+                payload["film_title"] = title
+            apply(db, {**booking, "key": str(booking_id), "payload": payload})
+            apply(
+                db,
+                {
+                    **payment,
+                    "key": str(booking_id),
+                    "payload": {
+                        **payment["payload"],
+                        "id": booking_id,
+                        "booking_id": booking_id,
+                    },
+                },
+            )
+        filters = Filters(start_date=date(2026, 11, 2), end_date=date(2026, 11, 2))
+        assert report(db, filters)["by_film"][0]["title"] == "=Safe film"
+        catalog = db.get(Projection, ("catalog", "film", "1")).fact
+        apply(db, {**catalog, "version": 2, "deleted": True, "payload": {}})
+        for state in db.scalars(select(SourceState)):
+            state.verified_at = datetime.now(timezone.utc)
+        db.commit()
+
+    user = dict(user_id=1, role="ADMIN", is_active=True, permissions=["reports.view"])
+    with TestClient(
+        create_app(
+            Settings(service_key=KEY),
+            engine=reporting_store,
+            auth_transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json=user)
+            ),
+        )
+    ) as api:
+        range_query = "?start_date=2026-11-02&end_date=2026-11-02"
+        headers = {"Authorization": "Bearer test"}
+        response = api.get("/admin/reports" + range_query, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()
+        title = "=Latest checkout title" if has_booking_titles else "Phim #1"
+        assert data["stale"] is True
+        assert all(state["verified_at"] for state in data["watermarks"].values())
+        assert Decimal(str(data["revenue"])) == 555000
+        (row,) = data["by_film"]
+        assert Decimal(str(row["revenue"])) == 555000
+        assert (row["film_id"], row["title"], row["bookings"], row["tickets"]) == (
+            1,
+            title,
+            3,
+            2,
+        )
+        response = api.get("/admin/reports.csv" + range_query, headers=headers)
+        assert response.status_code == 200, response.text
+        escaped_title = "'" + title if has_booking_titles else title
+        assert f"1,{escaped_title},555000.00,3,2," in response.text
+        assert response.text.rstrip().endswith(",true")
+
+
+def test_known_business_events_wait_for_all_snapshots_then_skip_inbox(reporting_store):
+    with Session(reporting_store) as db:
+        seed(db)
+        db.get(SourceState, "review").bootstrapped = False
+        db.commit()
+
+    events = [
+        EventEnvelope(
+            event_type=kind,
+            producer="legacy-test",
+            aggregate_id="1",
+            aggregate_version=1,
+            correlation_id="test",
+            data={},
+        )
+        for kind in (
+            "BookingConfirmed.v1",
+            "CheckoutCreated.v1",
+            "BookingExpired.v1",
+            "PaymentCaptured.v1",
+            "PaymentBookingResult.v1",
+            "ReviewChanged.v1",
+            "ReviewSentimentUpdated.v1",
+        )
+    ]
+    for event in events:
+        with pytest.raises(RetryableEventError), Session(
+            reporting_store
+        ) as db, db.begin():
+            receive(db, event)
+
+    with Session(reporting_store) as db, db.begin():
+        db.get(SourceState, "review").bootstrapped = True
+        before = {source: source_digest(db, source) for source in SOURCES}
+        for event in events + events:
+            receive(db, event)
+        assert db.scalars(select(InboxRecord)).all() == []
+        assert {source: source_digest(db, source) for source in SOURCES} == before
+        with pytest.raises(ValueError, match="Unsupported reporting event"):
+            receive(db, events[0].model_copy(update={"event_type": "UnknownEvent.v1"}))
+
+
+def reporting_delivery(channel, event_id):
+    queue = "reporting.bootstrap.v1"
+    ready = channel.queue_declare(queue, passive=True).method.message_count
+    for _ in range(ready):
+        method, properties, body = channel.basic_get(queue, auto_ack=False)
+        if method and properties.message_id == str(event_id):
+            return method, body
+    pytest.fail(f"Expected delivery {event_id} on {queue}")
+
+
 def test_real_reporting_transport_redelivery_and_owner_topic_permissions(
     reporting_store,
 ):
@@ -378,20 +587,18 @@ def test_real_reporting_transport_redelivery_and_owner_topic_permissions(
     )
     operator = connect(os.environ["TEST_AMQP_OPERATOR_PUBLIC"])
     channel = operator.channel()
-    channel.queue_purge("reporting.bootstrap.v1")
     publisher = Publisher(
         os.environ["TEST_AMQP_REPORTING_BOOKING"],
         os.environ["TEST_AMQP_REPORTING_BOOKING"],
     )
     try:
         publisher("public", envelope)
-        method, _, body = channel.basic_get("reporting.bootstrap.v1", auto_ack=False)
-        assert method
+        method, body = reporting_delivery(channel, envelope.event_id)
         with Session(reporting_store) as db, db.begin():
             assert receive(db, EventEnvelope.model_validate_json(body))
         channel.close()
         channel = operator.channel()
-        method, _, body = channel.basic_get("reporting.bootstrap.v1", auto_ack=False)
+        method, body = reporting_delivery(channel, envelope.event_id)
         assert method.redelivered
         with Session(reporting_store) as db, db.begin():
             assert receive(db, EventEnvelope.model_validate_json(body)) is False
