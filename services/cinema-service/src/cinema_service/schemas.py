@@ -1,4 +1,4 @@
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -44,3 +44,17 @@ class PriceWrite(AdminInput):
     room_id: int = Field(gt=0)
     name: str = Field(min_length=1, max_length=30)
     base_price: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+
+
+class OperationRead(BaseModel):
+    operation_id: str
+    status: Literal["PENDING", "WAITING", "RETRY", "NEEDS_ATTENTION", "DONE", "FAILED"]
+    phase: str
+    message: str
+    room_id: int
+    kind: str
+    result: dict | None
+    created_at: datetime
+    updated_at: datetime
+    retry_count: int
+    next_retry_at: datetime | None

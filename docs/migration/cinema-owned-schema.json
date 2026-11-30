@@ -45,7 +45,9 @@
       "result",
       "actor_id",
       "created_at",
-      "updated_at"
+      "updated_at",
+      "retry_count",
+      "next_retry_at"
     ],
     "foreign_keys": [
       "room_id -> cinema_rooms.id"

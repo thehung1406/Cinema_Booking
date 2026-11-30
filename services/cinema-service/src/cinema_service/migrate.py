@@ -119,7 +119,7 @@ def bootstrap(source,target,clients):
             if not op.progress.get("bootstrap_closed"):
                 clients.close(show_id,1)
                 op.progress={**op.progress,"bootstrap_closed":True}; db.commit()
-        execute(target,op_id,clients)
+        execute(target,op_id,clients,manual_bootstrap=True)
         with Session(target) as db:
             op=db.get(Operation,op_id)
             if op.status!="DONE": raise ValueError("Bootstrap publication incomplete: "+op.status)

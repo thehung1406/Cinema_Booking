@@ -2,9 +2,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from .models import Film, Genre, Format, FoodItem, ComboItem, FoodQuote, ScheduleBinding, utcnow
+
+
+_MENU_LOCK_KEY = 78433266
 
 
 def film_data(film):
@@ -65,7 +68,6 @@ def retire_film(db, film_id):
 
 
 def bind_schedule(db, body):
-    from sqlalchemy import text
     from .models import BindingClosure
     db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,1))"),{"id":str(body.id)})
     if db.get(BindingClosure,str(body.id)): raise HTTPException(409,"Tham chiếu đã kết thúc")
@@ -98,11 +100,9 @@ def bind_schedule(db, body):
 
 
 def menu(db):
-    # Quote and future menu writers share this transaction advisory lock. A full
-    # menu snapshot therefore cannot mix prices/components from two edits.
-    from sqlalchemy import text
+    # Both menu queries use the same snapshot relative to concurrent edits.
     if db.bind.dialect.name == "postgresql":
-        db.execute(text("SELECT pg_advisory_xact_lock(78433266)"))
+        db.execute(text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": _MENU_LOCK_KEY})
     items = list(db.scalars(select(FoodItem).order_by(FoodItem.id)))
     by_id = {item.id: item for item in items}
     parts = {}
@@ -152,7 +152,8 @@ def quote_data(row):
 
 
 def food_write(db, body, food_id=None):
-    menu(db)  # Serializes edits with quote snapshot construction.
+    if db.bind.dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _MENU_LOCK_KEY})
     item = db.get(FoodItem, food_id) if food_id else FoodItem(catalog_version=0)
     if item is None:
         raise HTTPException(404, "Món không tồn tại")
@@ -167,7 +168,6 @@ def food_write(db, body, food_id=None):
     item.catalog_version += 1
     db.add(item)
     db.flush()
-    from sqlalchemy import delete
     db.execute(delete(ComboItem).where(ComboItem.combo_id == item.id))
     db.add_all([ComboItem(combo_id=item.id, food_item_id=p.food_item_id, quantity=p.quantity) for p in body.components])
     save(db)

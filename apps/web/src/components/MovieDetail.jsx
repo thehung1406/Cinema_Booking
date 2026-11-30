@@ -73,7 +73,7 @@ export default function MovieDetail() {
               Chọn rạp và suất chiếu để đặt ghế yêu thích của bạn.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button to={`/TicketBooking?filmId=${movie.id}`}>
+              <Button to={`/ticket-booking?filmId=${movie.id}`}>
                 <Ticket size={18} />
                 Đặt vé ngay
               </Button>

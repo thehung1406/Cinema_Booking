@@ -1,12 +1,24 @@
 import time
 import httpx
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, or_, select
 from sqlalchemy.orm import Session
 from cinema_platform.logging import service_logger
 from .config import Settings
-from .models import Operation
+from .models import Operation, utcnow
 from .clients import Clients
-from .service import execute
+from .service import RUNNABLE_STATUSES, execute
+
+
+def due_operation_ids(db, now):
+    return list(db.scalars(
+        select(Operation.id)
+        .where(
+            Operation.status.in_(RUNNABLE_STATUSES),
+            or_(Operation.next_retry_at.is_(None), Operation.next_retry_at <= now),
+        )
+        .order_by(Operation.updated_at, Operation.created_at, Operation.id)
+        .limit(50)
+    ))
 
 
 def main():
@@ -18,7 +30,7 @@ def main():
             try:
                 if settings.writes_enabled:
                     with Session(engine) as db:
-                        ids=list(db.scalars(select(Operation.id).where(Operation.status.in_(["PENDING","WAITING","RETRY"])).order_by(Operation.created_at).limit(50)))
+                        ids = due_operation_ids(db, utcnow())
                     for op_id in ids:
                         try: execute(engine,op_id,clients)
                         except Exception as exc: log.warning("operation processing deferred type=%s",type(exc).__name__)
