@@ -8,6 +8,9 @@ from .models import Payment,Fulfillment,Case,now
 from . import service,clients
 
 
+AUTO_CAPTURE_RETRY_DELAYS = (30, 60, 120)
+
+
 def retry_capture(db, payment_id, *, published_before=None):
     """Reset a capture after checking the current row under its lock."""
     event_id = str(uuid5(NAMESPACE_URL, f"payment:{payment_id}:PaymentCaptured.v1"))
@@ -46,13 +49,20 @@ def tick(engine):
             if fulfillment and fulfillment.outcome in {'CONFIRMED','REJECTED'}: continue
             outbox=db.get(OutboxRecord,str(uuid5(NAMESPACE_URL,f'payment:{payment_id}:PaymentCaptured.v1')))
             if outbox and outbox.status=='BLOCKED': service.open_case(db,payment_id,'EVENT_BLOCKED')
-            retry_before = now() - timedelta(seconds=30)
-            if payment.paid_at and payment.paid_at <= retry_before:
-                service.open_case(db,payment_id,'PAID_UNCONFIRMED')
-                if (
-                    outbox and outbox.status == "PUBLISHED" and outbox.published_at is not None
-                    and outbox.published_at <= retry_before
-                ):
-                    retry_capture(db, payment_id, published_before=retry_before)
+            checked_at = now()
+            if not payment.paid_at or payment.paid_at > checked_at - timedelta(seconds=30):
+                continue
+            case = service.open_case(db, payment_id, "PAID_UNCONFIRMED")
+            if outbox is None or outbox.status != "PUBLISHED":
+                continue
+
+            detail = case.detail or {}
+            retries = detail.get("auto_capture_retries", 0)
+            if retries >= len(AUTO_CAPTURE_RETRY_DELAYS):
+                continue
+            retry_before = checked_at - timedelta(seconds=AUTO_CAPTURE_RETRY_DELAYS[retries])
+            if retry_capture(db, payment_id, published_before=retry_before):
+                case.detail = {**detail, "auto_capture_retries": retries + 1}
+                case.updated_at = checked_at
     with Session(engine) as db:
         return db.scalar(select(func.count()).select_from(Case).where(Case.status=='OPEN'))

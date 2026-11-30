@@ -74,12 +74,24 @@ technical sessions on existing users only for read smoke, then remove them.
 
 ## Reconciliation
 
-The worker logs a changed `reconciliation open_cases=N` count. At least every 30
-seconds it checks PAID without a terminal Booking result, recovers sealed results
-over authenticated HTTP, detects BLOCKED capture events, and durably records
-PAID_UNCONFIRMED. Published captures with a missing ACK can be republished under
-the same event ID. BLOCKED events require an audited retry. The admin page
-`/admin/payment-reconciliation` requires reports.view and lists open cases.
+The worker logs a changed `reconciliation open_cases=N` count. Its reconciliation
+loop waits 30 seconds between passes by default. It checks PAID payments without a
+terminal Booking result, recovers sealed results over authenticated HTTP, detects
+BLOCKED capture events, and opens PAID_UNCONFIRMED after 30 seconds from payment.
+The admin page `/admin/payment-reconciliation` requires reports.view and lists
+open cases.
+
+For each unresolved payment, the worker can requeue `PaymentCaptured.v1` up to
+three times under the same event ID. The first, second, and third retries become
+eligible at 30, 60, and 120 seconds from the latest broker-confirmed publish,
+respectively. Eligibility is evaluated on the next reconciliation pass. The
+worker updates `PAID_UNCONFIRMED.detail.auto_capture_retries` in the same
+transaction as the requeue. Eligibility requires a PUBLISHED row with a publish
+timestamp. After the third automatic retry, the case stays open and HTTP polling
+continues until Payment receives a terminal Booking result. Operators can still
+use the audited retry. Manual retries leave the automatic count intact, and a
+subsequent successful publish becomes the origin for any remaining delay.
+BLOCKED events require an audited retry.
 
 The relay claims events as `PUBLISHING` for 60 seconds while it waits for a
 broker confirm. A relay can recover an expired claim with the same event ID.

@@ -1,3 +1,5 @@
+"""Legacy Booking-side VNPay routes. The M9 ownership fence in ADR 0010 returns 410 in service mode."""
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlmodel import Session, select
 import hashlib
