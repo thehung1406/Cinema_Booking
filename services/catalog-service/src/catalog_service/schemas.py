@@ -2,7 +2,6 @@ from datetime import date, time
 from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from typing import Annotated, Literal
-from uuid import UUID
 
 from cinema_platform.web_urls import validate_trailer_url, validate_web_url
 
@@ -105,24 +104,13 @@ class FilmMatch(BaseModel):
     message: str = Field(max_length=2000)
 
 
-class BindingReference(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    reference: str = Field(pattern=r"^cinema-(?:showtime:[1-9][0-9]*|operation:[a-f0-9-]{36})$", max_length=100)
-
-class BindingRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    id: UUID
-    film_id: int = Field(gt=0)
-    format_id: int = Field(gt=0)
+class ShowtimeReference(BaseModel):
+    showtime_id: int
+    format_id: int
     show_date: date
     start_time: time
     end_time: time
-
-    @model_validator(mode="after")
-    def interval(self):
-        if self.start_time.tzinfo or self.end_time.tzinfo or self.end_time <= self.start_time:
-            raise ValueError("Invalid schedule interval")
-        return self
+    status: str
 
 
 class ComponentWrite(BaseModel):

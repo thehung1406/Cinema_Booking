@@ -30,7 +30,7 @@ def seed(engine):
         db.add(Seat(room_id=1,seat_type_id=1,seat_name="A1",status="ACTIVE"))
         db.add(Showtime(film_id=101,format_id=201,room_id=1,show_date=date.today()+timedelta(days=5),
             start_time=__import__('datetime').time(18),end_time=__import__('datetime').time(20),
-            catalog_binding_id=str(uuid4()),catalog_film_snapshot={"id":101,"title":"Independent film","catalog_version":1,"format_ids":[201],"format_name":"2D"}))
+            catalog_film_snapshot={"id":101,"title":"Independent film","catalog_version":1,"format_ids":[201],"format_name":"2D"}))
         db.commit()
 
 
@@ -44,7 +44,6 @@ class Peer:
         if self.fail_import: raise RemoteFailure(503,"Lost ACK")
     def open(self,payload,epoch): self.opened.append((payload["sales_version"],epoch))
     def catalog(self,*args,**kwargs): return {}
-    def reference(self,*args): return {}
 
 
 class Clock:
@@ -491,85 +490,292 @@ def test_create_operation_rejects_foreign_room_seat_type(cinema_store, kind, pay
         assert db.get(CinemaRoom, 2).operation_id is None
 
 
-def test_terminal_bind_rejection_seals_operation_then_releases_reservation(cinema_store):
+def test_showtime_create_and_update_validate_catalog_batch_and_complete_to_done(cinema_store):
     seed(cinema_store)
-    class Rejected(Peer):
-        def catalog(self,*args,**kwargs): raise RemoteFailure(400,"Phim không còn hỗ trợ cấu hình")
-        def reference(self,*args): self.released=args
-    peer=Rejected()
-    with Session(cinema_store) as db:
-        body=dict(film_id=101,format_id=201,room_id=1,show_date=(date.today()+timedelta(days=6)).isoformat(),start_time="18:00",end_time="20:00")
-        op_id=service.create_operation(db,"SHOW_CREATE",body,1,None,91)
-    service.execute(cinema_store,op_id,peer)
-    with Session(cinema_store) as db:
-        op=db.get(Operation,op_id)
-        assert (op.phase,op.status)==("COMPENSATING","RETRY")
-        assert db.get(CinemaRoom,1).operation_id==op_id
-        binding_id=op.progress['binding_id']
-    service.execute(cinema_store,op_id,peer)
-    assert peer.released==(binding_id,"release","cinema-operation:"+op_id)
-    with Session(cinema_store) as db:
-        assert db.get(Operation,op_id).status=="FAILED" and db.get(CinemaRoom,1).operation_id is None
+    show_day = date.today() + timedelta(days=6)
+    film_payload = {
+        "id": 102,
+        "title": "New Release",
+        "catalog_version": 3,
+        "format_ids": [201, 202],
+        "formats": ["2D", "IMAX"],
+        "release_date": (date.today() + timedelta(days=1)).isoformat(),
+        "end_date": (date.today() + timedelta(days=30)).isoformat(),
+        "duration_minutes": 120,
+    }
 
-
-def test_database_rejection_compensates_binding_without_retrying_mutation(cinema_store, monkeypatch):
-    seed(cinema_store)
-    clock = Clock(monkeypatch)
-
-    class CatalogPeer(Peer):
+    class CatalogBatchPeer(Peer):
         def __init__(self):
             super().__init__()
-            self.binds = []
-            self.releases = []
-            self.fail_release = True
+            self.catalog_calls = []
 
         def catalog(self, method, path, *, json):
-            self.binds.append(json["id"])
-            # The concurrent writer commits after Cinema's preflight check. The
-            # database exclusion constraint must still reject Cinema's mutation.
-            with Session(cinema_store) as db:
-                db.add(Showtime(room_id=1, film_id=101, format_id=201,
-                                show_date=date.fromisoformat(json["show_date"]),
-                                start_time=__import__("datetime").time(18),
-                                end_time=__import__("datetime").time(20)))
-                db.commit()
-            return {"id": json["id"], "film_snapshot": {"id": 101}}
+            self.catalog_calls.append((method, path, json))
+            return [dict(film_payload)]
 
-        def reference(self, *command):
-            self.releases.append(command)
-            if self.fail_release:
-                raise RemoteFailure(503, "Catalog unavailable")
-
-    peer = CatalogPeer()
+    peer = CatalogBatchPeer()
     with Session(cinema_store) as db:
-        body = dict(film_id=101, format_id=201, room_id=1, show_date=(date.today() + timedelta(days=6)).isoformat(),
-                    start_time="18:00", end_time="20:00")
+        create_body = dict(
+            film_id=102,
+            format_id=202,
+            room_id=1,
+            show_date=show_day.isoformat(),
+            start_time="18:00",
+            end_time="20:00",
+        )
+        create_op_id = service.create_operation(db, "SHOW_CREATE", create_body, 1, None, 91)
+    service.execute(cinema_store, create_op_id, peer)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, create_op_id)
+        assert (op.status, op.phase) == ("DONE", "DONE")
+        assert db.get(CinemaRoom, 1).operation_id is None
+        show = db.get(Showtime, op.target_id)
+        assert show is not None
+        assert show.catalog_film_snapshot["id"] == 102
+        assert show.catalog_film_snapshot["format_name"] == "IMAX"
+        assert (show.sales_state, show.sales_version) == ("OPEN", 1)
+        pub = db.get(Publication, (show.id, 1))
+        assert pub.snapshot["film"]["format_name"] == "IMAX"
+        assert "catalog_binding_id" not in pub.snapshot
+
+        update_body = dict(
+            film_id=102,
+            format_id=201,
+            room_id=1,
+            show_date=show_day.isoformat(),
+            start_time="19:00",
+            end_time="21:30",
+        )
+        update_op_id = service.create_operation(db, "SHOW_UPDATE", update_body, 1, show.id, 91)
+    service.execute(cinema_store, update_op_id, peer)
+    with Session(cinema_store) as db:
+        op = db.get(Operation, update_op_id)
+        assert (op.status, op.phase) == ("DONE", "DONE")
+        assert db.get(CinemaRoom, 1).operation_id is None
+        updated = db.get(Showtime, op.target_id)
+        assert updated.catalog_film_snapshot["format_name"] == "2D"
+        assert (updated.sales_state, updated.sales_version) == ("OPEN", 2)
+    assert peer.catalog_calls == [
+        ("POST", "/films/batch", {"ids": [102], "include_retired": False}),
+        ("POST", "/films/batch", {"ids": [102], "include_retired": False}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "catalog_reply",
+    [
+        [],
+        RemoteFailure(404, "Phim không tồn tại"),
+        [
+            {
+                "id": 101,
+                "title": "Test film",
+                "catalog_version": 1,
+                "format_ids": [201],
+                "formats": ["2D"],
+                "release_date": (date.today() + timedelta(days=1)).isoformat(),
+                "end_date": (date.today() + timedelta(days=30)).isoformat(),
+                "duration_minutes": 120,
+            }
+        ],
+        [
+            {
+                "id": 101,
+                "title": "Test film",
+                "catalog_version": 1,
+                "format_ids": [201, 202],
+                "formats": ["2D", "IMAX"],
+                "release_date": (date.today() + timedelta(days=10)).isoformat(),
+                "end_date": (date.today() + timedelta(days=30)).isoformat(),
+                "duration_minutes": 120,
+            }
+        ],
+        [
+            {
+                "id": 101,
+                "title": "Test film",
+                "catalog_version": 1,
+                "format_ids": [201, 202],
+                "formats": ["2D", "IMAX"],
+                "release_date": (date.today() - timedelta(days=10)).isoformat(),
+                "end_date": (date.today() + timedelta(days=2)).isoformat(),
+                "duration_minutes": 120,
+            }
+        ],
+        [
+            {
+                "id": 101,
+                "title": "Test film",
+                "catalog_version": 1,
+                "format_ids": [201, 202],
+                "formats": ["2D", "IMAX"],
+                "release_date": (date.today() + timedelta(days=1)).isoformat(),
+                "end_date": (date.today() + timedelta(days=30)).isoformat(),
+                "duration_minutes": 150,
+            }
+        ],
+    ],
+    ids=["missing_or_retired", "remote_404", "wrong_format", "before_release", "after_end_date", "too_short"],
+)
+def test_showtime_rejected_by_catalog_fails_and_releases_room(cinema_store, catalog_reply):
+    seed(cinema_store)
+
+    class RejectingPeer(Peer):
+        def catalog(self, *args, **kwargs):
+            if isinstance(catalog_reply, Exception):
+                raise catalog_reply
+            return catalog_reply
+
+    with Session(cinema_store) as db:
+        body = dict(
+            film_id=101,
+            format_id=202 if catalog_reply and not isinstance(catalog_reply, Exception) and 202 not in catalog_reply[0]["format_ids"] else 201,
+            room_id=1,
+            show_date=(date.today() + timedelta(days=6)).isoformat(),
+            start_time="18:00",
+            end_time="20:00",
+        )
         op_id = service.create_operation(db, "SHOW_CREATE", body, 1, None, 91)
-    service.execute(cinema_store, op_id, peer)
+    service.execute(cinema_store, op_id, RejectingPeer())
     with Session(cinema_store) as db:
         op = db.get(Operation, op_id)
-        binding_id = op.progress["binding_id"]
-        assert (op.status, op.phase, op.retry_count) == ("RETRY", "COMPENSATING", 0)
+        assert (op.status, op.phase) == ("FAILED", "APPLYING")
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert len(db.scalars(select(Showtime)).all()) == 1
+        assert db.scalars(select(Publication)).all() == []
+
+
+def test_database_exclusion_rejection_fails_showtime_and_releases_room(cinema_store):
+    seed(cinema_store)
+    show_day = date.today() + timedelta(days=6)
+
+    class ConcurrentConflictPeer(Peer):
+        def catalog(self, method, path, *, json):
+            # Concurrent writer commits after Cinema's preflight check; DB exclusion must reject.
+            with Session(cinema_store) as db:
+                db.add(
+                    Showtime(
+                        room_id=1,
+                        film_id=101,
+                        format_id=201,
+                        show_date=show_day,
+                        start_time=__import__("datetime").time(18),
+                        end_time=__import__("datetime").time(20),
+                    )
+                )
+                db.commit()
+            return [
+                {
+                    "id": 101,
+                    "title": "Test film",
+                    "catalog_version": 1,
+                    "format_ids": [201],
+                    "formats": ["2D"],
+                    "release_date": (date.today() + timedelta(days=1)).isoformat(),
+                    "end_date": (date.today() + timedelta(days=30)).isoformat(),
+                    "duration_minutes": 120,
+                }
+            ]
+
+    with Session(cinema_store) as db:
+        body = dict(
+            film_id=101,
+            format_id=201,
+            room_id=1,
+            show_date=show_day.isoformat(),
+            start_time="18:00",
+            end_time="20:00",
+        )
+        op_id = service.create_operation(db, "SHOW_CREATE", body, 1, None, 91)
+    service.execute(cinema_store, op_id, ConcurrentConflictPeer())
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase) == ("FAILED", "APPLYING")
+        assert db.get(CinemaRoom, 1).operation_id is None
         assert len(db.scalars(select(Showtime)).all()) == 2
         assert db.scalars(select(Publication)).all() == []
-    for delay in (2, 4, 8, 16, 32):
-        service.execute(cinema_store, op_id, peer)
-        clock.advance(delay)
-    service.execute(cinema_store, op_id, peer)
+
+
+def test_internal_film_showtime_references_auth_and_excludes_soft_deleted(cinema_store):
+    from cinema_platform.auth import hash_service_key
+
+    seed(cinema_store)
     with Session(cinema_store) as db:
-        op = db.get(Operation, op_id, with_for_update=True)
-        assert (op.status, op.phase) == ("NEEDS_ATTENTION", "COMPENSATING")
-        assert db.get(CinemaRoom, 1).operation_id is None
-        owner_id = service.create_operation(db, "CLOSE", {}, 1, 1, 92)
-        service.requeue_operation(db, op)
+        db.add(
+            Showtime(
+                film_id=101,
+                format_id=202,
+                room_id=1,
+                show_date=date.today() + timedelta(days=7),
+                start_time=__import__("datetime").time(20),
+                end_time=__import__("datetime").time(22),
+                status="CANCELLED",
+            )
+        )
+        db.add(
+            Showtime(
+                film_id=101,
+                format_id=201,
+                room_id=1,
+                show_date=date.today() + timedelta(days=8),
+                start_time=__import__("datetime").time(14),
+                end_time=__import__("datetime").time(16),
+                deleted_at=datetime.now(timezone.utc),
+            )
+        )
+        db.add(
+            Showtime(
+                film_id=999,
+                format_id=201,
+                room_id=1,
+                show_date=date.today() + timedelta(days=9),
+                start_time=__import__("datetime").time(14),
+                end_time=__import__("datetime").time(16),
+            )
+        )
         db.commit()
-    peer.fail_release = False
-    service.execute(cinema_store, op_id, peer)
-    with Session(cinema_store) as db:
-        assert db.get(Operation, op_id).status == "FAILED"
-        assert db.get(CinemaRoom, 1).operation_id == owner_id
-    assert peer.binds == [binding_id]
-    assert peer.releases == [(binding_id, "release", "cinema-operation:" + op_id)] * 7
+
+    catalog_key = "catalog-" + "x" * 32
+    ai_key = "ai-" + "y" * 32
+    settings = Settings(
+        writes_enabled=True,
+        caller_key_hashes={
+            "catalog": hash_service_key(catalog_key),
+            "ai": hash_service_key(ai_key),
+        },
+    )
+    app = create_app(
+        settings,
+        engine=cinema_store,
+        auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json={})),
+    )
+    with TestClient(app) as client:
+        path = "/internal/v1/films/101/showtimes/references"
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={"X-Service-Key": "short"}).status_code == 401
+        assert client.get(path, headers={"X-Service-Key": ai_key}).status_code == 403
+        res = client.get(path, headers={"X-Service-Key": catalog_key})
+        assert res.status_code == 200
+        payload = res.json()
+        assert payload["film_id"] == 101
+        assert len(payload["references"]) == 2
+        assert [ref["showtime_id"] for ref in payload["references"]] == [1, 2]
+        assert payload["references"][0] == {
+            "showtime_id": 1,
+            "format_id": 201,
+            "show_date": (date.today() + timedelta(days=5)).isoformat(),
+            "start_time": "18:00:00",
+            "end_time": "20:00:00",
+            "status": "ACTIVE",
+        }
+        assert payload["references"][1] == {
+            "showtime_id": 2,
+            "format_id": 202,
+            "show_date": (date.today() + timedelta(days=7)).isoformat(),
+            "start_time": "20:00:00",
+            "end_time": "22:00:00",
+            "status": "CANCELLED",
+        }
 
 
 def test_database_integrity_failure_after_apply_parks_without_releasing_room(cinema_store):
@@ -646,3 +852,241 @@ def test_bootstrap_retry_after_lost_open_ack_does_not_replay_older_close(cinema_
     finally:
         source.dispose()
         with cinema_store.begin() as conn: conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+def test_legacy_publication_with_catalog_binding_id_opens_and_installs_cleanly(cinema_store):
+    import json as py_json
+    from hashlib import sha256
+
+    seed(cinema_store)
+    with Session(cinema_store) as db:
+        show = db.get(Showtime, 1)
+        snap = service.snapshot(db, show, 1)
+        normalized_digest = snap.digest()
+        legacy_snapshot = {**snap.model_dump(mode="json"), "catalog_binding_id": "legacy-binding-1"}
+        legacy_digest = sha256(
+            py_json.dumps(legacy_snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+        ).hexdigest()
+        assert service.may_open(legacy_snapshot) is True
+        db.add(
+            Publication(
+                showtime_id=1,
+                sales_version=1,
+                snapshot=legacy_snapshot,
+                digest=legacy_digest,
+                acknowledged=True,
+            )
+        )
+        show.sales_version = 1
+        db.commit()
+        op_id = service.create_operation(db, "OPEN", {}, 1, 1, 91)
+
+    open_requests = []
+    import_requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = py_json.loads(request.content.decode()) if request.content else {}
+        if request.url.path == "/internal/v1/sales/1/close":
+            return httpx.Response(200, json={"epoch": body["epoch"], "is_open": False})
+        if request.url.path == "/internal/v1/sales/1/open":
+            open_requests.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "sales_version": body["sales_version"],
+                    "is_open": True,
+                    "digest": body["digest"],
+                    "epoch": body["epoch"],
+                },
+            )
+        if request.url.path == "/internal/v1/sales/1/import":
+            import_requests.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "showtime_id": 1,
+                    "acknowledged": True,
+                    "digest": body["digest"],
+                    "sales_version": 1,
+                    "epoch": body["epoch"],
+                },
+            )
+        return httpx.Response(404)
+
+    settings = Settings(service_key="k" * 32)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        clients = Clients(settings, http)
+        service.execute(cinema_store, op_id, clients)
+        clients.install(legacy_snapshot, 5)
+
+    assert len(open_requests) == 1
+    assert open_requests[0]["digest"] == legacy_digest
+    assert len(import_requests) == 1
+    assert "catalog_binding_id" not in import_requests[0]["snapshot"]
+    assert import_requests[0]["digest"] == normalized_digest
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase) == ("DONE", "DONE")
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert db.get(Showtime, 1).sales_state == "OPEN"
+
+
+@pytest.mark.parametrize("cinema_store", ["cinema_006"], indirect=True)
+def test_cinema_007_migration_closes_legacy_finalize_and_compensating_operations(cinema_store):
+    with cinema_store.begin() as conn:
+        room_type_id = conn.execute(text("SELECT id FROM room_types WHERE code = '2D'")).scalar_one()
+        conn.execute(text("INSERT INTO theaters (id, name, address, city) VALUES (1, 'Cinema', 'Test', 'Test')"))
+        conn.execute(
+            text(
+                "INSERT INTO cinema_rooms (id, theater_id, name, capacity, room_type_id, status, operation_id) "
+                "VALUES (1, 1, 'Room 1', 10, :room_type_id, 'ACTIVE', 'op-finalize'), "
+                "(2, 1, 'Room 2', 10, :room_type_id, 'ACTIVE', 'op-compensate')"
+            ),
+            {"room_type_id": room_type_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO cinema_operations "
+                "(id, room_id, kind, target_id, payload, progress, phase, status, message, actor_id, retry_count, next_retry_at, created_at, updated_at) "
+                "VALUES "
+                "('op-finalize', 1, 'SHOW_CREATE', 1, '{}', '{\"rooms\":[1]}', 'CATALOG_FINALIZE', 'RETRY', 'Finalizing', 91, 2, now(), now(), now()), "
+                "('op-compensate', 2, 'SHOW_CREATE', 2, '{}', '{\"rooms\":[2],\"failure\":\"Catalog failure\"}', 'COMPENSATING', 'NEEDS_ATTENTION', 'Compensating', 91, 3, now(), now(), now())"
+            )
+        )
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    with Session(cinema_store) as db:
+        finalize_op = db.get(Operation, "op-finalize")
+        assert (finalize_op.phase, finalize_op.status, finalize_op.retry_count, finalize_op.next_retry_at) == (
+            "DONE",
+            "DONE",
+            0,
+            None,
+        )
+        assert finalize_op.message == "Đã hoàn tất và xác nhận cấu hình bán vé"
+        compensate_op = db.get(Operation, "op-compensate")
+        assert (compensate_op.status, compensate_op.message, compensate_op.retry_count, compensate_op.next_retry_at) == (
+            "FAILED",
+            "Catalog failure",
+            0,
+            None,
+        )
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert db.get(CinemaRoom, 2).operation_id is None
+
+
+@pytest.mark.parametrize(
+    "bad_film",
+    [
+        {
+            "id": 101,
+            "title": "",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 0,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": "2D",
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": "",
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": "bad-date",
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": "120",
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": True,
+        },
+    ],
+    ids=[
+        "empty_title",
+        "zero_catalog_version",
+        "missing_catalog_version",
+        "non_list_format_ids",
+        "empty_release_date",
+        "bad_release_date",
+        "string_duration_minutes",
+        "bool_duration_minutes",
+    ],
+)
+def test_malformed_catalog_batch_payload_defers_to_retry(cinema_store, bad_film):
+    seed(cinema_store)
+
+    class MalformedPeer(Peer):
+        def catalog(self, *args, **kwargs):
+            return [dict(bad_film)]
+
+    with Session(cinema_store) as db:
+        body = dict(
+            film_id=101,
+            format_id=201,
+            room_id=1,
+            show_date=(date.today() + timedelta(days=6)).isoformat(),
+            start_time="18:00",
+            end_time="20:00",
+        )
+        op_id = service.create_operation(db, "SHOW_CREATE", body, 1, None, 91)
+    service.execute(cinema_store, op_id, MalformedPeer())
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase, op.retry_count) == ("RETRY", "APPLYING", 1)
+        assert db.get(CinemaRoom, 1).operation_id == op_id

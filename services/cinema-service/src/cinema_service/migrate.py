@@ -119,7 +119,10 @@ def transfer(source,target,*,apply=False,frozen=False):
     if apply and not frozen: raise ValueError("Freeze source and target before copying")
     if source.url==target.url: raise ValueError("Separate stores are required")
     reflected={name:Table(name,MetaData(),autoload_with=source) for name in TABLES}
-    columns={name:list(table.c.keys()) for name,table in reflected.items()}
+    columns = {
+        name: [c for c in table.c.keys() if c in Base.metadata.tables[name].c]
+        for name, table in reflected.items()
+    }
     with source.connect().execution_options(isolation_level="REPEATABLE READ") as src, src.begin():
         src.execute(text("SET TRANSACTION READ ONLY"))
         before=snapshot(src,reflected,columns)

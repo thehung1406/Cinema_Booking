@@ -125,11 +125,6 @@
           "title": "Sales Version",
           "type": "integer"
         },
-        "catalog_binding_id": {
-          "format": "uuid",
-          "title": "Catalog Binding Id",
-          "type": "string"
-        },
         "film_id": {
           "exclusiveMinimum": 0,
           "title": "Film Id",
@@ -193,7 +188,6 @@
       "required": [
         "showtime_id",
         "sales_version",
-        "catalog_binding_id",
         "film_id",
         "format_id",
         "film",

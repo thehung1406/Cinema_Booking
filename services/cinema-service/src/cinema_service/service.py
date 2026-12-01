@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -8,27 +8,25 @@ from pydantic import ValidationError
 from sqlalchemy import select, func, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from .models import Theater, CinemaRoom, RoomType, SeatType, Seat, Showtime, Publication, Operation, utcnow
-from .contracts import SalesSnapshot
+from .contracts import SalesSnapshot, normalize_snapshot
 from .schemas import RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
 from .clients import RemoteFailure
 
 
 RUNNABLE_STATUSES = ("PENDING", "WAITING", "RETRY")
 RETRY_DELAYS = (2, 4, 8, 16, 32)
-APPLIED_PHASES = {"PUBLISHING", "CATALOG_FINALIZE"}
+APPLIED_PHASES = {"PUBLISHING"}
 PHASE_MESSAGES = {
     "DRAINING": "Đang kiểm tra hold và đơn đang xử lý",
     "APPLYING": "Đang áp dụng thay đổi",
     "PUBLISHING": "Đang công bố cấu hình bán vé",
-    "CATALOG_FINALIZE": "Đang xác nhận tham chiếu Catalog",
-    "COMPENSATING": "Đang thu hồi tham chiếu cấu hình chưa áp dụng",
 }
 
 
 def data(row):
     hidden = {"operation_id", "control_epoch"} if isinstance(row,(CinemaRoom,Seat,Showtime)) else set()
     if isinstance(row,(Seat,Showtime)): hidden.add("deleted_at")
-    if isinstance(row,Showtime): hidden |= {"catalog_binding_id","catalog_film_snapshot"}
+    if isinstance(row, Showtime): hidden.add("catalog_film_snapshot")
     values = {c.name: getattr(row, c.name) for c in row.__table__.columns if c.name not in hidden}
     if isinstance(row, CinemaRoom):
         values["room_type"] = row.room_type
@@ -85,7 +83,7 @@ def snapshot(db, show, version):
     theater = get(db,Theater,room.theater_id)
     rows = db.execute(select(Seat,SeatType).join(SeatType,SeatType.id==Seat.seat_type_id)
         .where(Seat.room_id==room.id,Seat.deleted_at.is_(None)).order_by(Seat.id)).all()
-    return SalesSnapshot(showtime_id=show.id,sales_version=version,catalog_binding_id=show.catalog_binding_id,
+    return SalesSnapshot(showtime_id=show.id,sales_version=version,
         film_id=show.film_id,format_id=show.format_id,film=show.catalog_film_snapshot,
         room=dict(id=room.id,theater_id=room.theater_id,name=room.name,capacity=room.capacity,room_type=room.room_type,status=room.status),
         theater=dict(id=theater.id,name=theater.name,address=theater.address,city=theater.city),
@@ -94,7 +92,7 @@ def snapshot(db, show, version):
 
 
 def may_open(payload):
-    item = SalesSnapshot.model_validate(payload)
+    item = SalesSnapshot.model_validate(normalize_snapshot(payload))
     return item.status=="ACTIVE" and item.room.status=="ACTIVE" and any(s.status=="ACTIVE" for s in item.seats) and datetime.combine(item.show_date,item.start_time)>datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).replace(tzinfo=None)
 
 
@@ -191,12 +189,7 @@ def release_rooms(db, op):
 
 
 def reject_unapplied(db, op, message):
-    if op.phase == "APPLYING" and op.progress.get("binding_id"):
-        op.progress = {**op.progress, "failure": message}
-        start_phase(op, "COMPENSATING", status="RETRY")
-        db.commit()
-    else:
-        fail(db, op, message)
+    fail(db, op, message)
 
 
 def park_operation(db, op, message):
@@ -204,8 +197,6 @@ def park_operation(db, op, message):
     op.next_retry_at = None
     op.updated_at = utcnow()
     op.message = message
-    if op.phase == "COMPENSATING":
-        release_rooms(db, op)
     db.commit()
 
 
@@ -224,14 +215,14 @@ def defer_operation(db, op, message, *, manual_bootstrap):
         op.message = message
         op.updated_at = now
         db.commit()
-    elif op.phase in APPLIED_PHASES or op.phase == "COMPENSATING":
+    elif op.phase in APPLIED_PHASES:
         park_operation(db, op, message)
     else:
         reject_unapplied(db, op, message)
 
 
 def requeue_operation(db, op):
-    if op.status != "NEEDS_ATTENTION" or op.phase not in APPLIED_PHASES | {"COMPENSATING"}:
+    if op.status != "NEEDS_ATTENTION" or op.phase not in APPLIED_PHASES:
         raise HTTPException(409, "Tác vụ chưa ở trạng thái có thể tiếp tục")
     if op.phase in APPLIED_PHASES:
         for room_id in op.progress.get("rooms", [op.room_id]):
@@ -251,6 +242,8 @@ def publish_show(db, op, show, pub, progress, clients):
         return True
     if not pub.acknowledged:
         epoch = next_epoch(db, show, progress, f"import:{show.id}")
+        if isinstance(pub.snapshot, dict) and "catalog_binding_id" in pub.snapshot:
+            progress[f"normalized:{show.id}"] = True
         op.progress = dict(progress)
         db.commit()
         clients.install(pub.snapshot, epoch)
@@ -262,7 +255,10 @@ def publish_show(db, op, show, pub, progress, clients):
         epoch = next_epoch(db, show, progress, open_key)
         op.progress = dict(progress)
         db.commit()
-        clients.open(pub.snapshot, epoch)
+        if isinstance(pub.snapshot, dict) and "catalog_binding_id" in pub.snapshot and not progress.get(f"normalized:{show.id}"):
+            clients.open(pub.snapshot, epoch, digest=pub.digest)
+        else:
+            clients.open(pub.snapshot, epoch)
         show.sales_state = "OPEN"
     else:
         if open_key in progress:
@@ -283,6 +279,57 @@ def publish_show(db, op, show, pub, progress, clients):
     return True
 
 
+def _parse_catalog_date(value):
+    if value is None:
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ") from exc
+    raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+
+
+def _build_film_snapshot(film, item):
+    if not isinstance(film.get("title"), str) or not film["title"]:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    catalog_version = film.get("catalog_version")
+    if not isinstance(catalog_version, int) or isinstance(catalog_version, bool) or catalog_version <= 0:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    format_ids = film.get("format_ids")
+    formats = film.get("formats")
+    if not isinstance(format_ids, list) or not isinstance(formats, list) or len(format_ids) != len(formats):
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    try:
+        format_map = dict(zip(format_ids, formats))
+    except TypeError as exc:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ") from exc
+    format_name = format_map.get(item.format_id)
+    if format_name is not None and not isinstance(format_name, str):
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    if not format_name:
+        raise HTTPException(409, "Phim không hỗ trợ định dạng đã chọn")
+    release_date = _parse_catalog_date(film.get("release_date"))
+    end_date = _parse_catalog_date(film.get("end_date"))
+    if (release_date and item.show_date < release_date) or (end_date and item.show_date > end_date):
+        raise HTTPException(409, "Ngày chiếu ngoài thời gian phát hành phim")
+    duration = film.get("duration_minutes")
+    if duration is not None and (not isinstance(duration, int) or isinstance(duration, bool)):
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    minutes = (
+        datetime.combine(item.show_date, item.end_time)
+        - datetime.combine(item.show_date, item.start_time)
+    ).total_seconds() / 60
+    if not duration or duration <= 0 or minutes < duration:
+        raise HTTPException(409, "Khoảng chiếu phải đủ thời lượng phim")
+    try:
+        return jsonable_encoder({**film, "format_name": format_name})
+    except (ValueError, TypeError) as exc:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ") from exc
+
+
 def execute(engine, op_id, clients, *, manual_bootstrap=False):
     # Session advisory lock survives phase commits and is released on crash.
     from sqlalchemy.orm import Session
@@ -297,11 +344,12 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                 if not manual_bootstrap and op.next_retry_at and op.next_retry_at > utcnow(): return
                 try:
                     progress=dict(op.progress)
-                    if op.phase=="COMPENSATING":
-                        binding_id=progress.get("binding_id")
-                        if binding_id:
-                            clients.reference(binding_id,"release","cinema-operation:"+op.id)
-                        fail(db,op,progress.get("failure","Tác vụ không thể hoàn tất")); return
+                    if op.phase == "CATALOG_FINALIZE":
+                        finish(db, op, op.result or {"id": op.target_id, "sales_state": "OPEN"})
+                        return
+                    if op.phase == "COMPENSATING":
+                        fail(db, op, progress.get("failure", op.message or "Tác vụ không thể hoàn tất"))
+                        return
                     if "shows" not in progress:
                         shows=[] if op.kind=="SHOW_CREATE" else ([get(db,Showtime,op.target_id)] if op.kind in {"SHOW_UPDATE","SHOW_DELETE","OPEN","CLOSE","PUBLISH"} else room_shows(db,op.room_id))
                         progress["shows"]=[s.id for s in shows]
@@ -330,16 +378,26 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                     if op.phase=="APPLYING":
                         room_type = validate_local(db,op.kind,op.payload,op.room_id,op.target_id)
                         if op.kind in {"SHOW_CREATE","SHOW_UPDATE"}:
-                            if "binding_id" not in progress:
-                                progress["binding_id"]=str(uuid4()); op.progress=dict(progress); db.commit()
+                            item = ShowtimeWrite.model_validate(op.payload)
                             try:
-                                binding=clients.catalog("POST","/schedule-bindings",json={"id":progress["binding_id"],**{k:v for k,v in op.payload.items() if k!="room_id"}})
+                                films = clients.catalog(
+                                    "POST",
+                                    "/films/batch",
+                                    json={"ids": [item.film_id], "include_retired": False},
+                                )
                             except RemoteFailure as exc:
-                                if exc.status in {400,404,409,422}: raise HTTPException(409,str(exc)) from exc
+                                if exc.status in {400, 404, 409, 422}:
+                                    raise HTTPException(409, str(exc)) from exc
                                 raise
-                            if binding.get("id")!=progress["binding_id"] or binding.get("film_snapshot",{}).get("id")!=op.payload["film_id"]:
-                                raise RemoteFailure(503,"Sai tham chiếu Catalog")
-                            progress["binding"]=binding
+                            if not isinstance(films, list):
+                                raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+                            film = next(
+                                (f for f in films if isinstance(f, dict) and f.get("id") == item.film_id),
+                                None,
+                            )
+                            if film is None:
+                                raise HTTPException(409, "Phim không tồn tại hoặc đã ngừng hoạt động")
+                            progress["film_snapshot"] = _build_film_snapshot(film, item)
                         result=apply_mutation(db,op,progress,room_type=room_type)
                         op.result=jsonable_encoder(result); op.progress=dict(progress)
                         start_phase(op, "PUBLISHING")
@@ -359,17 +417,6 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                             pub=db.get(Publication,(show.id,show.sales_version))
                             if pub is None: raise RemoteFailure(503,"Chưa có cấu hình công bố")
                             if not publish_show(db, op, show, pub, progress, clients): return
-                        start_phase(op, "CATALOG_FINALIZE"); db.commit()
-                    if op.phase=="CATALOG_FINALIZE":
-                        progress=dict(op.progress)
-                        for show_id in progress["shows"]:
-                            show=db.get(Showtime,show_id)
-                            if show.catalog_binding_id:
-                                action="release" if show.deleted_at else "confirm"
-                                clients.reference(show.catalog_binding_id,action,"cinema-showtime:"+str(show.id))
-                        old=progress.get("old_binding_id")
-                        if old and old!=progress.get("binding_id"):
-                            clients.reference(old,"release","cinema-showtime:"+str(op.target_id))
                         finish(db,op,op.result or {"id":op.target_id,"sales_state":"OPEN"})
                 except (HTTPException, RemoteFailure, DBAPIError) as exc:
                     db.rollback()
@@ -384,7 +431,7 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                         message = str(exc)[:500]
                     else:
                         message = "Dữ liệu thay đổi; cần kiểm tra tác vụ"
-                    if isinstance(exc, (HTTPException, IntegrityError)) and op.phase not in APPLIED_PHASES | {"COMPENSATING"}:
+                    if isinstance(exc, (HTTPException, IntegrityError)) and op.phase not in APPLIED_PHASES:
                         reject_unapplied(db, op, message)
                     elif isinstance(exc, IntegrityError) and not manual_bootstrap:
                         park_operation(db, op, message)
@@ -415,9 +462,8 @@ def apply_mutation(db,op,progress,*,room_type):
     kind, body, target=op.kind,op.payload,op.target_id
     if kind in {"SHOW_CREATE","SHOW_UPDATE"}:
         item=get(db,Showtime,target) if target else Showtime()
-        if target: progress["old_binding_id"]=item.catalog_binding_id
         for key,value in ShowtimeWrite.model_validate(body).model_dump().items(): setattr(item,key,value)
-        item.catalog_binding_id=progress["binding"]["id"]; item.catalog_film_snapshot=progress["binding"]["film_snapshot"]
+        item.catalog_film_snapshot=progress["film_snapshot"]
         db.add(item); db.flush(); op.target_id=item.id
     elif kind=="SHOW_DELETE":
         item=get(db,Showtime,target); item.deleted_at=utcnow(); item.status="CANCELLED"

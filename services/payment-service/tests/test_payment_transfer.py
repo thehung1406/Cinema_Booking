@@ -20,7 +20,7 @@ def test_real_legacy_boundary_upgrade_and_payment_copy_preserve_all_original_fac
     stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
     future = datetime.now(timezone.utc) + timedelta(minutes=10)
     pub = SalesSnapshot(
-        showtime_id=1, sales_version=1, catalog_binding_id=uuid4(), film_id=2000001, format_id=2000002,
+        showtime_id=1, sales_version=1, film_id=2000001, format_id=2000002,
         film=dict(id=2000001, title="Only in Catalog", catalog_version=1, format_ids=[2000002], format_name="2D"),
         room=dict(id=2000003, theater_id=2000004, name="Only in Cinema", capacity=10, status="ACTIVE"),
         theater=dict(id=2000004, name="Independent theater", address="Test", city="Test"),

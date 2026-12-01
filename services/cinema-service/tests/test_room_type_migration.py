@@ -13,7 +13,7 @@ from cinema_service.models import CinemaRoom
 
 def upgrade_room_types():
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    command.upgrade(config, "head")
+    command.upgrade(config, "cinema_006")
 
 
 def insert_legacy_rooms(connection, codes):

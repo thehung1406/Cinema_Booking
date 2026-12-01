@@ -4,7 +4,6 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 from typing import Literal
-from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -36,11 +35,16 @@ class SalesTheater(BaseModel):
     city: str
 
 
+def normalize_snapshot(payload):
+    if isinstance(payload, dict) and "catalog_binding_id" in payload:
+        return {k: v for k, v in payload.items() if k != "catalog_binding_id"}
+    return payload
+
+
 class SalesSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: int = Field(gt=0)
     sales_version: int = Field(gt=0)
-    catalog_binding_id: UUID
     film_id: int = Field(gt=0)
     format_id: int = Field(gt=0)
     film: dict

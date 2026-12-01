@@ -170,6 +170,32 @@ def create_router(app, engine, settings, logger):
     def migration_state():
         return {"writes_enabled": settings.writes_enabled}
 
+    @router.get(
+        "/internal/v1/films/{film_id}/showtimes/references",
+        dependencies=[allow("catalog")],
+        include_in_schema=False,
+    )
+    def film_showtime_references(film_id: int, db=Depends(database)):
+        rows = db.scalars(
+            select(Showtime)
+            .where(Showtime.film_id == film_id, Showtime.deleted_at.is_(None))
+            .order_by(Showtime.id)
+        )
+        return {
+            "film_id": film_id,
+            "references": [
+                {
+                    "showtime_id": s.id,
+                    "format_id": s.format_id,
+                    "show_date": s.show_date.isoformat(),
+                    "start_time": s.start_time.isoformat(),
+                    "end_time": s.end_time.isoformat(),
+                    "status": s.status,
+                }
+                for s in rows
+            ],
+        }
+
     @router.get("/theaters/", response_model=list[TheaterRead])
     def theaters(
         skip: int = Query(0, ge=0),

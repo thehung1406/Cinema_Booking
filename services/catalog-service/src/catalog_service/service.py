@@ -1,10 +1,14 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
+import httpx
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
-from .models import Film, Genre, Format, FoodItem, ComboItem, FoodQuote, ScheduleBinding, utcnow
+from .models import Film, Genre, Format, FoodItem, ComboItem, utcnow
+from .schemas import ShowtimeReference
 
 
 _MENU_LOCK_KEY = 78433266
@@ -35,19 +39,45 @@ def save(db):
         raise HTTPException(409, "Dữ liệu trùng hoặc đang được sử dụng") from None
 
 
-def film_write(db, body, film_id=None):
+def film_showtime_references(settings, http, film_id):
+    if len(settings.service_key) < 32:
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema")
+    try:
+        response = http.get(
+            f"{settings.cinema_origin}/internal/v1/films/{film_id}/showtimes/references",
+            headers={"X-Service-Key": settings.service_key},
+        )
+    except httpx.RequestError:
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema") from None
+    if response.status_code != 200:
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema")
+    try:
+        payload = response.json()
+    except ValueError:
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema") from None
+    if not isinstance(payload, dict) or payload.get("film_id") != film_id:
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema")
+    raw_references = payload.get("references")
+    if not isinstance(raw_references, list):
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema")
+    try:
+        return [ShowtimeReference.model_validate(item) for item in raw_references]
+    except ValidationError:
+        raise HTTPException(503, "Không thể kiểm tra lịch chiếu từ Cinema") from None
+
+
+def film_write(db, body, film_id=None, *, references=None):
     film = get_film(db, film_id, lock=True) if film_id else Film(catalog_version=0)
     genres = list(db.scalars(select(Genre).where(Genre.id.in_(set(body.genre_ids)))))
     formats = list(db.scalars(select(Format).where(Format.id.in_(set(body.format_ids)))))
     if len(genres) != len(set(body.genre_ids)) or len(formats) != len(set(body.format_ids)):
         raise HTTPException(400, "Thể loại hoặc định dạng không tồn tại")
     if film_id:
-        bindings = db.scalars(select(ScheduleBinding).where(ScheduleBinding.film_id == film_id, ScheduleBinding.reference_state != "RELEASED"))
-        for binding in bindings:
-            minutes = (datetime.combine(binding.show_date, binding.end_time)-datetime.combine(binding.show_date, binding.start_time)).total_seconds()/60
-            if binding.format_id not in body.format_ids:
+        for ref in references or []:
+            minutes = (datetime.combine(ref.show_date, ref.end_time) - datetime.combine(ref.show_date, ref.start_time)).total_seconds() / 60
+            if ref.format_id not in body.format_ids:
                 raise HTTPException(409, "Không thể bỏ định dạng đã công bố cho lịch chiếu")
-            if binding.status == "ACTIVE" and (not body.release_date <= binding.show_date <= body.end_date or minutes < body.duration_minutes):
+            if ref.status == "ACTIVE" and (not (body.release_date <= ref.show_date <= body.end_date) or minutes < body.duration_minutes):
                 raise HTTPException(409, "Phim đã có tham chiếu lịch chiếu không phù hợp thay đổi")
     for key, value in body.model_dump(exclude={"genre_ids", "format_ids"}).items():
         setattr(film, key, value)
@@ -58,45 +88,13 @@ def film_write(db, body, film_id=None):
     return film
 
 
-def retire_film(db, film_id):
+def retire_film(db, film_id, *, references=None):
     film = get_film(db, film_id, lock=True)
-    if db.scalar(select(ScheduleBinding.id).where(ScheduleBinding.film_id == film_id, ScheduleBinding.reference_state != "RELEASED").limit(1)):
-        raise HTTPException(409, "Phim đã có lịch hoặc tham chiếu đang chờ; không thể ngừng hoạt động")
+    if references:
+        raise HTTPException(409, "Phim đã có lịch chiếu đang hoạt động; không thể ngừng hoạt động")
     film.deleted_at, film.catalog_version = utcnow(), film.catalog_version + 1
     save(db)
     return {"message": "Đã xóa phim"}
-
-
-def bind_schedule(db, body):
-    from .models import BindingClosure
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,1))"),{"id":str(body.id)})
-    if db.get(BindingClosure,str(body.id)): raise HTTPException(409,"Tham chiếu đã kết thúc")
-    # This same Film lock serializes grants, retirement and metadata/format changes.
-    film = get_film(db, body.film_id, lock=True)
-    existing = db.get(ScheduleBinding, str(body.id))
-    fields = body.model_dump(exclude={"id"})
-    if existing:
-        if existing.reference_state == "RELEASED":
-            raise HTTPException(409, "Tham chiếu đã kết thúc; không thể tái sử dụng")
-        if any(getattr(existing, key) != value for key, value in fields.items()):
-            raise HTTPException(409, "Binding ID đã được dùng cho lịch khác")
-        return existing
-    fmt = next((f for f in film.format_items if f.id == body.format_id), None)
-    minutes = (datetime.combine(body.show_date, body.end_time)-datetime.combine(body.show_date, body.start_time)).total_seconds()/60
-    if fmt is None:
-        raise HTTPException(400, "Phim không hỗ trợ định dạng đã chọn")
-    if (film.release_date and body.show_date < film.release_date) or (film.end_date and body.show_date > film.end_date):
-        raise HTTPException(400, "Ngày chiếu ngoài thời gian phát hành phim")
-    if not film.duration_minutes or minutes < film.duration_minutes:
-        raise HTTPException(400, "Khoảng chiếu phải đủ thời lượng phim")
-    snapshot = film_data(film)
-    # JSON stores dates/times explicitly; snapshots are never patched by later edits.
-    from fastapi.encoders import jsonable_encoder
-    snapshot = jsonable_encoder({**snapshot, "format_name": fmt.name})
-    binding = ScheduleBinding(id=str(body.id), **fields, film_version=film.catalog_version, film_snapshot=snapshot)
-    db.add(binding)
-    save(db)
-    return binding
 
 
 def menu(db):
@@ -139,11 +137,13 @@ def quote(db, selections, settings):
         total += item["price"] * selection.quantity
     if total >= Decimal("10000000000"):
         raise HTTPException(400, "Tổng quote vượt giới hạn thanh toán")
-    row = FoodQuote(id=str(uuid4()), version=1, lines=lines, total=total,
-                    expires_at=utcnow()+timedelta(seconds=settings.quote_seconds))
-    db.add(row)
-    save(db)
-    return row
+    return SimpleNamespace(
+        id=str(uuid4()),
+        version=1,
+        lines=lines,
+        total=total,
+        expires_at=utcnow() + timedelta(seconds=settings.quote_seconds),
+    )
 
 
 def quote_data(row):

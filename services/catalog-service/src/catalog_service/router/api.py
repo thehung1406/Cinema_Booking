@@ -1,6 +1,6 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from datetime import datetime, timezone
+from datetime import datetime
 
 from zoneinfo import ZoneInfo
 
@@ -16,15 +16,13 @@ from sqlalchemy.orm import Session
 
 from cinema_platform.auth import AuthError, require_service_caller
 
-from ..models import Film, Format, Genre, FoodQuote, ScheduleBinding, utcnow
+from ..models import Film, Format, Genre
 
 from ..schemas import (
     FilmWrite,
     FilmIds,
     FilmSearch,
     FilmMatch,
-    BindingRequest,
-    BindingReference,
     QuoteRequest,
     FoodItemRead,
     FoodWrite,
@@ -164,11 +162,13 @@ def create_router(app, engine, settings, logger):
     def update_film(
         film_id: int, body: FilmWrite, principal=Depends(admin), db=Depends(database)
     ):
-        return service.film_data(service.film_write(db, body, film_id))
+        refs = service.film_showtime_references(settings, app.state.cinema_http, film_id)
+        return service.film_data(service.film_write(db, body, film_id, references=refs))
 
     @router.delete("/admin/films/{film_id}", dependencies=[Depends(writes)])
     def retire_film(film_id: int, principal=Depends(admin), db=Depends(database)):
-        return service.retire_film(db, film_id)
+        refs = service.film_showtime_references(settings, app.state.cinema_http, film_id)
+        return service.retire_film(db, film_id, references=refs)
 
     @router.get("/admin/catalog")
     def references(principal=Depends(management), db=Depends(database)):
@@ -201,7 +201,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/films/batch",
-        dependencies=[allow("ai", "review")],
+        dependencies=[allow("ai", "review", "cinema")],
         include_in_schema=False,
     )
     def batch(body: FilmIds, db=Depends(database)):
@@ -254,88 +254,12 @@ def create_router(app, engine, settings, logger):
         ]
 
     @router.post(
-        "/internal/v1/schedule-bindings",
-        dependencies=[allow("cinema"), Depends(writes)],
-        include_in_schema=False,
-    )
-    def bind(body: BindingRequest, db=Depends(database)):
-        row = service.bind_schedule(db, body)
-        return dict(
-            id=row.id, film_version=row.film_version, film_snapshot=row.film_snapshot
-        )
-
-    @router.post(
-        "/internal/v1/schedule-bindings/{binding_id}/{action}",
-        dependencies=[allow("cinema"), Depends(writes)],
-        include_in_schema=False,
-    )
-    def reference(
-        binding_id: str, action: str, body: BindingReference, db=Depends(database)
-    ):
-        if action not in {"confirm", "release"}:
-            raise HTTPException(404, "Unknown reference action")
-        from ..models import BindingClosure
-
-        db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,1))"),
-            {"id": binding_id},
-        )
-        closure = db.get(BindingClosure, binding_id)
-        if closure:
-            if action != "release" or closure.reference != body.reference:
-                raise HTTPException(409, "Binding đã kết thúc")
-            return {
-                "id": binding_id,
-                "reference": closure.reference,
-                "state": "RELEASED",
-            }
-        row = db.scalar(
-            select(ScheduleBinding)
-            .where(ScheduleBinding.id == binding_id)
-            .with_for_update()
-        )
-        if row is None:
-            if action != "release":
-                raise HTTPException(404, "Binding không tồn tại")
-            db.add(BindingClosure(id=binding_id, reference=body.reference))
-            service.save(db)
-            return {"id": binding_id, "reference": body.reference, "state": "RELEASED"}
-        if row.reference is not None and row.reference != body.reference:
-            raise HTTPException(409, "Binding thuộc tham chiếu khác")
-        if action == "confirm" and row.reference_state == "RELEASED":
-            raise HTTPException(409, "Binding đã kết thúc")
-        if action == "release":
-            db.add(BindingClosure(id=binding_id, reference=body.reference))
-        row.reference = body.reference
-        row.reference_state = "CONFIRMED" if action == "confirm" else "RELEASED"
-        service.save(db)
-        return {"id": row.id, "reference": row.reference, "state": row.reference_state}
-
-    @router.post(
         "/internal/v1/food-quotes",
         dependencies=[allow("booking"), Depends(writes)],
         include_in_schema=False,
     )
     def quote(body: QuoteRequest, db=Depends(database)):
         return service.quote_data(service.quote(db, body.selections, settings))
-
-    @router.get(
-        "/internal/v1/food-quotes/{quote_id}",
-        dependencies=[allow("booking")],
-        include_in_schema=False,
-    )
-    def read_quote(quote_id: str, db=Depends(database)):
-        row = db.get(FoodQuote, quote_id)
-        if row is None:
-            raise HTTPException(404, "Quote không tồn tại")
-        expiry = (
-            row.expires_at.replace(tzinfo=timezone.utc)
-            if row.expires_at.tzinfo is None
-            else row.expires_at
-        )
-        if expiry <= utcnow():
-            raise HTTPException(409, "Quote đã hết hạn")
-        return service.quote_data(row)
 
     from cinema_platform.reporting import source_router
 

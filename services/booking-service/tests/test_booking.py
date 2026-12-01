@@ -28,7 +28,7 @@ from cinema_platform.events import OutboxRecord
 @pytest.fixture
 def ready(booking_store, monkeypatch):
     item = SalesSnapshot(
-        showtime_id=1, sales_version=1, catalog_binding_id=uuid4(), film_id=2000001, format_id=2000002,
+        showtime_id=1, sales_version=1, film_id=2000001, format_id=2000002,
         film=dict(id=2000001, title="Only in Catalog", catalog_version=1, format_ids=[2000002], format_name="2D"),
         room=dict(id=2000003, theater_id=2000004, name="Only in Cinema", capacity=10, status="ACTIVE"),
         theater=dict(id=2000004, name="Independent theater", address="Test", city="Test"),
@@ -371,7 +371,7 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
     used_at = datetime(2026, 11, 20, 12, 30, tzinfo=timezone.utc)
     future = datetime.now(timezone.utc) + timedelta(minutes=10)
     pub = SalesSnapshot(
-        showtime_id=1, sales_version=1, catalog_binding_id=uuid4(), film_id=101, format_id=201,
+        showtime_id=1, sales_version=1, film_id=101, format_id=201,
         film=dict(id=101, title="Upgrade Film", catalog_version=1, format_ids=[201], format_name="2D"),
         room=dict(id=301, theater_id=401, name="Room 1", capacity=10, status="ACTIVE"),
         theater=dict(id=401, name="Theater 1", address="Addr", city="City"),
@@ -483,7 +483,7 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
 
 def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
     pub = SalesSnapshot(
-        showtime_id=1, sales_version=1, catalog_binding_id=uuid4(), film_id=2000001, format_id=2000002,
+        showtime_id=1, sales_version=1, film_id=2000001, format_id=2000002,
         film=dict(id=2000001, title="Boundary Film", catalog_version=1, format_ids=[2000002], format_name="2D"),
         room=dict(id=2000003, theater_id=2000004, name="Big Room", capacity=25, status="ACTIVE"),
         theater=dict(id=2000004, name="Boundary Theater", address="Test", city="Test"),
