@@ -9,7 +9,7 @@ import logging
 from fastapi import HTTPException
 from sqlmodel import select
 from .config import settings
-from .models import Booking,BookingDetail,Payment,Reservation
+from .models import Booking,Payment,Reservation,Ticket
 from .booking_repo import BookingRepository
 from .payment_repo import PaymentRepository
 from .checkout import require_checkout
@@ -21,6 +21,7 @@ log=logging.getLogger('booking.payment')
 
 def release_booking(db,booking,reservation_status):
     """Release this booking's held seats under the caller's Booking locks."""
+    TicketService.cancel_pending(db,booking.id)
     reservation=db.get(Reservation,booking.reservation_id)
     if reservation:
         for seat in rows(db,booking.showtime_id,reservation.seat_ids):
@@ -69,7 +70,7 @@ class PaymentService:
         reservation=db.get(Reservation,booking.reservation_id)
         if reservation is None or reservation.status!='CHECKOUT' or reservation.expires_at<=now(): raise HTTPException(409,'Reservation không thể xác nhận')
         if success:
-            details=db.exec(select(BookingDetail).where(BookingDetail.booking_id==booking.id).order_by(BookingDetail.seat_id)).all()
+            details=db.exec(select(Ticket).where(Ticket.booking_id==booking.id).order_by(Ticket.seat_id)).all()
             held=rows(db,booking.showtime_id,[d.seat_id for d in details])
             if len(held)!=len(details) or any(s.status!='HOLD' or s.reservation_id!=reservation.id or s.sales_version!=booking.sales_version or s.hold_by_user_id!=booking.user_id or s.hold_expired_at<=now() for s in held): raise HTTPException(409,'Hold đã hết hạn hoặc bị thay thế')
             for seat in held:

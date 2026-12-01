@@ -5,7 +5,7 @@ from cinema_platform.events import EventEnvelope
 from cinema_platform.outbox import enqueue
 from cinema_platform.consume import RetryableEventError, once
 from cinema_platform.payment_contracts import Captured,BookingResult
-from .models import BookingDetail,Reservation
+from .models import Reservation,Ticket
 from .models.payment_saga import PaymentReceipt
 from .booking_repo import BookingRepository
 from .checkout import require_checkout
@@ -34,7 +34,7 @@ def receive(db,event):
         if not reason and accepted: reason='DUPLICATE_PAYMENT'
         if not reason and (booking.booking_status in {'EXPIRED','CANCELLED'} or checkout.deadline<=now()): reason='RESERVATION_EXPIRED'
         reservation=db.get(Reservation,booking.reservation_id)
-        details=list(db.exec(model_select(BookingDetail).where(BookingDetail.booking_id==booking.id).order_by(BookingDetail.seat_id)))
+        details=list(db.exec(model_select(Ticket).where(Ticket.booking_id==booking.id).order_by(Ticket.seat_id)))
         held=rows(db,booking.showtime_id,[d.seat_id for d in details])
         if not reason and (reservation is None or reservation.status!='CHECKOUT' or len(held)!=len(details) or any(s.status!='HOLD' or s.reservation_id!=reservation.id or s.sales_version!=booking.sales_version or s.hold_by_user_id!=booking.user_id or s.hold_expired_at<=now() for s in held)): reason='HOLD_UNAVAILABLE'
         outcome='REJECTED' if reason else 'CONFIRMED'
@@ -49,6 +49,7 @@ def receive(db,event):
             booking_confirmed(db,booking,data.payment_id)
         elif not accepted and booking.booking_status=='PENDING':
             booking.booking_status='EXPIRED' if checkout.deadline<=now() else 'CANCELLED'
+            TicketService.cancel_pending(db,booking.id)
             # Release only this reservation, without any payment/foreign ORM import.
             for seat in held:
                 if seat.status=='HOLD' and seat.reservation_id==booking.reservation_id:

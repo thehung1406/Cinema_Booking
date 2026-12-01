@@ -34,6 +34,44 @@ def test_real_legacy_boundary_upgrade_and_payment_copy_preserve_all_original_fac
         conn.execute(text('DROP VIEW reporting_export; DROP TABLE report_snapshot_rows,report_snapshots,report_source_facts,report_dirty,report_source_state;'))
         names=conn.execute(text("SELECT proname FROM pg_proc WHERE pronamespace=current_schema()::regnamespace AND proname LIKE 'report_touch%'" )).scalars().all()
         for name in names:conn.execute(text(f'DROP FUNCTION {name}() CASCADE' if name!='report_touch' else 'DROP FUNCTION report_touch(text,text) CASCADE'))
+        conn.execute(text("""
+            DROP TRIGGER IF EXISTS validate_booking_seat ON tickets;
+            DROP TRIGGER IF EXISTS validate_ticket ON tickets;
+            DROP TRIGGER IF EXISTS ticket_snapshot_immutable ON tickets;
+            DROP TRIGGER IF EXISTS ticket_reservation ON tickets;
+            DROP TRIGGER IF EXISTS reporting_dirty ON tickets;
+            DROP FUNCTION IF EXISTS ticket_reservation_guard();
+            CREATE TABLE booking_details (
+                id SERIAL PRIMARY KEY,
+                booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE RESTRICT,
+                seat_id INTEGER NOT NULL,
+                price NUMERIC(12, 2) NOT NULL,
+                CONSTRAINT uq_booking_detail_seat UNIQUE (booking_id, seat_id),
+                CONSTRAINT ck_booking_detail_price CHECK (price >= 0)
+            );
+            INSERT INTO booking_details(booking_id, seat_id, price)
+            SELECT booking_id, seat_id, price FROM tickets ORDER BY id;
+            ALTER TABLE tickets ADD COLUMN booking_detail_id INTEGER;
+            UPDATE tickets t SET booking_detail_id = d.id
+            FROM booking_details d WHERE d.booking_id = t.booking_id AND d.seat_id = t.seat_id;
+            ALTER TABLE tickets
+                ALTER COLUMN booking_detail_id SET NOT NULL,
+                ALTER COLUMN ticket_code SET NOT NULL,
+                ALTER COLUMN issued_at SET NOT NULL,
+                ADD CONSTRAINT tickets_booking_detail_id_key UNIQUE (booking_detail_id),
+                ADD CONSTRAINT tickets_booking_detail_id_fkey FOREIGN KEY (booking_detail_id) REFERENCES booking_details(id) ON DELETE RESTRICT,
+                DROP CONSTRAINT uq_ticket_booking_seat,
+                DROP CONSTRAINT ck_ticket_price,
+                DROP CONSTRAINT ck_ticket_issued_code,
+                DROP CONSTRAINT tickets_booking_id_fkey,
+                DROP CONSTRAINT ck_ticket_status,
+                ADD CONSTRAINT ck_ticket_status CHECK (status IN ('ISSUED','USED','CANCELLED')),
+                DROP COLUMN booking_id,
+                DROP COLUMN seat_id,
+                DROP COLUMN price;
+            DROP INDEX IF EXISTS ix_tickets_booking_id;
+            DROP INDEX IF EXISTS ix_tickets_seat_id;
+        """))
         conn.execute(text('DROP FUNCTION legacy_payment_write_guard() CASCADE; DROP FUNCTION payment_receipt_immutable() CASCADE; DROP TABLE booking_payment_receipts; DROP TABLE payment_ownership;'))
         conn.execute(text("UPDATE alembic_version SET version_num='booking_001'"))
     command.upgrade(Config(str(Path(__file__).resolve().parents[2]/'booking-service/alembic.ini')),'head')

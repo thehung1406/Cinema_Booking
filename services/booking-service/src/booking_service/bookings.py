@@ -8,7 +8,7 @@ from .booking_repo import BookingRepository
 from .checkout import create_checkout, digest
 from .clients import contact
 from .food import FoodService
-from .models import Booking, BookingDetail, Idempotency, Reservation, SeatStatus
+from .models import Booking, Idempotency, Reservation, SeatStatus, Ticket
 from .reservations import expire_show, now, rows
 from .sales import configuration
 from .schemas.booking import BookingResponse
@@ -165,7 +165,7 @@ def _complete_checkout(db, request, user_id, key, request_hash, ids, reservation
         catalog_film_snapshot=config.snapshot['film'],total_amount=total,payment_method=request.paymentMethod,expires_at=reservation.expires_at,
         customer_full_name=customer.full_name,customer_email=customer.email,customer_phone=customer.phone)
     db.add(booking); db.flush()
-    for seat in ticket_lines: db.add(BookingDetail(booking_id=booking.id,**seat))
+    for seat in ticket_lines: db.add(Ticket(booking_id=booking.id,**seat))
     db.flush(); FoodService.save(db,booking.id,lines)
     reservation.status='CHECKOUT'; db.flush()
     create_checkout(db,booking)

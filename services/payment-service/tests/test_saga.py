@@ -106,7 +106,8 @@ def test_signed_callback_orders_duplicates_and_lost_response(pair,first):
     # Provider commit is independent of Booking/broker. Retry after a lost HTTP response.
     assert pair.pc.post('/payment/vnpay-return',json=body).json()['fulfillment_status']=='PROCESSING'
     assert pair.pc.get('/payment/vnpay-ipn',params=body).json()['RspCode']=='02'
-    with Session(pair.book) as db: assert not list(db.scalars(select(Ticket)))
+    with Session(pair.book) as db:
+        assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==0
     event=event_from(pair.pay,'PaymentCaptured.v1'); result=deliver(pair,event)
     for _ in range(2):
         with Session(pair.book) as db,db.begin(): assert payment_saga.receive(db,event) is False
@@ -114,7 +115,7 @@ def test_signed_callback_orders_duplicates_and_lost_response(pair,first):
     response=pair.pc.post('/payment/vnpay-return',json=body).json()
     assert response['fulfillment_status']=='ISSUED' and response['status']=='success' and response['booking'] is None
     with Session(pair.book) as db:
-        assert len(list(db.scalars(select(Ticket))))==2
+        assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2
         assert db.get(Booking,bid).booking_status=='CONFIRMED'
         assert db.scalar(select(func.count()).select_from(LegacyPayment))==0
         assert len(list(db.scalars(select(PaymentReceipt))))==1
@@ -141,7 +142,8 @@ def test_bad_signature_merchant_amount_and_callback_reordering(pair):
     with Session(pair.pay) as db:
         assert db.scalar(select(Payment)).status=='PAID'
         assert db.scalar(select(Case).where(Case.reason=='AMOUNT_MISMATCH')).status=='OPEN'
-    with Session(pair.book) as db: assert db.get(Booking,bid).payment_status=='PAID' and not list(db.scalars(select(Ticket)))
+    with Session(pair.book) as db:
+        assert db.get(Booking,bid).payment_status=='PAID' and not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
     data=pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()
     assert data['fulfillment_status']=='REQUIRES_REVIEW' and data['requires_review']
 
@@ -177,7 +179,7 @@ def test_two_paid_attempts_never_duplicate_tickets_and_failure_is_not_booking_fa
         assert len(list(db.scalars(select(Payment).where(Payment.status=='PAID'))))==2
         assert db.scalar(select(Case).where(Case.reason=='DUPLICATE_PAYMENT'))
     with Session(pair.book) as db:
-        assert len(list(db.scalars(select(Ticket))))==2 and db.get(Booking,bid).booking_status=='CONFIRMED'
+        assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2 and db.get(Booking,bid).booking_status=='CONFIRMED'
         assert len(list(db.scalars(select(PaymentReceipt))))==2
 
 
@@ -191,7 +193,7 @@ def test_late_paid_cannot_take_seats_from_new_reservation(pair,monkeypatch):
     assert result.data['reason']=='RESERVATION_EXPIRED'
     with Session(pair.book) as db:
         assert db.get(Booking,bid).payment_status=='PAID' and db.get(Booking,bid).booking_status=='EXPIRED'
-        assert not list(db.scalars(select(Ticket)))
+        assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
         assert all(s.reservation_id==rid and s.hold_by_user_id==2 and s.status=='HOLD' for s in db.scalars(select(SeatStatus)))
     with Session(pair.pay) as db: assert db.scalar(select(Case).where(Case.reason=='BOOKING_REJECTED'))
 
@@ -204,7 +206,7 @@ def test_booking_transaction_rolls_back_tickets_inbox_and_outbox_then_recovers(p
     with pytest.raises(RuntimeError):
         with Session(pair.book) as db,db.begin(): payment_saga.receive(db,event)
     with Session(pair.book) as db:
-        assert not list(db.scalars(select(Ticket))) and not list(db.scalars(select(PaymentReceipt))) and not list(db.scalars(select(InboxRecord)))
+        assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED'])))) and not list(db.scalars(select(PaymentReceipt))) and not list(db.scalars(select(InboxRecord)))
         assert db.get(Booking,bid).booking_status=='PENDING'
     monkeypatch.setattr(payment_saga,'booking_confirmed',original); deliver(pair,event)
 
@@ -217,7 +219,7 @@ def test_parallel_callback_and_capture_consumers_are_idempotent(pair):
     def consume(_):
         with Session(pair.book) as db,db.begin(): return payment_saga.receive(db,event)
     with ThreadPoolExecutor(4) as pool: assert list(pool.map(consume,range(4))).count(True)==1
-    with Session(pair.book) as db: assert len(list(db.scalars(select(Ticket))))==2
+    with Session(pair.book) as db: assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2
 
 
 def test_reconciliation_repairs_missing_result_and_audits_retry(pair,monkeypatch):
@@ -468,7 +470,7 @@ def test_real_broker_commit_before_ack_and_transport_outage(pair):
         assert method.redelivered
         with Session(pair.book) as db,db.begin(): assert payment_saga.receive(db,EventEnvelope.model_validate_json(body)) is False
         channel.basic_ack(method.delivery_tag)
-        with Session(pair.book) as db: assert len(list(db.scalars(select(Ticket))))==2
+        with Session(pair.book) as db: assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2
     finally: publisher.close(); operator.close()
 
 
@@ -540,7 +542,7 @@ def test_real_worker_processes_consume_only_owned_queues_and_dead_letter_poison(
         deadline=time.monotonic()+15
         while time.monotonic()<deadline:
             with Session(pair.book) as db:
-                if db.scalar(select(func.count()).select_from(Ticket))==2: break
+                if db.scalar(select(func.count()).select_from(Ticket).where(Ticket.status=='ISSUED'))==2: break
             time.sleep(.1)
         else: pytest.fail('Booking consumer did not issue tickets')
         channel.basic_publish('cinema.events.v1','PaymentCaptured.v1',b'bad-json')

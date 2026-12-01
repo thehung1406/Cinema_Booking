@@ -1,7 +1,7 @@
 from datetime import date, time
 from decimal import Decimal
 from sqlalchemy import select,and_
-from .models import Booking,BookingDetail,Payment,Ticket,SeatStatus,SalesConfiguration as Config
+from .models import Booking,Payment,Ticket,SeatStatus,SalesConfiguration as Config
 from .sales import current_query,future_query
 from .reservations import availability
 
@@ -18,16 +18,16 @@ def report(db,start_date,end_date,film_id=None,theater_id=None):
     paid=(select(PaymentReceipt.payment_id).where(PaymentReceipt.booking_id==Booking.id,PaymentReceipt.outcome=='CONFIRMED',PaymentReceipt.amount==Booking.total_amount).exists()) if active=='service' else select(Payment.id).where(Payment.booking_id==Booking.id,Payment.status=='PAID',Payment.amount==Booking.total_amount).exists()
     orders=db.execute(select(Booking,Config).join(Config,and_(Config.showtime_id==Booking.showtime_id,Config.sales_version==Booking.sales_version)).where(*criteria,Booking.payment_status=='PAID',Booking.booking_status=='CONFIRMED',paid)).all()
     by_booking={b.id:(b,c) for b,c in orders}
-    tickets=db.execute(select(Ticket,BookingDetail).join(BookingDetail,BookingDetail.id==Ticket.booking_detail_id).where(BookingDetail.booking_id.in_(by_booking),Ticket.status.in_(['ISSUED','USED']))).all()
+    tickets=list(db.scalars(select(Ticket).where(Ticket.booking_id.in_(by_booking),Ticket.status.in_(['ISSUED','USED']))))
     configs=list(db.scalars(current_query().where(*criteria)))
     slots={(c.showtime_id,s['id']) for c in configs for s in c.snapshot['seats'] if s['status']=='ACTIVE'}
     booked=set(db.execute(select(SeatStatus.showtime_id,SeatStatus.seat_id).where(SeatStatus.status=='BOOKED')).all())
-    occupied={(by_booking[d.booking_id][0].showtime_id,d.seat_id) for t,d in tickets}&slots&booked
+    occupied={(by_booking[t.booking_id][0].showtime_id,t.seat_id) for t in tickets}&slots&booked
     sales={}
     for b,c in orders:
         item=sales.setdefault(c.film_id,dict(film_id=c.film_id,revenue=Decimal('0'),bookings=0,tickets=0))
         item['revenue']+=b.total_amount; item['bookings']+=1
-    for t,d in tickets: sales[by_booking[d.booking_id][1].film_id]['tickets']+=1
+    for t in tickets: sales[by_booking[t.booking_id][1].film_id]['tickets']+=1
     return dict(revenue=sum((b.total_amount for b,c in orders),Decimal('0')),booking_count=len(orders),ticket_count=len(tickets),seat_slots=len(slots),occupied_seats=len(occupied),occupancy=round(100*len(occupied)/len(slots),2) if slots else 0,by_film=[sales[i] for i in sorted(sales)],screened_film_ids=sorted({c.film_id for c in configs}))
 
 def verified(db,items):

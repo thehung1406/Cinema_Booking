@@ -91,7 +91,8 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
             assert seat.status == "AVAILABLE"
             assert seat.hold_by_user_id is None and seat.hold_expired_at is None
             assert seat.version == held_versions[seat.seat_id] + 1
-        assert db.scalar(select(Ticket.id)) is None
+        tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
+        assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None and t.issued_at is None for t in tickets)
         booking_events = select(OutboxRecord.event_type).where(
             OutboxRecord.aggregate_id == f"booking:{booking_id}"
         )
@@ -156,7 +157,8 @@ def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expire
         for seat in seats:
             assert seat.status == "AVAILABLE"
             assert seat.hold_by_user_id is None and seat.hold_expired_at is None
-        assert db.scalar(select(Ticket.id)) is None
+        tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
+        assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None and t.issued_at is None for t in tickets)
         booking_events = select(OutboxRecord.event_type).where(
             OutboxRecord.aggregate_id == f"booking:{booking_id}"
         )
