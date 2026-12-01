@@ -1034,11 +1034,6 @@
             "exclusiveMinimum": 0.0,
             "title": "Showtime Id"
           },
-          "reservation_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Reservation Id"
-          },
           "total_amount": {
             "anyOf": [
               {
@@ -1075,7 +1070,6 @@
         "type": "object",
         "required": [
           "showtime_id",
-          "reservation_id",
           "total_amount",
           "seats"
         ],
@@ -1545,18 +1539,24 @@
             "minItems": 1,
             "title": "Seat Ids"
           },
-          "reservation_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Reservation Id"
+          "hold_expired_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Expired At"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "showtime_id",
-          "seat_ids",
-          "reservation_id"
+          "seat_ids"
         ],
         "title": "ReleaseSelection"
       },
@@ -1576,18 +1576,6 @@
             "maxItems": 20,
             "minItems": 1,
             "title": "Seat Ids"
-          },
-          "reservation_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reservation Id"
           }
         },
         "additionalProperties": false,

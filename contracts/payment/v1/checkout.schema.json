@@ -10,11 +10,6 @@
       "title": "Booking Version",
       "type": "integer"
     },
-    "reservation_id": {
-      "format": "uuid",
-      "title": "Reservation Id",
-      "type": "string"
-    },
     "amount": {
       "anyOf": [
         {
@@ -69,7 +64,6 @@
   "required": [
     "booking_id",
     "booking_version",
-    "reservation_id",
     "amount",
     "currency",
     "deadline",

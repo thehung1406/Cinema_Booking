@@ -1,7 +1,7 @@
-from sqlmodel import SQLModel, Field, Relationship, UniqueConstraint
-from typing import Optional
 from datetime import datetime, timezone
-from sqlalchemy import Column, DateTime, Index, String, Integer, text
+from typing import Optional
+from sqlalchemy import Column, DateTime, Index, Integer, String
+from sqlmodel import Field, UniqueConstraint
 
 from .base import Model as SQLModel
 
@@ -12,7 +12,6 @@ class SeatStatus(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint("showtime_id", "seat_id", name="uq_seat_showtime"),
         Index("ix_seat_status_showtime_status", "showtime_id", "status"),
-        Index("ix_seat_status_hold_expired", "hold_expired_at", postgresql_where=text("status = 'HOLD' AND hold_expired_at IS NOT NULL")),
     )
 
     id: Optional[int] = Field(default=None, primary_key=True)
@@ -21,28 +20,16 @@ class SeatStatus(SQLModel, table=True):
     showtime_id: int = Field(index=True)
 
     status: str = Field(default="AVAILABLE", sa_column=Column(String(20), nullable=False, server_default="AVAILABLE"))
-    # AVAILABLE | HOLD | BOOKED
+    # AVAILABLE | BOOKED (holds live in Redis)
 
     version: int = Field(default=0, sa_column=Column(Integer, nullable=False, server_default="0"))
-
-    hold_by_user_id: Optional[int] = Field(
-        default=None
-    )
-    hold_expired_at: Optional[datetime] = Field(
-        default=None,
-        sa_column=Column(DateTime(timezone=True), nullable=True)
-    )
+    sales_version: Optional[int] = None
 
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
-        sa_column=Column(DateTime(timezone=True), nullable=False)
+        sa_column=Column(DateTime(timezone=True), nullable=False),
     )
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
-        sa_column=Column(DateTime(timezone=True), nullable=False)
+        sa_column=Column(DateTime(timezone=True), nullable=False),
     )
-
-    sales_version: Optional[int] = None
-
-
-    reservation_id: Optional[str] = Field(default=None,foreign_key="reservations.id",index=True,max_length=36)

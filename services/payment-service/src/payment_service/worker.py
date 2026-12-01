@@ -24,7 +24,7 @@ def receive(db,event):
         if exc.status_code == 503:
             raise RetryableEventError('Booking checkout is unavailable') from exc
         raise
-    if fact.booking_version!=version or fact.reservation_id!=data.reservation_id or fact.amount!=data.amount or fact.currency!=data.currency or fact.deadline!=data.deadline: raise ValueError('Checkout event mismatch')
+    if fact.booking_version!=version or fact.amount!=data.amount or fact.currency!=data.currency or fact.deadline!=data.deadline: raise ValueError('Checkout event mismatch')
     if event.event_type=='BookingExpired.v1' and fact.booking_status!='EXPIRED': raise ValueError('Booking has not expired')
     def apply():
         service.register(db,fact)

@@ -2,7 +2,7 @@ from sqlalchemy import select
 from sqlmodel import Session
 
 from booking_service import reservations
-from booking_service.models import Booking, Reservation, SeatStatus, Ticket
+from booking_service.models import Booking, SeatStatus, Ticket
 from booking_service.models.payment_saga import PaymentReceipt
 from cinema_platform.events import OutboxRecord
 from payment_service.models import Payment, ProviderResult
@@ -20,9 +20,7 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
     assert cancelled.json()["bookingStatus"] == "CANCELLED"
 
     with Session(pair.book) as db:
-        old_reservation = db.get(Booking, booking_id).reservation_id
-        assert db.get(Reservation, old_reservation).status == "RELEASED"
-        new_reservation = reservations.hold(db, 1, [1, 2], 2)[0]["reservation_id"]
+        new_exp = reservations.hold(db, 1, [1, 2], 2)[0]["hold_expired_at"]
 
     assert pair.bc.get("/payment/vnpay-ipn", params=callback).status_code == 410
     captured = pair.pc.get("/payment/vnpay-ipn", params=callback)
@@ -35,16 +33,9 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
     with Session(pair.book) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", "PAID")
-        assert db.get(Reservation, old_reservation).status == "RELEASED"
-        assert db.get(Reservation, new_reservation).status == "ACTIVE"
-        held_seats = {
-            (seat.seat_id, seat.status, seat.reservation_id, seat.hold_by_user_id)
-            for seat in db.scalars(select(SeatStatus))
-        }
-        assert held_seats == {
-            (1, "HOLD", new_reservation, 2),
-            (2, "HOLD", new_reservation, 2),
-        }
+        assert list(db.scalars(select(SeatStatus))) == []
+        holds = reservations.showtime_holds(1, [1, 2])
+        assert holds == {1: (2, 1, new_exp), 2: (2, 1, new_exp)}
         receipt = db.get(PaymentReceipt, payment_id)
         assert receipt.outcome == "REJECTED" and receipt.result == result.data
         cancelled_tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
@@ -90,6 +81,5 @@ def test_staff_cannot_cancel_paid_booking(pair):
     with Session(pair.book) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == ("CONFIRMED", "PAID")
-        assert db.get(Reservation, booking.reservation_id).status == "CONFIRMED"
         assert {seat.status for seat in db.scalars(select(SeatStatus))} == {"BOOKED"}
         assert len(list(db.scalars(select(Ticket).where(Ticket.status == "ISSUED")))) == 2

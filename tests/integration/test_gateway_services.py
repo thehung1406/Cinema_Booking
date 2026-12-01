@@ -119,11 +119,10 @@ def test_real_identity_booking_payment_notification_through_gateway(
             json=dict(showtime_id=1, seat_ids=[1, 2]),
         )
         assert hold.status_code == 200, hold.text
-        rid = hold.json()[0]["reservation_id"]
         checkout = http.post(
             "/api/bookings",
             headers={**headers, "Idempotency-Key": "gateway-owner-checkout"},
-            json=booking_request(user=uid, reservation=rid).model_dump(mode="json"),
+            json=booking_request(user=uid).model_dump(mode="json"),
         )
         assert checkout.status_code == 201, checkout.text
         bid = checkout.json()["bookingId"]

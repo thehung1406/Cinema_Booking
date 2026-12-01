@@ -27,11 +27,12 @@ def transfer(source,target,*,apply=False,frozen=False):
         if apply:
             if src.execute(text('SELECT owner FROM payment_ownership WHERE id=1')).scalar_one()!='maintenance': raise ValueError('Source Payment owner must be fenced')
             if src.execute(text("SELECT count(*) FROM bookings WHERE booking_status='PENDING'")).scalar_one(): raise ValueError('Drain pending checkouts before copy')
-            if src.execute(text("SELECT count(*) FROM seat_status WHERE status='HOLD' AND hold_expired_at>CURRENT_TIMESTAMP")).scalar_one(): raise ValueError('Wait for active holds')
+            seat_cols=src.execute(text("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='seat_status'")).scalars().all()
+            if 'hold_expired_at' in seat_cols and src.execute(text("SELECT count(*) FROM seat_status WHERE status='HOLD' AND hold_expired_at>CURRENT_TIMESTAMP")).scalar_one(): raise ValueError('Wait for active holds')
         table=Table('payments',MetaData(),autoload_with=src,resolve_fks=False)
         columns=list(table.c.keys())
         rows=[dict(r) for r in src.execute(select(table).order_by(table.c.id)).mappings()]
-        facts=[dict(r) for r in src.execute(text('''SELECT c.booking_id,c.booking_version,c.reservation_id,b.user_id,c.amount,c.currency,c.deadline,c.digest,
+        facts=[dict(r) for r in src.execute(text('''SELECT c.booking_id,c.booking_version,b.user_id,c.amount,c.currency,c.deadline,c.digest,
             b.payment_method,b.booking_date FROM checkout_snapshots c JOIN bookings b ON b.id=c.booking_id
             WHERE EXISTS (SELECT 1 FROM payments p WHERE p.booking_id=c.booking_id) ORDER BY c.booking_id,c.booking_version''')).mappings()]
         receipts={r['payment_id']:dict(r) for r in src.execute(text('SELECT * FROM booking_payment_receipts')).mappings()}

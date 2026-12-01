@@ -3,7 +3,6 @@
 import re
 from decimal import Decimal
 from typing import Annotated, Literal
-from uuid import UUID
 
 import httpx
 from fastapi import HTTPException
@@ -42,7 +41,6 @@ class SeatSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: Id
     seat_ids: list[Id] = Field(min_length=1, max_length=20)
-    reservation_id: UUID | None = None
 
     @field_validator("seat_ids")
     @classmethod
@@ -53,7 +51,7 @@ class SeatSelection(BaseModel):
 
 
 class ReleaseSelection(SeatSelection):
-    reservation_id: UUID
+    hold_expired_at: AwareDatetime | None = None
 
 
 class ReleasedSeats(BaseModel):
@@ -65,7 +63,6 @@ class HeldSeat(BaseModel):
     seat_id: Id
     seat_name: str
     status: Literal["HOLD"]
-    reservation_id: UUID
     hold_expired_at: AwareDatetime
 
 
@@ -84,7 +81,6 @@ class CheckoutFood(BaseModel):
 class CheckoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: Id
-    reservation_id: UUID
     total_amount: Money = Field(gt=0)
     seats: list[CheckoutSeat] = Field(min_length=1, max_length=20)
     food_items: list[CheckoutFood] = Field(default_factory=list, max_length=50)
@@ -144,19 +140,23 @@ class BookingTools:
 
     def hold(self, body):
         payload = body.model_dump(mode="json", exclude_none=True)
-        if body.reservation_id is None:
-            payload["require_exact_selection"] = True
+        payload["require_exact_selection"] = True
         result = self._request(self.settings.booking_origin, "POST", "/seats/hold", payload=payload)
         try:
             seats = TypeAdapter(list[HeldSeat]).validate_python(result)
-            if sorted(seat.seat_id for seat in seats) != sorted(body.seat_ids) or len({(seat.reservation_id, seat.hold_expired_at) for seat in seats}) != 1:
+            if sorted(seat.seat_id for seat in seats) != sorted(body.seat_ids) or len({seat.hold_expired_at for seat in seats}) != 1:
                 raise ValueError("Invalid hold result")
             return seats
         except ValueError as exc:
             raise HTTPException(503, "Chưa xác minh được kết quả giữ ghế.") from exc
 
     def release(self, body):
-        result = self._request(self.settings.booking_origin, "POST", "/seats/release", payload=body.model_dump(mode="json"))
+        result = self._request(
+            self.settings.booking_origin,
+            "POST",
+            "/seats/release",
+            payload=body.model_dump(mode="json", exclude_none=True),
+        )
         try:
             return ReleasedSeats.model_validate(result)
         except ValueError as exc:
@@ -167,7 +167,7 @@ class BookingTools:
             raise HTTPException(422, "Idempotency-Key không hợp lệ")
         payload = body.model_dump(mode="json")
         result = self._request(self.settings.booking_origin, "POST", "/bookings", key=key, timeout=12, payload={
-            "userId": self.user_id, "showtimeId": body.showtime_id, "reservationId": str(body.reservation_id),
+            "userId": self.user_id, "showtimeId": body.showtime_id,
             "totalAmount": payload["total_amount"], "paymentMethod": "Online",
             "seats": payload["seats"], "foodItems": payload["food_items"],
         })

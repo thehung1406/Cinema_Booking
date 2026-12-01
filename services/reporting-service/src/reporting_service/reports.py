@@ -8,21 +8,14 @@ from sqlalchemy import select, text
 from .config import SOURCES
 from .models import SourceState, now
 
-# The gate names the current config. Historical bookings join their own config
-# instead, so a gate change does not move past sales between reports.
+# Current sales configs carry is_current='true'. Historical bookings join their own config
+# instead, so a config update does not move past sales between reports.
 _CURRENT_CONFIGS = """
-WITH matched_configs AS (
-    SELECT key, fact->'payload' AS payload
+WITH current_configs AS (
+    SELECT fact->'payload' AS payload
     FROM report_facts
     WHERE {config_scope}
-), current_configs AS (
-    SELECT c.payload
-    FROM matched_configs AS c
-    JOIN report_facts AS g
-      ON g.source = 'booking' AND g.kind = 'gate' AND g.deleted IS FALSE
-     AND g.key = c.payload->>'showtime_id'
-     AND c.key = (g.fact->'payload'->>'showtime_id') || ':' ||
-                 (g.fact->'payload'->>'sales_version')
+      AND fact->'payload'->>'is_current' = 'true'
 )
 """
 
