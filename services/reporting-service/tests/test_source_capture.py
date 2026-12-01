@@ -160,8 +160,22 @@ def test_checkpoint_watermark_precedes_business_write_during_digest(
 
 
 @pytest.mark.parametrize("booking_store", ["booking_005"], indirect=True)
-def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(ready):
-    with ready.begin() as conn:
+def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(booking_store):
+    with booking_store.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO booking_sales_configurations(
+                showtime_id, sales_version, digest, film_id, room_id, theater_id,
+                show_date, start_time, end_time, status, snapshot, imported_at
+            ) VALUES (
+                1, 1, :digest, 2000001, 2000003, 2000004,
+                CURRENT_DATE + 5, TIME '18:00', TIME '20:00', 'ACTIVE',
+                CAST(:snapshot AS jsonb), CURRENT_TIMESTAMP
+            )
+        """), {"digest": "a" * 64, "snapshot": '{"seats":[{"id":1,"status":"ACTIVE"}]}'})
+        conn.execute(text("""
+            INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
+            VALUES (1, 1, 3, 'OPEN', true)
+        """))
         conn.execute(text("DELETE FROM report_dirty WHERE kind='gate'"))
         conn.execute(text("UPDATE report_source_state SET checkpoint=6 WHERE id=1"))
         before = conn.execute(
@@ -171,7 +185,7 @@ def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(ready):
         Path(__file__).resolve().parents[2] / "booking-service" / "alembic.ini"
     )
     command.upgrade(Config(str(booking_ini)), "head")
-    with ready.connect() as conn:
+    with booking_store.connect() as conn:
         assert conn.execute(
             text("SELECT generation,checkpoint FROM report_source_state")
         ).one() == (before, 6)

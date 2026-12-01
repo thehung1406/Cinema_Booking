@@ -62,18 +62,6 @@
     ]
   },
   {
-    "table": "booking_details",
-    "columns": [
-      "id",
-      "booking_id",
-      "seat_id",
-      "price"
-    ],
-    "foreign_keys": [
-      "booking_id -> bookings.id"
-    ]
-  },
-  {
     "table": "booking_food_items",
     "columns": [
       "id",
@@ -144,14 +132,16 @@
     "table": "tickets",
     "columns": [
       "id",
-      "booking_detail_id",
+      "booking_id",
+      "seat_id",
+      "price",
       "ticket_code",
       "status",
       "issued_at",
       "used_at"
     ],
     "foreign_keys": [
-      "booking_detail_id -> booking_details.id"
+      "booking_id -> bookings.id"
     ]
   },
   {

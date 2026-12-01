@@ -1,17 +1,30 @@
-from datetime import datetime, timezone
+from datetime import datetime
+from decimal import Decimal
 from typing import Optional
-from sqlalchemy import CheckConstraint, Column, DateTime
-from sqlmodel import Field, SQLModel
+from sqlalchemy import CheckConstraint, Column, DateTime, Numeric, UniqueConstraint
+from sqlmodel import Field
 
 from .base import Model as SQLModel
 
 
 class Ticket(SQLModel, table=True):
     __tablename__ = "tickets"
-    __table_args__ = (CheckConstraint("status IN ('ISSUED','USED','CANCELLED')", name="ck_ticket_status"),)
+    __table_args__ = (
+        UniqueConstraint("booking_id", "seat_id", name="uq_ticket_booking_seat"),
+        CheckConstraint("price >= 0", name="ck_ticket_price"),
+        CheckConstraint("status IN ('PENDING','ISSUED','USED','CANCELLED')", name="ck_ticket_status"),
+        CheckConstraint(
+            "(status IN ('ISSUED','USED') AND ticket_code IS NOT NULL AND issued_at IS NOT NULL)"
+            " OR (status = 'PENDING' AND ticket_code IS NULL AND issued_at IS NULL)"
+            " OR (status = 'CANCELLED' AND (ticket_code IS NULL) = (issued_at IS NULL))",
+            name="ck_ticket_issued_code",
+        ),
+    )
     id: Optional[int] = Field(default=None, primary_key=True)
-    booking_detail_id: int = Field(foreign_key="booking_details.id", ondelete="RESTRICT", unique=True)
-    ticket_code: str = Field(max_length=100, unique=True)
-    status: str = Field(default="ISSUED", max_length=20)
-    issued_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), sa_column=Column(DateTime(timezone=True), nullable=False))
-    used_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+    booking_id: int = Field(foreign_key="bookings.id", ondelete="RESTRICT", index=True)
+    seat_id: int = Field(index=True)
+    price: Decimal = Field(sa_column=Column(Numeric(12, 2), nullable=False))
+    ticket_code: Optional[str] = Field(default=None, max_length=100, unique=True)
+    status: str = Field(default="PENDING", max_length=20)
+    issued_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    used_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))

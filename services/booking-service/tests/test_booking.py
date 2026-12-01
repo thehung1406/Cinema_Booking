@@ -13,7 +13,7 @@ from sqlalchemy import select,text,event
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 from booking_service.config import Settings,settings
-from booking_service.models import Model,SalesBase,Booking,BookingDetail,Reservation,Checkout,Idempotency,SeatStatus,Payment,Ticket
+from booking_service.models import Model,SalesBase,Booking,Reservation,Checkout,Idempotency,SeatStatus,Payment,Ticket
 from booking_service.models.sales import SalesConfiguration, SalesGate
 from booking_service.schemas.sales import SalesSnapshot
 from booking_service.schemas.booking import BookingCreateRequest
@@ -61,6 +61,7 @@ def test_api_auth_reservation_checkout_retry_and_signed_return_keep_contract(rea
         response=client.post('/bookings',headers={**headers,'Idempotency-Key':'checkout-1'},json=body)
         assert response.status_code==201,response.text
         bid=response.json()['bookingId']
+        assert client.get(f'/tickets/booking/{bid}',headers=headers).json()==[]
         assert client.post('/bookings',headers={**headers,'Idempotency-Key':'checkout-1'},json=body).json()==response.json()
         assert client.post('/bookings',headers={**headers,'Idempotency-Key':'checkout-1'},json={**body,'totalAmount':'1.00'}).status_code==409
         assert client.post('/seats/release',headers=headers,json=dict(showtime_id=1,seat_ids=[1],reservation_id=rid)).status_code==409
@@ -74,6 +75,7 @@ def test_api_auth_reservation_checkout_retry_and_signed_return_keep_contract(rea
         assert result.json()['RspCode']=='00',result.text
         assert client.get('/payment/vnpay-ipn',params=payload).json()['RspCode']=='02'
         tickets=client.get(f'/tickets/booking/{bid}',headers=headers).json(); assert len(tickets)==2
+        assert all('booking_detail_id' not in t for t in tickets)
         assert client.post('/tickets/'+tickets[0]['ticket_code']+'/check-in',headers=headers).status_code==403
         state['permissions']=['tickets.check_in']
         assert client.post('/tickets/'+tickets[0]['ticket_code']+'/check-in',headers=headers).status_code==200
@@ -143,7 +145,16 @@ def test_checkout_and_deadline_are_immutable_and_failed_multi_seat_hold_rolls_ba
         reservations.release(db,1,[1],2,rid)
         new_id=reservations.hold(db,1,[1,2],1)[0]['reservation_id']
         created=bookings.create(db,request(reservation=new_id),1,'immutable')
-    for query in ["UPDATE checkout_snapshots SET amount=1","DELETE FROM checkout_snapshots","UPDATE bookings SET total_amount=1","UPDATE reservations SET expires_at=expires_at+interval '1 minute'","UPDATE booking_details SET price=1"]:
+    for query in [
+        "UPDATE checkout_snapshots SET amount=1",
+        "DELETE FROM checkout_snapshots",
+        "UPDATE bookings SET total_amount=1",
+        "UPDATE reservations SET expires_at=expires_at+interval '1 minute'",
+        "UPDATE tickets SET price=1",
+        "UPDATE tickets SET seat_id=99 WHERE seat_id=1",
+        "UPDATE tickets SET booking_id=999",
+        "DELETE FROM tickets",
+    ]:
         with pytest.raises(DBAPIError):
             with ready.begin() as conn: conn.execute(text(query))
 
@@ -164,7 +175,8 @@ def test_expiry_and_late_payment_are_serialized_and_cannot_consume_new_hold(read
     with Session(ready) as db:
         assert db.get(Booking,bid).booking_status=='EXPIRED'
         assert db.scalar(select(Payment)).status=='PAID'
-        assert not list(db.scalars(select(Ticket)))
+        expired_tickets=list(db.scalars(select(Ticket).where(Ticket.booking_id==bid)))
+        assert len(expired_tickets)==2 and all(t.status=='CANCELLED' and t.ticket_code is None and t.issued_at is None for t in expired_tickets)
         new_id=reservations.hold(db,1,[1,2],1)[0]['reservation_id']; assert new_id!=rid
         PaymentService.confirm_vnpay_payment(db,bid,'00',payload)
         assert {s.reservation_id for s in db.scalars(select(SeatStatus))}=={new_id}
@@ -195,12 +207,14 @@ def test_failure_after_provider_validation_preserves_paid_evidence_and_retries_o
         with pytest.raises(HTTPException): PaymentService.confirm_vnpay_payment(db,bid,'00',payload)
         assert db.get(Booking,bid).payment_status=='PENDING'
         assert db.scalar(select(Payment)).status=='PAID'
-        assert not list(db.scalars(select(Ticket))) and len(list(db.scalars(select(OutboxRecord))))==1
+        pending_tickets=list(db.scalars(select(Ticket).where(Ticket.booking_id==bid)))
+        assert len(pending_tickets)==2 and all(t.status=='PENDING' and t.ticket_code is None and t.issued_at is None for t in pending_tickets) and len(list(db.scalars(select(OutboxRecord))))==1
     monkeypatch.setattr(TicketService,'issue_for_booking',original)
     with Session(ready) as db:
         assert PaymentService.confirm_vnpay_payment(db,bid,'00',payload)['status']=='success'
         assert PaymentService.confirm_vnpay_payment(db,bid,'00',payload)['status']=='success'
-        assert len(list(db.scalars(select(Ticket))))==2 and len(list(db.scalars(select(OutboxRecord))))==3
+        issued_tickets=list(db.scalars(select(Ticket).where(Ticket.booking_id==bid,Ticket.status=='ISSUED')))
+        assert len(issued_tickets)==2 and all(t.ticket_code and t.issued_at for t in issued_tickets) and len(list(db.scalars(select(OutboxRecord))))==3
 
 
 
@@ -256,3 +270,217 @@ def test_showtime_facts_apply_start_time_before_limit(booking_store):
         for invalid in ("invalid", "20:00:00+07:00"):
             payload["call"]["context"]["start_after"] = invalid
             assert client.post(path, json=payload, headers=headers).status_code == 422
+
+
+@pytest.mark.parametrize("booking_store", ["booking_006"], indirect=True)
+def test_upgrade_booking_006_to_007_merges_booking_details_and_preserves_reporting(booking_store):
+    import json
+    from datetime import datetime, timezone
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import inspect
+
+    stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
+    used_at = datetime(2026, 11, 20, 12, 30, tzinfo=timezone.utc)
+    future = datetime.now(timezone.utc) + timedelta(minutes=10)
+    pub = SalesSnapshot(
+        showtime_id=1, sales_version=1, catalog_binding_id=uuid4(), film_id=101, format_id=201,
+        film=dict(id=101, title='Upgrade Film', catalog_version=1, format_ids=[201], format_name='2D'),
+        room=dict(id=301, theater_id=401, name='Room 1', capacity=10, status='ACTIVE'),
+        theater=dict(id=401, name='Theater 1', address='Addr', city='City'),
+        show_date=date.today() + timedelta(days=5), start_time=time(18), end_time=time(20),
+        status='ACTIVE', seat_count=5,
+        seats=[dict(id=i, seat_name=f'A{i}', seat_type_id=501, seat_type='Standard',
+                    price=f'{70000 + i * 5000}.00', status='ACTIVE') for i in range(1, 6)],
+    )
+
+    with booking_store.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO booking_sales_configurations(
+                showtime_id, sales_version, digest, film_id, room_id, theater_id,
+                show_date, start_time, end_time, status, snapshot, imported_at
+            ) VALUES (
+                1, 1, :digest, 101, 301, 401,
+                :show_date, :start_time, :end_time, 'ACTIVE', CAST(:snapshot AS jsonb), :stamp
+            )
+        """), {
+            "digest": pub.digest(),
+            "show_date": pub.show_date,
+            "start_time": pub.start_time,
+            "end_time": pub.end_time,
+            "snapshot": json.dumps(pub.model_dump(mode="json")),
+            "stamp": stamp,
+        })
+        conn.execute(text("""
+            INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
+            VALUES (1, 1, 3, 'OPEN', true)
+        """))
+        for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status"):
+            conn.execute(text(f"ALTER TABLE {tbl} DISABLE TRIGGER USER"))
+        conn.execute(text("""
+            INSERT INTO reservations(id,user_id,showtime_id,sales_version,seat_ids,status,expires_at,created_at) VALUES
+              ('res-paid',1,1,1,'[1,2]','CONFIRMED',:future,:stamp),
+              ('res-pend',2,1,1,'[3,4]','CHECKOUT',:future,:stamp),
+              ('res-canc',3,1,1,'[5]','RELEASED',:future,:stamp)
+        """), {"future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO bookings(id,user_id,showtime_id,sales_version,catalog_film_snapshot,booking_date,
+                total_amount,payment_method,payment_status,booking_status,created_at,expires_at,
+                reservation_id,booking_version,currency) VALUES
+              (1,1,1,1,'{"title":"Upgrade Film"}',:stamp,155000.00,'VNPAY','PAID','CONFIRMED',:stamp,:future,'res-paid',1,'VND'),
+              (2,2,1,1,'{"title":"Upgrade Film"}',:stamp,175000.00,'VNPAY','PENDING','PENDING',:stamp,:future,'res-pend',1,'VND'),
+              (3,3,1,1,'{"title":"Upgrade Film"}',:stamp,95000.00,'VNPAY','CANCELLED','CANCELLED',:stamp,:future,'res-canc',1,'VND')
+        """), {"future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO seat_status(seat_id,showtime_id,status,version,hold_by_user_id,hold_expired_at,
+                created_at,updated_at,sales_version,reservation_id) VALUES
+              (1,1,'BOOKED',2,NULL,NULL,:stamp,:stamp,1,'res-paid'),
+              (2,1,'BOOKED',2,NULL,NULL,:stamp,:stamp,1,'res-paid'),
+              (3,1,'HOLD',1,2,:future,:stamp,:stamp,1,'res-pend'),
+              (4,1,'HOLD',1,2,:future,:stamp,:stamp,1,'res-pend'),
+              (5,1,'AVAILABLE',2,NULL,NULL,:stamp,:stamp,1,'res-canc')
+        """), {"future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO booking_details(id,booking_id,seat_id,price) VALUES
+              (11,1,1,75000.00),(12,1,2,80000.00),
+              (13,2,3,85000.00),(14,2,4,90000.00),
+              (15,3,5,95000.00)
+        """))
+        conn.execute(text("""
+            INSERT INTO tickets(id,booking_detail_id,ticket_code,status,issued_at,used_at) VALUES
+              (101,11,'HIST-CODE-1','ISSUED',:stamp,NULL),
+              (102,12,'HIST-CODE-2','USED',:stamp,:used_at)
+        """), {"stamp": stamp, "used_at": used_at})
+        conn.execute(text("SELECT setval(pg_get_serial_sequence('tickets','id'), 102, true)"))
+        for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status"):
+            conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
+
+    def normalize(payload):
+        return {**payload, "seats": sorted(payload["seats"], key=lambda s: s["seat_id"])}
+
+    with booking_store.connect() as conn:
+        before_export = {
+            row["key"]: normalize(row["payload"])
+            for row in conn.execute(text("SELECT key, payload FROM reporting_export WHERE kind='booking'")).mappings()
+        }
+
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "booking_007")
+
+    inspector = inspect(booking_store)
+    assert not inspector.has_table("booking_details")
+    ticket_cols = {c["name"] for c in inspector.get_columns("tickets")}
+    assert "booking_detail_id" not in ticket_cols
+    assert {"booking_id", "seat_id", "price", "ticket_code", "status", "issued_at", "used_at"} <= ticket_cols
+
+    with Session(booking_store) as db:
+        all_tickets = list(db.scalars(select(Ticket).order_by(Ticket.booking_id, Ticket.seat_id)))
+        assert len(all_tickets) == 5
+        t1, t2, t3, t4, t5 = all_tickets
+        assert (t1.id, t1.booking_id, t1.seat_id, t1.price, t1.status, t1.ticket_code, t1.issued_at, t1.used_at) == (
+            101, 1, 1, Decimal("75000.00"), "ISSUED", "HIST-CODE-1", stamp, None
+        )
+        assert (t2.id, t2.booking_id, t2.seat_id, t2.price, t2.status, t2.ticket_code, t2.issued_at, t2.used_at) == (
+            102, 1, 2, Decimal("80000.00"), "USED", "HIST-CODE-2", stamp, used_at
+        )
+        assert (t3.booking_id, t3.seat_id, t3.price, t3.status, t3.ticket_code, t3.issued_at) == (
+            2, 3, Decimal("85000.00"), "PENDING", None, None
+        )
+        assert (t4.booking_id, t4.seat_id, t4.price, t4.status, t4.ticket_code, t4.issued_at) == (
+            2, 4, Decimal("90000.00"), "PENDING", None, None
+        )
+        assert (t5.booking_id, t5.seat_id, t5.price, t5.status, t5.ticket_code, t5.issued_at) == (
+            3, 5, Decimal("95000.00"), "CANCELLED", None, None
+        )
+
+    with booking_store.connect() as conn:
+        after_export = {
+            row["key"]: normalize(row["payload"])
+            for row in conn.execute(text("SELECT key, payload FROM reporting_export WHERE kind='booking'")).mappings()
+        }
+    assert after_export == before_export
+
+    for forbidden in [
+        "UPDATE tickets SET ticket_code='ILLEGAL' WHERE booking_id=2 AND seat_id=3",
+        "UPDATE tickets SET ticket_code=NULL WHERE id=101",
+        "UPDATE tickets SET price=1 WHERE id=101",
+        "UPDATE tickets SET seat_id=9 WHERE id=101",
+        "UPDATE tickets SET booking_id=2 WHERE id=101",
+        "DELETE FROM tickets WHERE id=101",
+    ]:
+        with pytest.raises(DBAPIError):
+            with booking_store.begin() as conn:
+                conn.execute(text(forbidden))
+
+
+def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
+    pub = SalesSnapshot(
+        showtime_id=1, sales_version=1, catalog_binding_id=uuid4(), film_id=2000001, format_id=2000002,
+        film=dict(id=2000001, title='Boundary Film', catalog_version=1, format_ids=[2000002], format_name='2D'),
+        room=dict(id=2000003, theater_id=2000004, name='Big Room', capacity=25, status='ACTIVE'),
+        theater=dict(id=2000004, name='Boundary Theater', address='Test', city='Test'),
+        show_date=date.today() + timedelta(days=5), start_time=time(18), end_time=time(20),
+        status='ACTIVE', seat_count=22,
+        seats=[dict(id=i, seat_name=f'A{i}', seat_type_id=100, seat_type='Standard', price='50000.00', status='ACTIVE')
+               for i in range(1, 23)],
+    )
+    with Session(booking_store) as db:
+        sales.close(db, 1, 1)
+        sales.install(db, pub, pub.digest(), 2)
+        sales.open_sales(db, 1, 1, pub.digest(), 3)
+    monkeypatch.setattr('booking_service.bookings.contact', lambda uid: SimpleNamespace(full_name='Test', email='test@example.test', phone=None))
+
+    state = dict(user_id=1, role='USER', is_active=True, permissions=[])
+    app = create_app(
+        Settings(writes_enabled=True, hash_secret='isolated-custom-merchant-key-32-characters'),
+        engine=booking_store,
+        auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=state)),
+    )
+    headers = {'Authorization': 'Bearer isolated-token'}
+
+    def body(seats, *, user_id=1, showtime_id=1, reservation_id=None):
+        total = max(len(seats), 1) * 50000
+        return dict(
+            userId=user_id, showtimeId=showtime_id, totalAmount=total, paymentMethod='Online',
+            reservationId=reservation_id, seats=[dict(seat_id=s, price=50000) for s in seats],
+        )
+
+    with TestClient(app) as client:
+        # 0 seats -> 422
+        assert client.post('/bookings', headers=headers, json=body([])).status_code == 422
+        # 21 seats -> 400
+        assert client.post('/bookings', headers=headers, json=body(list(range(1, 22)))).status_code == 400
+        # Duplicate seat -> 400
+        assert client.post('/bookings', headers=headers, json=body([1, 1])).status_code == 400
+        # Wrong userId -> 403
+        assert client.post('/bookings', headers=headers, json=body([1], user_id=99)).status_code == 403
+        # Unopened showtime -> 409
+        assert client.post('/bookings', headers=headers, json=body([1], showtime_id=999)).status_code == 409
+
+        # 1 seat -> 201 + 1 PENDING ticket hidden from /tickets/booking/{id}
+        hold1 = client.post('/seats/hold', headers=headers, json=dict(showtime_id=1, seat_ids=[1]))
+        assert hold1.status_code == 200, hold1.text
+        res1 = hold1.json()[0]['reservation_id']
+        created1 = client.post('/bookings', headers={**headers, 'Idempotency-Key': 'boundary-1'},
+                               json=body([1], reservation_id=res1))
+        assert created1.status_code == 201, created1.text
+        bid1 = created1.json()['bookingId']
+        assert client.get(f'/tickets/booking/{bid1}', headers=headers).json() == []
+
+        # 20 seats -> 201 + 20 PENDING tickets (different user to hold independently)
+        state['user_id'] = 2
+        seats20 = list(range(2, 22))
+        hold20 = client.post('/seats/hold', headers=headers, json=dict(showtime_id=1, seat_ids=seats20))
+        assert hold20.status_code == 200, hold20.text
+        res20 = hold20.json()[0]['reservation_id']
+        created20 = client.post('/bookings', headers={**headers, 'Idempotency-Key': 'boundary-20'},
+                                json=body(seats20, user_id=2, reservation_id=res20))
+        assert created20.status_code == 201, created20.text
+        bid20 = created20.json()['bookingId']
+        assert client.get(f'/tickets/booking/{bid20}', headers=headers).json() == []
+
+    with Session(booking_store) as db:
+        t1 = list(db.scalars(select(Ticket).where(Ticket.booking_id == bid1)))
+        t20 = list(db.scalars(select(Ticket).where(Ticket.booking_id == bid20)))
+        assert len(t1) == 1 and all(t.status == 'PENDING' and t.ticket_code is None for t in t1)
+        assert len(t20) == 20 and all(t.status == 'PENDING' and t.ticket_code is None for t in t20)

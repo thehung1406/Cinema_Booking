@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from sqlalchemy import select, func, and_, or_
 from .models.sales import SalesConfiguration, SalesGate
-from .models import Booking, BookingDetail, SeatStatus
+from .models import Booking, SeatStatus, Ticket
 from .schemas.sales import SalesSnapshot
 
 
@@ -72,8 +72,8 @@ def stats(db, showtime_id, *, seat_id=None):
         Booking.booking_status == "PENDING", or_(Booking.expires_at > now,
             and_(Booking.expires_at.is_(None), Booking.booking_date > now-timedelta(minutes=10))))
     history = select(func.count()).select_from(Booking).where(Booking.showtime_id == showtime_id)
-    refs = select(func.count()).select_from(BookingDetail).join(Booking, Booking.id == BookingDetail.booking_id).where(Booking.showtime_id == showtime_id)
-    if seat_id is not None: refs = refs.where(BookingDetail.seat_id == seat_id)
+    refs = select(func.count()).select_from(Ticket).join(Booking, Booking.id == Ticket.booking_id).where(Booking.showtime_id == showtime_id)
+    if seat_id is not None: refs = refs.where(Ticket.seat_id == seat_id)
     booked = list(db.scalars(select(SeatStatus.seat_id).where(SeatStatus.showtime_id == showtime_id, SeatStatus.status == "BOOKED")))
     return dict(live_holds=db.scalar(holds), pending_bookings=db.scalar(pending), bookings=db.scalar(history), seat_references=db.scalar(refs), booked_seat_ids=booked)
 

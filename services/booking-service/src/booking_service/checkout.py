@@ -1,7 +1,7 @@
 import hashlib,json
 from datetime import datetime,timezone,timedelta
 from fastapi import HTTPException
-from .models import Checkout,BookingDetail
+from .models import Checkout
 from .history import booking_detail
 
 def digest(body): return hashlib.sha256(json.dumps(body,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()

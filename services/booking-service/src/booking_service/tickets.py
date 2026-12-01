@@ -3,7 +3,7 @@ from secrets import token_urlsafe
 from fastapi import HTTPException
 from sqlalchemy import update
 from sqlmodel import Session, select
-from .models import Booking, BookingDetail, Ticket
+from .models import Booking, Ticket
 
 
 class TicketService:
@@ -13,23 +13,37 @@ class TicketService:
         if booking.payment_status != "PAID" or booking.booking_status != "CONFIRMED":
             raise HTTPException(409, "Chỉ phát hành vé cho đơn đã thanh toán")
         db.flush()
-        details = db.exec(select(BookingDetail).where(BookingDetail.booking_id == booking.id)).all()
-        existing = set(db.exec(select(Ticket.booking_detail_id).join(BookingDetail)
-                              .where(BookingDetail.booking_id == booking.id)).all())
-        for detail in details:
-            if detail.id not in existing:
-                db.add(Ticket(booking_detail_id=detail.id, ticket_code=token_urlsafe(32)))
+        tickets = db.exec(select(Ticket).where(Ticket.booking_id == booking.id).order_by(Ticket.id)).all()
+        if not tickets:
+            raise HTTPException(409, "Đơn không có vé để phát hành")
+        now_utc = datetime.now(timezone.utc)
+        for ticket in tickets:
+            if ticket.status == "PENDING":
+                ticket.status = "ISSUED"
+                ticket.ticket_code = token_urlsafe(32)
+                ticket.issued_at = now_utc
         db.flush()
+
+    @staticmethod
+    def cancel_pending(db: Session, booking_id: int):
+        db.exec(
+            update(Ticket)
+            .where(Ticket.booking_id == booking_id, Ticket.status == "PENDING")
+            .values(status="CANCELLED")
+        )
 
     @staticmethod
     def check_in(db: Session, ticket_code: str):
         from .booking_repo import BookingRepository
-        booking_id=db.exec(select(Booking.id).join(BookingDetail,BookingDetail.booking_id==Booking.id).join(Ticket,Ticket.booking_detail_id==BookingDetail.id).where(Ticket.ticket_code==ticket_code)).first()
-        if booking_id is None: raise HTTPException(404,"Vé không tồn tại")
-        BookingRepository.get_booking_by_id(db,booking_id,for_update=True)
-        result = db.exec(update(Ticket).where(Ticket.ticket_code == ticket_code,
-                                             Ticket.status == "ISSUED")
-                         .values(status="USED", used_at=datetime.now(timezone.utc)))
+        booking_id = db.exec(select(Ticket.booking_id).where(Ticket.ticket_code == ticket_code)).first()
+        if booking_id is None:
+            raise HTTPException(404, "Vé không tồn tại")
+        BookingRepository.get_booking_by_id(db, booking_id, for_update=True)
+        result = db.exec(
+            update(Ticket)
+            .where(Ticket.ticket_code == ticket_code, Ticket.status == "ISSUED")
+            .values(status="USED", used_at=datetime.now(timezone.utc))
+        )
         if result.rowcount != 1:
             db.rollback()
             ticket = db.exec(select(Ticket).where(Ticket.ticket_code == ticket_code)).first()
