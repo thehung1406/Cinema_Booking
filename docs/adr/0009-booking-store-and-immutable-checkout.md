@@ -1,5 +1,7 @@
 # ADR 0009 — Booking store with co-located legacy payment
 
+> **Status (2026-12-01): Superseded by `#114`, `#115`, `#118`** (merges `booking_details` into `tickets`, moves 10-minute temporary holds to `booking-redis` with Lua script, simplifies `seat_status` to `AVAILABLE|BOOKED` + optimistic `version`, and drops `reservations`, `booking_sales_gates`, and 6 helper/legacy tables). Retained below as M8 architectural history.
+
 Date: 2026-11-02. Scope: M8 local extraction.
 
 See the [current seat hold and expiry flow](../co-che-tranh-trung-lap-ghe.md) for the implementation and [ADR 0010](0010-payment-saga.md) for the independent Payment Service introduced in M9.

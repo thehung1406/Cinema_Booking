@@ -1,5 +1,7 @@
 # ADR 0007 — Catalog quote and schedule-reference boundary
 
+> **Status (2026-12-01): Superseded by `#116`** (drops `schedule_bindings`, `schedule_binding_closures`, and `food_quotes`; Cinema validates via HTTP and Booking snapshots food prices directly at order creation). Retained below as M6 architectural history.
+
 Status: accepted for M6 local migration, 02/11/2026. Implements the Catalog portion of [ADR 0004](0004-quotes-sales-and-payment-consistency.md).
 
 Move seven catalog tables into a dedicated PostgreSQL store. Keep food-line snapshots and order money decisions in legacy Booking. Catalog issues immutable UUID/revision/deadline quotes; Booking validates and stores the quote facts before commit. Prices/components on historical orders do not follow later menu edits. Decimal/Numeric remains the money representation.

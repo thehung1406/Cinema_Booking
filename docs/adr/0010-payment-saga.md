@@ -1,5 +1,7 @@
 # ADR 0010: Payment collects money; Booking accepts one funding result
 
+> **Status (2026-12-01): Superseded by `#119`** (consolidates `payment_checkouts`, `payments`, `payment_fulfillments`, `provider_results`, and `payment_reconciliation` into a single `payments` table and removes `/admin/payment-reconciliation`). Retained below as M9 architectural history.
+
 Status: accepted for the local M9 cutover, 2026-11-02.
 
 The shared Booking/payment transaction ends at M9. Payment preserves provider

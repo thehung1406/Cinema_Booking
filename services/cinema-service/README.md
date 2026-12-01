@@ -1,14 +1,15 @@
-# Cinema service
+# Cinema Service
 
-Own PostgreSQL store for theaters, rooms, physical seats/types/prices, showtimes, immutable sales publications and durable admin operations. API port `8086`. The worker resumes operations. Migration head `cinema_003`. Runtime has no source, Catalog DB, Identity signing, VNPay or SMTP credentials.
+> **Ghi chú phiên bản:** Đã cập nhật theo thiết kế mục tiêu **#113** & **#117** (6 thực thể chính gồm `RoomType` độc lập; bỏ `sales_publications`, `cinema_operations`, `cinema-worker`; code đang được triển khai từ bản M10).
 
-[Sales contract](../../contracts/internal/cinema-sales.v1.md), [runbook](../../docs/runbooks/cinema.md), [local evidence](../../docs/migration/cinema-phase.md), [ADR](../../docs/adr/0008-cinema-versioned-sales-gate.md).
+Owner PostgreSQL store cho `theaters`, `room_types` (#113), `cinema_rooms`, `seat_types`, `seats`, `showtimes`. API port `8086`. Runtime không có credential DB của Catalog/Booking/Identity/Payment.
 
-Use root `compose.yml` and the final runtime runbook. Default `CINEMA_WRITES_ENABLED=false`. `cinema-backfill` is a privileged one-shot migration profile, not a runtime dependency. Do not run it after target writes diverge.
+- Quản trị `/admin/theaters`, `/admin/room-types` (#113), `/admin/rooms`, `/admin/showtimes`, `/admin/prices` kiểm tra quyền hiện hành từ Identity và xử lý đồng bộ qua HTTP với `booking-service` (chặn xóa/sửa khi đã có vé `BOOKED` hoặc đơn liên quan, cập nhật `Showtime.sales_acknowledged` theo `#117`).
+- [Sales contract](../../contracts/internal/cinema-sales.v1.md), [runbook lịch sử](../../docs/runbooks/cinema.md), [local evidence M7](../../docs/migration/cinema-phase.md), [ADR 0008 (Superseded)](../../docs/adr/0008-cinema-versioned-sales-gate.md).
 
-The API validates current Identity permissions. Configuration mutations return `202` and a durable operation ID. Only `DONE` confirms completion. Existing holds drain before a new publication. The worker retries transient failures per phase. Use the admin task panel or `POST /admin/cinema-operations/{id}/retry` to continue an operation in `NEEDS_ATTENTION`. Booking owns availability, orders, and tickets. Payment owns provider transactions through the saga.
+Chạy local theo root `compose.yml` và [runbook runtime](../../docs/runbooks/final-runtime.md). Chạy PostgreSQL tests:
 
-Run PostgreSQL tests via `docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests`. This runs real migrations, checksum copy, constraint races, lost ACK/retry/bootstrap recovery, Catalog closure lifecycle and the Cinema → Booking integration flow with isolated stores.
-
-
-Cập nhật M8: Booking/payment legacy đã chuyển sang store riêng; Cinema publication origin là Booking `8087`. Vận hành hiện tại dùng chín overlay, giữ source expiry/relay dừng. Xem [Booking M8](../../docs/migration/booking-phase.md).
+```powershell
+python scripts/dev/prepare_messaging.py --test
+docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests
+```
