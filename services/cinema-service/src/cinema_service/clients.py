@@ -55,10 +55,3 @@ class Clients:
         if data.get("sales_version") != snapshot.sales_version or data.get("is_open") is not True or data.get("digest") != snapshot.digest() or data.get("epoch") != epoch:
             raise RemoteFailure(503,"Chưa xác nhận mở bán")
         return data
-
-
-    def reference(self,binding_id,action,reference):
-        data=self.catalog("POST",f"/schedule-bindings/{binding_id}/{action}",json={"reference":reference})
-        if data.get("id")!=binding_id or data.get("reference")!=reference or data.get("state")!=("CONFIRMED" if action=="confirm" else "RELEASED"):
-            raise RemoteFailure(503,"Chưa xác nhận vòng đời tham chiếu Catalog")
-        return data

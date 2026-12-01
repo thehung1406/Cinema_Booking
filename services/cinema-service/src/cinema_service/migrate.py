@@ -62,7 +62,10 @@ def transfer(source,target,*,apply=False,frozen=False):
     if apply and not frozen: raise ValueError("Freeze source and target before copying")
     if source.url==target.url: raise ValueError("Separate stores are required")
     reflected={name:Table(name,MetaData(),autoload_with=source) for name in TABLES}
-    columns={name:list(table.c.keys()) for name,table in reflected.items()}
+    columns = {
+        name: [c for c in table.c.keys() if c in Base.metadata.tables[name].c]
+        for name, table in reflected.items()
+    }
     with source.connect().execution_options(isolation_level="REPEATABLE READ") as src, src.begin():
         src.execute(text("SET TRANSACTION READ ONLY"))
         before=snapshot(src,reflected,columns)
@@ -76,7 +79,7 @@ def transfer(source,target,*,apply=False,frozen=False):
             if any(item["rows"] for item in current.values()) or dst.execute(text("SELECT count(*) FROM cinema_operations")).scalar_one():
                 raise ValueError("Destination is not empty; refusing overwrite")
             for name in TABLES:
-                rows=src.execution_options(stream_results=True).execute(select(reflected[name]).order_by(*reflected[name].primary_key.columns)).mappings()
+                rows=src.execution_options(stream_results=True).execute(select(*(reflected[name].c[c] for c in columns[name])).order_by(*reflected[name].primary_key.columns)).mappings()
                 while batch:=rows.fetchmany(500): dst.execute(Base.metadata.tables[name].insert(),[dict(row) for row in batch])
                 rows.close(); src.execution_options(stream_results=False)
             reseed(src,dst)

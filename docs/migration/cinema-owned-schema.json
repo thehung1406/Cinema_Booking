@@ -76,7 +76,6 @@
       "start_time",
       "end_time",
       "status",
-      "catalog_binding_id",
       "catalog_film_snapshot",
       "sales_version",
       "control_epoch",

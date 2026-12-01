@@ -88,7 +88,10 @@ def transfer(source,target,*,apply=False,frozen=False):
     if apply and not frozen: raise ValueError("Freeze Booking source and target writers before copy")
     if source.url==target.url: raise ValueError("Separate databases required")
     reflected={name:Table(name,MetaData(),autoload_with=source) for name in TABLES}
-    columns={name:list(table.c.keys()) for name,table in reflected.items()}
+    columns = {
+        name: [c for c in table.c.keys() if c in TABLE_MAP[name].c]
+        for name, table in reflected.items()
+    }
     with source.connect().execution_options(isolation_level="REPEATABLE READ") as src,src.begin():
         src.execute(text("SET TRANSACTION READ ONLY"))
         if apply:
@@ -112,7 +115,7 @@ def transfer(source,target,*,apply=False,frozen=False):
             # before commit after all old columns, ownership and snapshots verify.
             for name in TABLES: dst.execute(text(f'ALTER TABLE {name} DISABLE TRIGGER USER'))
             for name in TABLES:
-                rows=src.execution_options(stream_results=True).execute(select(reflected[name]).order_by(*reflected[name].primary_key.columns)).mappings()
+                rows=src.execution_options(stream_results=True).execute(select(*(reflected[name].c[c] for c in columns[name])).order_by(*reflected[name].primary_key.columns)).mappings()
                 while batch:=rows.fetchmany(500): dst.execute(TABLE_MAP[name].insert(),[dict(r) for r in batch])
                 rows.close(); src.execution_options(stream_results=False)
             if snapshot(dst,TABLE_MAP,columns)!=before: raise ValueError("Post-copy original-column checksum mismatch")

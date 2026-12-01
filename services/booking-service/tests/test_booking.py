@@ -27,7 +27,7 @@ from cinema_platform.events import OutboxRecord
 
 @pytest.fixture
 def ready(booking_store,monkeypatch):
-    item=SalesSnapshot(showtime_id=1,sales_version=1,catalog_binding_id=uuid4(),film_id=2000001,format_id=2000002,
+    item=SalesSnapshot(showtime_id=1,sales_version=1,film_id=2000001,format_id=2000002,
         film=dict(id=2000001,title='Only in Catalog',catalog_version=1,format_ids=[2000002],format_name='2D'),
         room=dict(id=2000003,theater_id=2000004,name='Only in Cinema',capacity=10,status='ACTIVE'),
         theater=dict(id=2000004,name='Independent theater',address='Test',city='Test'),show_date=date.today()+timedelta(days=5),start_time=time(18),end_time=time(20),status='ACTIVE',seat_count=2,

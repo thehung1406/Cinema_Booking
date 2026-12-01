@@ -373,6 +373,7 @@ services:
         condition: service_healthy
         required: true
     environment:
+      CATALOG_CINEMA_ORIGIN: http://cinema-service:8086
       CATALOG_DATABASE_URL: postgresql+psycopg2://catalog_owner:${CATALOG_DB_PASSWORD}@catalog-db:5432/cinema_catalog
       CATALOG_IDENTITY_ORIGIN: http://identity-service:8084
       CATALOG_QUOTE_SECONDS: ${CATALOG_QUOTE_SECONDS:-120}
@@ -390,6 +391,7 @@ services:
         condition: service_completed_successfully
         required: true
     environment:
+      CATALOG_CINEMA_ORIGIN: http://cinema-service:8086
       CATALOG_DATABASE_URL: postgresql+psycopg2://catalog_owner:${CATALOG_DB_PASSWORD}@catalog-db:5432/cinema_catalog
       CATALOG_IDENTITY_ORIGIN: http://identity-service:8084
       CATALOG_QUOTE_SECONDS: ${CATALOG_QUOTE_SECONDS:-120}
@@ -473,7 +475,7 @@ services:
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
       CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
       CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
-      CINEMA_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      CINEMA_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s

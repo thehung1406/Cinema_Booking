@@ -75,7 +75,6 @@ class Showtime(Base):
     start_time: Mapped[time]
     end_time: Mapped[time]
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE", server_default="ACTIVE")
-    catalog_binding_id: Mapped[str | None] = mapped_column(String(36))
     catalog_film_snapshot: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     sales_version: Mapped[int] = mapped_column(default=0, server_default="0")
     control_epoch: Mapped[int] = mapped_column(default=0, server_default="0")

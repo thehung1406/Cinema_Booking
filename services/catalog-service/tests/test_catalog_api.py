@@ -1,20 +1,18 @@
-from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
-from threading import Barrier
+import os
 from zoneinfo import ZoneInfo
+
+import httpx
 import pytest
-from fastapi import HTTPException
-from sqlalchemy import select, func, text
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
-from catalog_service import quote_cleanup, service
-from catalog_service.models import Film, Format, ScheduleBinding, FoodQuote, FoodItem, utcnow
-from catalog_service.schemas import BindingRequest, FoodWrite, QuoteRequest
-from catalog_support import HEADERS, film_body, binding_body
 
-
-import os
+from catalog_service import service
+from catalog_service.models import Film, Format, utcnow
+from catalog_service.schemas import FoodWrite, QuoteRequest
+from catalog_support import HEADERS, film_body
 
 
 def caller_headers(caller):
@@ -37,7 +35,11 @@ def test_public_films_menu_search_and_authorization(catalog_client, catalog_sett
     assert client.post("/internal/v1/films/batch", json={"ids": [1]}).status_code == 401
     facts = client.post("/internal/v1/films/batch", headers=caller_headers("ai"), json={"ids": [1]}).json()
     assert facts[0]["catalog_version"] == 1
-    assert client.post("/internal/v1/schedule-bindings", headers=caller_headers("ai"), json=binding_body()).status_code == 403
+    cinema_facts = client.post("/internal/v1/films/batch", headers=caller_headers("cinema"), json={"ids": [1]})
+    assert cinema_facts.status_code == 200
+    assert cinema_facts.json()[0]["catalog_version"] == 1
+    assert client.post("/internal/v1/schedule-bindings", headers=caller_headers("cinema"), json={}).status_code == 404
+    assert client.get("/internal/v1/food-quotes/123", headers=caller_headers("booking")).status_code == 404
     assert client.post("/internal/v1/food-quotes", headers=caller_headers("ai"), json={"selections": []}).status_code == 403
 
 
@@ -69,71 +71,76 @@ def test_film_create_edit_soft_retire_preserves_id_and_no_auth_role_escalation(c
     assert client.get("/admin/films", headers=HEADERS).status_code == 403
 
 
-def test_binding_idempotency_snapshot_and_metadata_lifecycle(catalog_client, catalog_store, catalog_settings):
+def test_film_edit_and_retire_enforce_cinema_showtime_references(catalog_client, catalog_store):
     client = catalog_client
-    body = binding_body()
-    headers = caller_headers("cinema")
-    result = client.post("/internal/v1/schedule-bindings", headers=headers, json=body)
-    assert result.status_code == 200
-    assert result.json()["film_snapshot"]["format_name"] == "2D"
-    assert client.delete('/admin/films/1', headers=HEADERS).status_code == 409
-    assert client.put('/admin/films/1', headers=HEADERS, json=film_body(duration_minutes=121)).status_code == 409
-    assert client.put('/admin/films/1', headers=HEADERS, json=film_body(end_date=film_body()["release_date"])).status_code == 409
-    assert client.put('/admin/films/1', headers=HEADERS, json=film_body(title="Renamed")).status_code == 200
-    replay = client.post("/internal/v1/schedule-bindings", headers=headers, json=body)
-    assert replay.json() == result.json()  # Previously granted immutable revision remains valid.
-    assert client.post("/internal/v1/schedule-bindings", headers=headers, json={**body, "start_time": "17:00"}).status_code == 409
+    show_date = (date.today() + timedelta(days=5)).isoformat()
+    client.cinema_state["references"] = [
+        {
+            "showtime_id": 10,
+            "format_id": 1,
+            "show_date": show_date,
+            "start_time": "18:00:00",
+            "end_time": "20:00:00",
+            "status": "ACTIVE",
+        }
+    ]
+    assert client.delete("/admin/films/1", headers=HEADERS).status_code == 409
     with Session(catalog_store) as db:
         db.add(Format(id=2, code="3D", name="3D"))
         db.commit()
-    assert client.put('/admin/films/1', headers=HEADERS, json=film_body(format_ids=[2])).status_code == 409
+    assert client.put("/admin/films/1", headers=HEADERS, json=film_body(format_ids=[2])).status_code == 409
+    assert client.put("/admin/films/1", headers=HEADERS, json=film_body(end_date=film_body()["release_date"])).status_code == 409
+    assert client.put("/admin/films/1", headers=HEADERS, json=film_body(duration_minutes=121)).status_code == 409
+    updated = client.put("/admin/films/1", headers=HEADERS, json=film_body(title="Renamed"))
+    assert updated.status_code == 200
+    assert updated.json()["title"] == "Renamed"
+    assert updated.json()["catalog_version"] == 2
 
 
-@pytest.mark.parametrize("changes,status", [({"format_id": 999}, 400), ({"end_time": "19:00"}, 400),
-    ({"show_date": "2020-01-01"}, 400), ({"end_time": "17:00"}, 422)])
-def test_binding_validates_format_date_duration(catalog_client, catalog_settings, changes, status):
-    response = catalog_client.post('/internal/v1/schedule-bindings', headers=caller_headers("cinema"), json=binding_body(**changes))
-    assert response.status_code == status
+def test_film_edit_and_retire_fail_closed_when_cinema_unavailable(catalog_client, catalog_store):
+    client = catalog_client
+    client.cinema_state["status"] = 503
+    assert client.delete("/admin/films/1", headers=HEADERS).status_code == 503
+    assert client.put("/admin/films/1", headers=HEADERS, json=film_body(title="Should fail")).status_code == 503
 
+    client.cinema_state["status"] = 200
+    client.cinema_state["error"] = httpx.ConnectError("Cinema unreachable")
+    assert client.delete("/admin/films/1", headers=HEADERS).status_code == 503
+    assert client.put("/admin/films/1", headers=HEADERS, json=film_body(title="Should fail")).status_code == 503
 
-def test_concurrent_bind_and_retire_cannot_both_succeed(catalog_client, catalog_store):
-    barrier = Barrier(2)
-    body = BindingRequest.model_validate(binding_body())
-    def action(kind):
-        with Session(catalog_store) as db:
-            barrier.wait(timeout=10)
-            try:
-                if kind == "bind": service.bind_schedule(db, body)
-                else: service.retire_film(db, 1)
-                return 200
-            except HTTPException as exc:
-                db.rollback()
-                return exc.status_code
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        result = list(pool.map(action, ["bind", "retire"]))
-    assert sorted(result) in [[200, 404], [200, 409]]
     with Session(catalog_store) as db:
         film = db.get(Film, 1)
-        count = db.scalar(select(func.count()).select_from(ScheduleBinding))
-        assert not (film.deleted_at is not None and count)
+        assert film.title == "Catalog Film"
+        assert film.deleted_at is None
+        assert film.catalog_version == 1
 
 
-def test_quote_preserves_price_components_and_versions_after_menu_edit(catalog_client, catalog_store, catalog_settings):
+def test_quote_computes_price_components_and_versions_statelessly(catalog_client, catalog_store, catalog_settings):
     client = catalog_client
     headers = caller_headers("booking")
     body = {"selections": [{"food_item_id": 3, "quantity": 2}]}
-    first = client.post('/internal/v1/food-quotes', headers=headers, json=body).json()
+    first = client.post("/internal/v1/food-quotes", headers=headers, json=body).json()
     assert Decimal(first["total"]) == Decimal("50000")
+    assert first["currency"] == "VND"
+    assert first["version"] == 1
     assert first["lines"][0]["components"][1]["quantity"] == 2
-    changed = client.put('/admin/food-items/3', headers=HEADERS, json=dict(name="Changed combo", category="COMBO", price="29999.99",
-        components=[{"food_item_id": 1, "quantity": 2}]))
+    assert client.get("/internal/v1/food-quotes/" + first["id"], headers=headers).status_code == 404
+
+    changed = client.put("/admin/food-items/3", headers=HEADERS, json=dict(
+        name="Changed combo", category="COMBO", price="29999.99",
+        components=[{"food_item_id": 1, "quantity": 2}],
+    ))
     assert changed.status_code == 200
-    old = client.get('/internal/v1/food-quotes/'+first["id"], headers=headers).json()
-    assert old == first
-    second = client.post('/internal/v1/food-quotes', headers=headers, json=body).json()
+
+    second = client.post("/internal/v1/food-quotes", headers=headers, json=body).json()
+    assert second["id"] != first["id"]
     assert Decimal(second["total"]) == Decimal("59999.98")
     assert second["lines"][0]["catalog_version"] == 2 and second["lines"][0]["components"][0]["quantity"] == 2
     assert len(second["lines"][0]["components"]) == 1
+
+    public = client.post("/food-items/quote", headers=HEADERS, json=body)
+    assert public.status_code == 200
+    assert Decimal(public.json()["total"]) == Decimal("59999.98")
 
 
 def test_menu_and_quote_can_overlap_but_food_write_waits(catalog_client, catalog_store, catalog_settings):
@@ -185,43 +192,24 @@ def test_quote_validation_server_price_and_component_availability(catalog_client
     client = catalog_client
     headers = caller_headers("booking")
     # Any submitted price is ignored; only ID and quantity are business input.
-    result = client.post('/internal/v1/food-quotes', headers=headers, json={"selections": [{"food_item_id": 1, "quantity": 2, "unit_price": "0.01"}]}).json()
+    result = client.post("/internal/v1/food-quotes", headers=headers, json={"selections": [{"food_item_id": 1, "quantity": 2, "unit_price": "0.01"}]}).json()
     assert Decimal(result["total"]) == Decimal("40000")
-    duplicate = {"selections": [{"food_item_id": 1, "quantity": 1}]*2}
-    assert client.post('/internal/v1/food-quotes', headers=headers, json=duplicate).status_code == 400
+    duplicate = {"selections": [{"food_item_id": 1, "quantity": 1}] * 2}
+    assert client.post("/internal/v1/food-quotes", headers=headers, json=duplicate).status_code == 400
     for quantity in [0, 21, 1.5, "2"]:
-        assert client.post('/internal/v1/food-quotes', headers=headers, json={"selections": [{"food_item_id": 1, "quantity": quantity}]}).status_code == 422
-    assert client.put('/admin/food-items/1', headers=HEADERS, json=dict(name="Popcorn", category="POPCORN", price="20000", is_active=False)).status_code == 200
-    assert client.post('/internal/v1/food-quotes', headers=headers, json={"selections": [{"food_item_id": 3, "quantity": 1}]}).status_code == 409
-    assert [row["id"] for row in client.get('/food-items').json()] == [2]
+        assert client.post("/internal/v1/food-quotes", headers=headers, json={"selections": [{"food_item_id": 1, "quantity": quantity}]}).status_code == 422
+    assert client.put("/admin/food-items/1", headers=HEADERS, json=dict(name="Popcorn", category="POPCORN", price="20000", is_active=False)).status_code == 200
+    assert client.post("/internal/v1/food-quotes", headers=headers, json={"selections": [{"food_item_id": 3, "quantity": 1}]}).status_code == 409
+    assert [row["id"] for row in client.get("/food-items").json()] == [2]
 
 
-def test_expiry_and_maintenance_block_new_quotes_and_bindings(catalog_client, catalog_store, catalog_settings):
+def test_maintenance_blocks_writes_but_allows_reads(catalog_client, catalog_settings):
     client = catalog_client
     booking_headers = caller_headers("booking")
-    cinema_headers = caller_headers("cinema")
-    result = client.post('/internal/v1/food-quotes', headers=booking_headers, json={"selections": [{"food_item_id": 1, "quantity": 1}]}).json()
-    with Session(catalog_store) as db:
-        db.get(FoodQuote, result["id"]).expires_at = utcnow()-timedelta(seconds=1)
-        db.commit()
-    assert client.get('/internal/v1/food-quotes/'+result["id"], headers=booking_headers).status_code == 409
     catalog_settings.writes_enabled = False
-    assert client.post('/internal/v1/food-quotes', headers=booking_headers, json={"selections": []}).status_code == 503
-    assert client.post('/internal/v1/schedule-bindings', headers=cinema_headers, json=binding_body()).status_code == 503
-    assert client.get('/films/').status_code == 200
-
-
-def test_expired_quote_lookup_returns_404_after_purge(catalog_client, catalog_store, catalog_settings):
-    headers = caller_headers("booking")
-    response = catalog_client.post('/internal/v1/food-quotes', headers=headers,
-                                  json={"selections": [{"food_item_id": 1, "quantity": 1}]})
-    assert response.status_code == 200
-    quote_id = response.json()["id"]
-    path = '/internal/v1/food-quotes/' + quote_id
-    assert catalog_client.get(path, headers=headers).status_code == 200
-
-    with Session(catalog_store) as db, db.begin():
-        db.get(FoodQuote, quote_id).expires_at = utcnow() - timedelta(days=8)
-    assert catalog_client.get(path, headers=headers).status_code == 409
-    assert quote_cleanup.purge_expired_quotes(catalog_store, catalog_settings) == 1
-    assert catalog_client.get(path, headers=headers).status_code == 404
+    assert client.post("/internal/v1/food-quotes", headers=booking_headers, json={"selections": []}).status_code == 503
+    assert client.post("/food-items/quote", headers=HEADERS, json={"selections": []}).status_code == 503
+    assert client.put("/admin/films/1", headers=HEADERS, json=film_body(title="Blocked")).status_code == 503
+    assert client.delete("/admin/films/1", headers=HEADERS).status_code == 503
+    assert client.get("/films/").status_code == 200
+    assert client.get("/food-items").status_code == 200

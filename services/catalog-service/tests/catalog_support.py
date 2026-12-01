@@ -33,7 +33,10 @@ def catalog_store():
 
 @pytest.fixture
 def catalog_settings():
-    return Settings(writes_enabled=True)
+    settings = Settings(writes_enabled=True)
+    if len(settings.service_key) < 32:
+        settings.service_key = "isolated-catalog-service-key-32-characters-test-only"
+    return settings
 
 
 @pytest.fixture
@@ -55,11 +58,25 @@ def catalog_client(catalog_store, catalog_settings):
             db.execute(text("SELECT setval(pg_get_serial_sequence(:name,'id'),1000000,true)"), {"name": table})
         db.commit()
     state = {"user_id": 91, "role": "ADMIN", "permissions": ["films.manage"], "is_active": True}
+    cinema_state = {"status": 200, "references": [], "error": None}
     def auth(request):
         return httpx.Response(200, json=state)
-    app = create_app(catalog_settings, engine=catalog_store, auth_transport=httpx.MockTransport(auth))
+    def cinema(request):
+        if cinema_state["error"] is not None:
+            raise cinema_state["error"]
+        film_id = int(request.url.path.split("/")[4])
+        if cinema_state["status"] != 200:
+            return httpx.Response(cinema_state["status"], json={"detail": "Cinema unavailable"})
+        return httpx.Response(200, json={"film_id": film_id, "references": cinema_state["references"]})
+    app = create_app(
+        catalog_settings,
+        engine=catalog_store,
+        auth_transport=httpx.MockTransport(auth),
+        cinema_transport=httpx.MockTransport(cinema),
+    )
     with TestClient(app) as client:
         client.auth_state = state
+        client.cinema_state = cinema_state
         yield client
 
 
@@ -69,10 +86,4 @@ HEADERS = {"Authorization": "Bearer catalog-test-token"}
 def film_body(**changes):
     body = dict(title="Catalog Film", duration_minutes=120, release_date=date.today().isoformat(),
         end_date=(date.today()+timedelta(days=30)).isoformat(), genre_ids=[1], format_ids=[1])
-    return {**body, **changes}
-
-
-def binding_body(**changes):
-    body = dict(id=str(uuid4()), film_id=1, format_id=1, show_date=(date.today()+timedelta(days=5)).isoformat(),
-                start_time="18:00", end_time="20:00")
     return {**body, **changes}

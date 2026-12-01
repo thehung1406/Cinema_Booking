@@ -22,7 +22,7 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
         for name in TABLES: Table(name,metadata,autoload_with=root,resolve_fks=False)
         metadata.create_all(source)
         stamp=datetime.now(timezone.utc)-timedelta(days=1)
-        pub=SalesSnapshot(showtime_id=1,sales_version=1,catalog_binding_id=uuid4(),film_id=101,format_id=201,
+        pub=SalesSnapshot(showtime_id=1,sales_version=1,film_id=101,format_id=201,
             film=dict(id=101,title='Historical title',catalog_version=1,format_ids=[201],format_name='2D'),room=dict(id=301,theater_id=401,name='Room',capacity=10,status='ACTIVE'),
             theater=dict(id=401,name='Theater',address='Test',city='Test'),show_date=date.today()+timedelta(days=5),start_time=time(18),end_time=time(20),status='ACTIVE',seat_count=2,
             seats=[dict(id=i,seat_name=f'A{i}',seat_type_id=501,seat_type='Standard',price='75000.00',status='ACTIVE') for i in [1,2]])

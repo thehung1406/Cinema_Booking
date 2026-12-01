@@ -1,7 +1,7 @@
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
-from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index,
-    Integer, JSON, Numeric, String, Table, Column, Text, UniqueConstraint)
+from sqlalchemy import (CheckConstraint, DateTime, ForeignKey, Index,
+    Integer, Numeric, String, Table, Column, Text, UniqueConstraint)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -88,35 +88,3 @@ class ComboItem(Base):
     combo_id: Mapped[int] = mapped_column(ForeignKey("food_items.id", ondelete="RESTRICT"), index=True)
     food_item_id: Mapped[int] = mapped_column(ForeignKey("food_items.id", ondelete="RESTRICT"), index=True)
     quantity: Mapped[int]
-
-
-class ScheduleBinding(Base):
-    __tablename__ = "schedule_bindings"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    film_id: Mapped[int] = mapped_column(ForeignKey("films.id", ondelete="RESTRICT"), index=True)
-    format_id: Mapped[int] = mapped_column(ForeignKey("formats.id", ondelete="RESTRICT"))
-    show_date: Mapped[date]
-    start_time: Mapped[time]
-    end_time: Mapped[time]
-    status: Mapped[str] = mapped_column(String(20), default="ACTIVE")
-    reference_state: Mapped[str] = mapped_column(String(20), default="RESERVED", server_default="CONFIRMED")
-    reference: Mapped[str | None] = mapped_column(String(100))
-    film_version: Mapped[int]
-    film_snapshot: Mapped[dict] = mapped_column(JSON)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class FoodQuote(Base):
-    __tablename__ = "food_quotes"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    version: Mapped[int] = mapped_column(default=1)
-    lines: Mapped[list] = mapped_column(JSON)
-    total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class BindingClosure(Base):
-    __tablename__ = "schedule_binding_closures"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    reference: Mapped[str] = mapped_column(String(100))

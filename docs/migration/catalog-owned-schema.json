@@ -32,18 +32,6 @@
     "foreign_keys": []
   },
   {
-    "table": "food_quotes",
-    "columns": [
-      "id",
-      "version",
-      "lines",
-      "total",
-      "expires_at",
-      "created_at"
-    ],
-    "foreign_keys": []
-  },
-  {
     "table": "formats",
     "columns": [
       "id",
@@ -57,14 +45,6 @@
     "columns": [
       "id",
       "name"
-    ],
-    "foreign_keys": []
-  },
-  {
-    "table": "schedule_binding_closures",
-    "columns": [
-      "id",
-      "reference"
     ],
     "foreign_keys": []
   },
@@ -101,27 +81,6 @@
     "foreign_keys": [
       "film_id -> films.id",
       "genre_id -> genres.id"
-    ]
-  },
-  {
-    "table": "schedule_bindings",
-    "columns": [
-      "id",
-      "film_id",
-      "format_id",
-      "show_date",
-      "start_time",
-      "end_time",
-      "status",
-      "reference_state",
-      "reference",
-      "film_version",
-      "film_snapshot",
-      "created_at"
-    ],
-    "foreign_keys": [
-      "film_id -> films.id",
-      "format_id -> formats.id"
     ]
   }
 ]

@@ -97,7 +97,7 @@ def test_local_report_contention_and_broker_confirmation_baseline(
     try:
         for show in range(2, 10):
             cfg = SalesSnapshot.model_validate(
-                {**template, "showtime_id": show, "catalog_binding_id": str(uuid4())}
+                {**template, "showtime_id": show}
             )
             with Session(pair.book) as db:
                 sales.close(db, show, 1)
