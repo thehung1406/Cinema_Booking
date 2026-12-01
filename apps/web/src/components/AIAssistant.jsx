@@ -567,7 +567,7 @@ export default function AIAssistant() {
                 {busy && <p className="assistant-loading" role="status"><span aria-hidden="true" />{pendingQuestion ? 'Đang tìm thông tin…' : 'Đang xử lý…'}</p>}
                 {userId && bookingDraft && <ChatBooking key={`${userId}:${bookingDraft.showtimeId}`} draft={bookingDraft} userId={userId}
                   consumeCommand={consumeBookingCommand} pendingSeatHolds={pendingSeatHolds.current}
-                  onSeatIds={seatIds => updateBooking({ ...bookingDraftRef.current, seatIds })}
+                  onSeatIds={(seatIds, holdExpiredAt = null) => updateBooking({ ...bookingDraftRef.current, seatIds, holdExpiredAt })}
                   onDiscard={() => updateBooking(null)} />}
               </div>
             </div>

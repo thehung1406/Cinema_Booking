@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { attemptScope } from '../src/services/checkoutAttempt.js';
 import { bookingCommand, checkoutPayload, seatIdsForCommand } from '../src/services/chatBooking.js';
 
 test('recognizes ordinal and seat commands without intercepting general questions', () => {
@@ -30,4 +31,12 @@ test('checkout uses cents and an empty item list when food is skipped', () => {
     food_items: [{ food_item_id: 3, quantity: 2 }],
   });
   assert.equal(checkoutPayload(11, seats, [], {}).total_amount, '30.55');
+});
+
+test('attemptScope isolates checkout attempts by hold expiry timestamp', () => {
+  const first = attemptScope(7, 11, [5, 4], '2026-12-01T15:00:00Z');
+  const equivalent = attemptScope(7, 11, [4, 5], '2026-12-01T15:00:00+00:00');
+  const nextHold = attemptScope(7, 11, [4, 5], '2026-12-01T15:10:00Z');
+  assert.equal(first, equivalent);
+  assert.notEqual(first, nextHold);
 });

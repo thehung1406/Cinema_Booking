@@ -15,6 +15,7 @@ class ReleaseSeatRequest(BaseModel):
     """Request để hủy giữ ghế"""
     showtime_id: int = Field(..., description="ID suất chiếu", gt=0)
     seat_ids: List[int] = Field(..., min_length=1, description="Danh sách ID ghế cần hủy giữ")
+    hold_expired_at: Optional[datetime] = Field(default=None, description="Mốc hết hạn của lượt giữ cần hủy")
 
 
 class SeatStatusResponse(BaseModel):

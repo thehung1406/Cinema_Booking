@@ -7,7 +7,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 import pytest
 from booking_service.migrate import TABLES, transfer
-from booking_service.models import Booking, Checkout, Payment, Ticket
+from booking_service.models import Booking, Checkout, Payment, SalesConfiguration, SeatStatus, Ticket
 from booking_service.schemas.sales import SalesSnapshot
 from cinema_platform.events import OutboxRecord, EventEnvelope
 
@@ -21,8 +21,7 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
     source = create_engine(os.environ["TEST_POSTGRES_URL"], connect_args={"options": f"-csearch_path={schema}"})
     try:
         metadata = MetaData()
-        source_tables = [name for name in TABLES if name != "booking_details"]
-        for name in source_tables:
+        for name in (*TABLES, "booking_sales_gates"):
             Table(name, metadata, autoload_with=root, resolve_fks=False)
         metadata.create_all(source)
         stamp = datetime.now(timezone.utc) - timedelta(days=1)
@@ -45,34 +44,41 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
                 showtime_id=1, sales_version=1, digest=pub.digest(), film_id=101, room_id=301, theater_id=401,
                 show_date=pub.show_date, start_time=pub.start_time, end_time=pub.end_time, status="ACTIVE",
                 snapshot=pub.model_dump(mode="json"), imported_at=stamp,
-                is_current=True, is_open=True, epoch=3, action="OPEN",
+            ))
+            conn.execute(metadata.tables["booking_sales_gates"].insert().values(
+                showtime_id=1, sales_version=1, epoch=3, action="OPEN", is_open=True,
             ))
             for i, status, payment in [(41, "CONFIRMED", "PAID"), (42, "EXPIRED", "FAILED")]:
                 conn.execute(metadata.tables["bookings"].insert().values(
                     id=i, user_id=99, showtime_id=1, booking_date=stamp, total_amount="75000.00", payment_method="VNPAY",
                     booking_status=status, payment_status=payment, created_at=stamp, expires_at=None,
                     sales_version=1, catalog_film_snapshot=pub.film, customer_full_name="Historical customer",
-                    customer_email="copy@example.test", booking_version=1, currency="VND",
+                    customer_email="copy@example.test",
                 ))
-                conn.execute(metadata.tables["seat_status"].insert().values(
+                conn.execute(metadata.tables["booking_details"].insert().values(
+                    id=i + 10, booking_id=i, seat_id=i - 40, price="75000.00",
+                ))
+                seat_row = dict(
                     id=i, showtime_id=1, seat_id=i - 40,
-                    status="BOOKED" if i == 41 and not corrupt else "AVAILABLE",
+                    status="BOOKED" if i == 41 and not corrupt else ("HOLD" if i == 42 else "AVAILABLE"),
                     version=2, sales_version=1, created_at=stamp, updated_at=stamp,
-                ))
-            conn.execute(metadata.tables["tickets"].insert().values([
-                dict(id=71, booking_id=41, seat_id=1, price="75000.00", ticket_code="copy-ticket", status="ISSUED", issued_at=stamp),
-                dict(id=72, booking_id=42, seat_id=2, price="75000.00", ticket_code=None, status="CANCELLED", issued_at=None),
-            ]))
+                )
+                if i == 42:
+                    seat_row.update(hold_by_user_id=99, hold_expired_at=stamp)
+                conn.execute(metadata.tables["seat_status"].insert().values(**seat_row))
             conn.execute(metadata.tables["payments"].insert().values(
                 id=61, booking_id=41, provider="VNPAY", payment_method="VNPAY", merchant_ref="copy-reference",
-                amount="75000.00", currency="VND", status="PAID", paid_at=stamp, created_at=stamp, updated_at=stamp, checkout_version=1,
+                amount="75000.00", currency="VND", status="PAID", paid_at=stamp, created_at=stamp, updated_at=stamp,
+            ))
+            conn.execute(metadata.tables["tickets"].insert().values(
+                id=71, booking_detail_id=51, ticket_code="copy-ticket", status="ISSUED", issued_at=stamp,
             ))
             conn.execute(metadata.tables["outbox_events"].insert().values(
                 event_id=str(envelope.event_id), event_type=envelope.event_type, aggregate_id=envelope.aggregate_id,
                 aggregate_version=1, payload=envelope.model_dump(mode="json"), destination="public", status="PUBLISHED",
                 attempts=1, available_at=stamp, published_at=stamp, created_at=stamp,
             ))
-            for name in ("bookings", "booking_food_items", "payments", "tickets", "seat_status"):
+            for name in ("bookings", "booking_details", "booking_food_items", "payments", "tickets", "seat_status"):
                 conn.execute(text("SELECT setval(pg_get_serial_sequence(:name,'id'),3000000,true)"), {"name": name})
         with pytest.raises(ValueError):
             transfer(source, booking_store, apply=True)
@@ -93,9 +99,16 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
         with Session(booking_store) as db:
             booking = db.get(Booking, 41)
             checkout = db.get(Checkout, 41)
+            cfg = db.get(SalesConfiguration, (1, 1))
+            assert (cfg.is_current, cfg.is_open, cfg.epoch, cfg.action) == (True, True, 3, "OPEN")
+            assert db.get(SeatStatus, 42).status == "AVAILABLE"
             assert booking.expires_at is None and checkout.deadline == stamp + timedelta(minutes=10)
             assert checkout.amount == Decimal("75000.00") and db.get(Payment, 61).checkout_version == 1
             assert db.get(Ticket, 71).ticket_code == "copy-ticket"
+            expired_ticket = db.scalars(select(Ticket).where(Ticket.booking_id == 42)).one()
+            assert (expired_ticket.seat_id, expired_ticket.price, expired_ticket.status, expired_ticket.ticket_code) == (
+                2, Decimal("75000.00"), "CANCELLED", None,
+            )
             assert db.get(OutboxRecord, str(envelope.event_id)).payload == envelope.model_dump(mode="json")
         with pytest.raises(DBAPIError):
             with booking_store.begin() as conn:

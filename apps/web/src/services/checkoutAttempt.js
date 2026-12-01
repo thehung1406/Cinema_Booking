@@ -1,6 +1,8 @@
 // Keep the same body/key when a response is lost, including across page reloads.
-export function attemptScope(userId, showtimeId, seatIds) {
-  return `checkout:${userId}:${showtimeId}:${[...seatIds].sort((a, b) => a - b).join(",")}`;
+export function attemptScope(userId, showtimeId, seatIds, holdExpiredAt = "") {
+  const parsed = holdExpiredAt ? Date.parse(holdExpiredAt) : NaN;
+  const exp = holdExpiredAt ? (Number.isFinite(parsed) ? parsed : String(holdExpiredAt)) : "";
+  return `checkout:${userId}:${showtimeId}:${[...seatIds].sort((a, b) => a - b).join(",")}:${exp}`;
 }
 
 export function readAttempt(storage, scope) {

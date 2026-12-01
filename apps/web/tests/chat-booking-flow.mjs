@@ -211,7 +211,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       await booking.getByRole('button', { name: releaseAction, exact: true }).click();
       if (releaseAction === 'Đổi ghế') await booking.getByRole('group', { name: 'Ghế của suất chiếu' }).waitFor();
       else await booking.waitFor({ state: 'detached' });
-      assert.deepEqual(releases, [{ showtime_id: 11, seat_ids: [4, 5] }]);
+      assert.deepEqual(releases, [{ showtime_id: 11, seat_ids: [4, 5], hold_expired_at: expiry }]);
       assert.equal(holds.length, 1);
       return;
     }

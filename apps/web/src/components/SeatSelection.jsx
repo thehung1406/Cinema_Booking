@@ -107,6 +107,7 @@ export default function SeatSelection() {
         await api.post("/seats/release", {
           showtime_id: parseInt(showtimeId),
           seat_ids: [seat.seat_id],
+          ...(seat.hold_expired_at ? { hold_expired_at: seat.hold_expired_at } : {}),
         });
         setSelectedSeats((prev) => prev.filter((id) => id !== seat.seat_id));
         setSeatData((prev) =>

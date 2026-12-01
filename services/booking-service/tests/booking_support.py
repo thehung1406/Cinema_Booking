@@ -18,7 +18,7 @@ def booking_store(monkeypatch, request):
     redis_url = os.environ.get("BOOKING_REDIS_URL", "")
     if "test" not in url:
         pytest.skip("Isolated Booking PostgreSQL required")
-    if not redis_url:
+    if "test" not in redis_url:
         pytest.skip("Isolated Booking Redis required")
     from booking_service import reservations
     from booking_service.config import settings

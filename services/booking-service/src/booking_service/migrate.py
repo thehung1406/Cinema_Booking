@@ -115,9 +115,12 @@ def snapshot(connection, tables, columns):
                 .mappings()
             )
             for row in rows:
+                item = dict(row)
+                if name == "seat_status" and item.get("status") == "HOLD":
+                    item["status"] = "AVAILABLE"
                 digest.update(
                     json.dumps(
-                        dict(row), sort_keys=True, ensure_ascii=False, default=canonical, separators=(",", ":")
+                        item, sort_keys=True, ensure_ascii=False, default=canonical, separators=(",", ":")
                     ).encode()
                     + b"\n"
                 )
@@ -194,7 +197,11 @@ def transfer(source, target, *, apply=False, frozen=False):
     reflected = {name: Table(name, MetaData(), autoload_with=source) for name in source_tables}
     if has_gates:
         gates_table = Table("booking_sales_gates", MetaData(), autoload_with=source)
-    columns = {name: list(reflected[name].c.keys()) for name in TARGET_TABLES if name != "tickets"}
+    columns = {
+        name: [c for c in reflected[name].c.keys() if c in TABLE_MAP[name].c]
+        for name in TARGET_TABLES
+        if name != "tickets"
+    }
     with source.connect().execution_options(isolation_level="REPEATABLE READ") as src, src.begin():
         src.execute(text("SET TRANSACTION READ ONLY"))
         if apply:
@@ -247,13 +254,18 @@ def transfer(source, target, *, apply=False, frozen=False):
                     if ticket_rows:
                         dst.execute(TABLE_MAP["tickets"].insert(), ticket_rows)
                     continue
+                cols = columns[name]
                 rows = (
                     src.execution_options(stream_results=True)
-                    .execute(select(reflected[name]).order_by(*reflected[name].primary_key.columns))
+                    .execute(select(*(reflected[name].c[c] for c in cols)).order_by(*reflected[name].primary_key.columns))
                     .mappings()
                 )
                 while batch := rows.fetchmany(500):
                     payload = [dict(r) for r in batch]
+                    if name == "seat_status":
+                        for item in payload:
+                            if item.get("status") == "HOLD":
+                                item["status"] = "AVAILABLE"
                     if name == "booking_sales_configurations" and has_gates:
                         for item in payload:
                             gate_row = gate_by_show.get(item["showtime_id"])
@@ -263,6 +275,13 @@ def transfer(source, target, *, apply=False, frozen=False):
                                     is_open=gate_row["is_open"],
                                     epoch=gate_row["epoch"],
                                     action=gate_row["action"],
+                                )
+                            else:
+                                item.update(
+                                    is_current=False,
+                                    is_open=False,
+                                    epoch=0,
+                                    action="IMPORT",
                                 )
                     dst.execute(TABLE_MAP[name].insert(), payload)
                 rows.close()

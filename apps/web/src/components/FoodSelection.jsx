@@ -30,17 +30,18 @@ export default function FoodSelection() {
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [pendingCheckout, setPendingCheckout] = useState(null);
-  const checkoutScope = (user) => attemptScope(user.id, showtimeId, seatIds.current || []);
+  const holdExpiry = seats.find(s => s.hold_expired_at)?.hold_expired_at || "";
+  const checkoutScope = (user) => attemptScope(user.id, showtimeId, seatIds.current || [], holdExpiry);
   useEffect(() => {
     const user = getCurrentUser();
-    if (!user?.id || !seats.length) return;
-    const scope = attemptScope(user.id, showtimeId, seatIds.current || []);
+    if (!user?.id || !seats.length || !holdExpiry) return;
+    const scope = attemptScope(user.id, showtimeId, seatIds.current || [], holdExpiry);
     const pending = readAttempt(sessionStorage, scope);
     if (pending) {
-      setPendingCheckout(pending);
+      setPendingCheckout({ ...pending, scope });
       setQuantities(Object.fromEntries((pending.payload.foodItems || []).map((item) => [item.food_item_id, item.quantity])));
     }
-  }, [seats, showtimeId]);
+  }, [seats, showtimeId, holdExpiry]);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -109,15 +110,18 @@ export default function FoodSelection() {
     submitting.current = true;
     setBusy(true);
     setError("");
-    const scope = checkoutScope(user);
+    const scope = pendingCheckout?.scope || checkoutScope(user);
     let submitted;
     try {
-      submitted = pendingCheckout || saveAttempt(sessionStorage, scope, {
-        userId: user.id, showtimeId: Number(showtimeId), paymentMethod: "Online",
-        totalAmount: ticketTotal + (skipFood ? 0 : foodTotal),
-        seats: seats.map(s => ({ seat_id: s.seat_id, price: Number(s.price) })),
-        foodItems: skipFood ? [] : selected.map(item => ({ food_item_id: item.id, quantity: quantities[item.id] })),
-      }, crypto.randomUUID());
+      submitted = pendingCheckout || {
+        ...saveAttempt(sessionStorage, scope, {
+          userId: user.id, showtimeId: Number(showtimeId), paymentMethod: "Online",
+          totalAmount: ticketTotal + (skipFood ? 0 : foodTotal),
+          seats: seats.map(s => ({ seat_id: s.seat_id, price: Number(s.price) })),
+          foodItems: skipFood ? [] : selected.map(item => ({ food_item_id: item.id, quantity: quantities[item.id] })),
+        }, crypto.randomUUID()),
+        scope,
+      };
       const r = await api.post("/bookings", submitted.payload, { headers: { "Idempotency-Key": submitted.key } });
       sessionStorage.removeItem(scope); setPendingCheckout(null);
       navigate(`/payment/${r.data.bookingId}`, { replace: true });

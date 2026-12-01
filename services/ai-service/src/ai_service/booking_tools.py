@@ -51,7 +51,7 @@ class SeatSelection(BaseModel):
 
 
 class ReleaseSelection(SeatSelection):
-    pass
+    hold_expired_at: AwareDatetime | None = None
 
 
 class ReleasedSeats(BaseModel):
@@ -151,7 +151,12 @@ class BookingTools:
             raise HTTPException(503, "Chưa xác minh được kết quả giữ ghế.") from exc
 
     def release(self, body):
-        result = self._request(self.settings.booking_origin, "POST", "/seats/release", payload=body.model_dump(mode="json"))
+        result = self._request(
+            self.settings.booking_origin,
+            "POST",
+            "/seats/release",
+            payload=body.model_dump(mode="json", exclude_none=True),
+        )
         try:
             return ReleasedSeats.model_validate(result)
         except ValueError as exc:

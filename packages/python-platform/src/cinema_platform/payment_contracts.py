@@ -18,7 +18,8 @@ class CheckoutFact(BaseModel):
     payment_status:str
 
 class Captured(BaseModel):
-    model_config=ConfigDict(extra='forbid')
+    # Ignore legacy reservation_id on in-flight v1 events during upgrade.
+    model_config=ConfigDict(extra='ignore')
     payment_id:int=Field(gt=0)
     booking_id:int=Field(gt=0)
     booking_version:int=Field(gt=0)
@@ -29,7 +30,8 @@ class Captured(BaseModel):
     collected_at:AwareDatetime
 
 class BookingResult(BaseModel):
-    model_config=ConfigDict(extra='forbid')
+    # Ignore legacy reservation_id on in-flight v1 events during upgrade.
+    model_config=ConfigDict(extra='ignore')
     payment_id:int=Field(gt=0)
     booking_id:int=Field(gt=0)
     booking_version:int=Field(gt=0)

@@ -539,3 +539,24 @@ def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
         t20 = list(db.scalars(select(Ticket).where(Ticket.booking_id == bid20)))
         assert len(t1) == 1 and all(t.status == "PENDING" and t.ticket_code is None for t in t1)
         assert len(t20) == 20 and all(t.status == "PENDING" and t.ticket_code is None for t in t20)
+
+
+def test_release_respects_expected_hold_expiry(ready, monkeypatch):
+    t0 = reservations.now()
+    monkeypatch.setattr(reservations, "now", lambda: t0)
+    with Session(ready) as db:
+        first = reservations.hold(db, 1, [1], 1)
+        old_exp = first[0]["hold_expired_at"]
+        assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp) == 1
+
+    t1 = t0 + timedelta(seconds=5)
+    monkeypatch.setattr(reservations, "now", lambda: t1)
+    with Session(ready) as db:
+        second = reservations.hold(db, 1, [1], 1)
+        new_exp = second[0]["hold_expired_at"]
+        assert new_exp > old_exp
+        # Stale release carrying the previous hold's expiry leaves the newer hold intact.
+        assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp) == 0
+        assert reservations.count_live_holds(1, [1]) == 1
+        assert reservations.release(db, 1, [1], 1, expected_expires_at=new_exp) == 1
+        assert reservations.count_live_holds(1, [1]) == 0

@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import Optional
 from fastapi import APIRouter, Depends
 from ..dependencies import get_current_user, get_optional_current_user, get_session
 from ..schemas.seat import HoldSeatRequest, HoldSeatResponse, ReleaseSeatRequest, SeatStatusResponse
@@ -32,11 +34,29 @@ def hold(body: HoldSeatRequest, db=Depends(get_session), user=Depends(get_curren
 
 @router.post("/release")
 def release(body: ReleaseSeatRequest, db=Depends(get_session), user=Depends(get_current_user)):
-    count = reservations.release(db, body.showtime_id, body.seat_ids, user.id)
+    count = reservations.release(
+        db,
+        body.showtime_id,
+        body.seat_ids,
+        user.id,
+        expected_expires_at=body.hold_expired_at,
+    )
     return dict(released_seats=count, message=f"Đã hủy giữ {count} ghế")
 
 
 @router.delete("/showtime/{showtime_id}/cancel-hold")
-def cancel(showtime_id: int, db=Depends(get_session), user=Depends(get_current_user)):
-    count = reservations.release(db, showtime_id, [], user.id, cancel_all=True)
+def cancel(
+    showtime_id: int,
+    hold_expired_at: Optional[datetime] = None,
+    db=Depends(get_session),
+    user=Depends(get_current_user),
+):
+    count = reservations.release(
+        db,
+        showtime_id,
+        [],
+        user.id,
+        cancel_all=True,
+        expected_expires_at=hold_expired_at,
+    )
     return dict(showtime_id=showtime_id, cancelled_seats=count, message=f"Đã hủy {count} ghế")

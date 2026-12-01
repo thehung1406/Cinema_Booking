@@ -429,14 +429,15 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
     ]
 
 
-def release(db, show_id, seat_ids, user_id, *, cancel_all=False):
+def release(db, show_id, seat_ids, user_id, *, cancel_all=False, expected_expires_at=None):
+    lock_showtime(db, show_id)
     pending = _pending_booking(db, show_id, user_id)
     if pending is not None:
         if pending.expires_at and pending.expires_at <= now():
             expire_show(db, show_id)
-            db.commit()
         else:
             raise HTTPException(409, "Đơn đang checkout; cần hủy đơn trước")
+    exp_ms = _to_ms(expected_expires_at) if expected_expires_at is not None else None
     try:
         client = _redis()
         if cancel_all:
@@ -444,11 +445,12 @@ def release(db, show_id, seat_ids, user_id, *, cancel_all=False):
             ids = sorted(int(s) for s in (raw_seats or "").split(",") if s)
         else:
             ids = sorted(set(seat_ids))
-        if not ids:
-            return 0
-        return _release_redis(show_id, ids, user_id)
+        released = _release_redis(show_id, ids, user_id, expected_expires_ms=exp_ms) if ids else 0
     except (RedisUnavailableError, redis.RedisError) as exc:
+        db.rollback()
         raise HTTPException(503, _UNAVAILABLE) from exc
+    db.commit()
+    return released
 
 
 def availability(db, show_id, user_id=None):

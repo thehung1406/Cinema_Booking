@@ -7,7 +7,7 @@ import { checkoutPayload, seatIdsForCommand } from '../services/chatBooking';
 import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
 
 const errorText = (error, fallback) => typeof error.response?.data?.detail === 'string' ? error.response.data.detail : fallback;
-const orderScope = (userId, showtimeId, seatIds) => `ai:${attemptScope(userId, showtimeId, seatIds)}`;
+const orderScope = (userId, showtimeId, seatIds, holdExpiredAt = '') => `ai:${attemptScope(userId, showtimeId, seatIds, holdExpiredAt)}`;
 const formatAmount = value => formatCurrency(value, 2);
 const isHeldByCustomer = seat => seat.status === 'HOLD' && seat.is_held_by_me;
 
@@ -21,7 +21,12 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
   const [items, setItems] = useState(null);
   const [quantities, setQuantities] = useState({});
   const [choosingFood, setChoosingFood] = useState(false);
-  const [pending, setPending] = useState(() => draft.seatIds?.length && readAttempt(sessionStorage, orderScope(userId, showtimeId, draft.seatIds)));
+  const [pending, setPending] = useState(() => {
+    if (!draft.seatIds?.length || !draft.holdExpiredAt) return null;
+    const scope = orderScope(userId, showtimeId, draft.seatIds, draft.holdExpiredAt);
+    const item = readAttempt(sessionStorage, scope);
+    return item ? { ...item, scope } : null;
+  });
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [menuError, setMenuError] = useState(false);
@@ -126,7 +131,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       pendingSeatHolds.set(holdScope, request);
       const { data } = await request;
       if (!mounted.current) return;
-      onSeatIds(data.map(seat => seat.seat_id));
+      onSeatIds(data.map(seat => seat.seat_id), data[0]?.hold_expired_at || null);
       refresh();
     } catch (exception) {
       if (!mounted.current) return;
@@ -157,11 +162,12 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     try {
       await api.post('/ai/booking/release', {
         showtime_id: showtimeId, seat_ids: held.map(seat => seat.seat_id),
+        ...(held[0]?.hold_expired_at ? { hold_expired_at: held[0].hold_expired_at } : {}),
       }, { timeout: 9000 });
       if (!mounted.current) return;
       if (discard) onDiscard();
       else {
-        onSeatIds([]);
+        onSeatIds([], null);
         setQuantities({});
         setChoosingFood(false);
         refresh();
@@ -183,12 +189,13 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     if ((!pending && !preview) || !startOperation()) return;
     setCheckoutConflict(false);
     const seatIds = pending?.payload?.seats?.map(seat => seat.seat_id) || held.map(seat => seat.seat_id);
-    const scope = orderScope(userId, showtimeId, seatIds);
+    const holdExpiredAt = held[0]?.hold_expired_at || draft.holdExpiredAt || '';
+    const scope = pending?.scope || orderScope(userId, showtimeId, seatIds, holdExpiredAt);
     let attempt = pending;
     try {
       if (!attempt) {
-        onSeatIds(seatIds);
-        attempt = saveAttempt(sessionStorage, scope, preview, crypto.randomUUID());
+        onSeatIds(seatIds, holdExpiredAt || null);
+        attempt = { ...saveAttempt(sessionStorage, scope, preview, crypto.randomUUID()), scope };
       }
       setPending(attempt);
       const { data } = await api.post('/ai/booking/checkout', attempt.payload, {

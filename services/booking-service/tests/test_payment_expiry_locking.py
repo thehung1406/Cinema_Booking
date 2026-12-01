@@ -113,3 +113,58 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
         assert set(db.scalars(
             select(OutboxRecord.event_type).where(OutboxRecord.aggregate_id == capture.correlation_id)
         )) == expected_events
+
+
+def test_release_waits_for_showtime_lock(ready):
+    from concurrent.futures import Future, ThreadPoolExecutor
+    from decimal import Decimal
+    from time import monotonic, sleep
+    from fastapi import HTTPException
+    from booking_service import sales
+
+    with Session(ready) as db:
+        reservations.hold(db, 1, [1], 1)
+
+    worker_pid = Future()
+
+    def run_release():
+        with Session(ready) as db:
+            db.execute(text("SET LOCAL lock_timeout = '15s'"))
+            worker_pid.set_result(db.scalar(text("SELECT pg_backend_pid()")))
+            reservations.release(db, 1, [1], 1)
+
+    with ThreadPoolExecutor(max_workers=1) as pool, Session(ready) as checkout_db:
+        with checkout_db.begin():
+            checkout_db.execute(text("SET LOCAL lock_timeout = '15s'"))
+            checkout_pid = checkout_db.scalar(text("SELECT pg_backend_pid()"))
+            sales.lock_showtime(checkout_db, 1)
+            worker = pool.submit(run_release)
+            deadline = monotonic() + 10
+            while monotonic() < deadline:
+                if worker.done():
+                    worker.result()
+                    pytest.fail("release() finished without waiting for showtime lock")
+                if worker_pid.done() and checkout_db.scalar(
+                    text("SELECT :checkout_pid = ANY(pg_blocking_pids(:worker_pid))"),
+                    {"checkout_pid": checkout_pid, "worker_pid": worker_pid.result()},
+                ):
+                    break
+                sleep(0.01)
+            else:
+                pytest.fail("release() did not wait for showtime lock")
+            checkout_db.add(
+                Booking(
+                    user_id=1,
+                    showtime_id=1,
+                    sales_version=1,
+                    total_amount=Decimal("75000.00"),
+                    payment_method="Online",
+                    booking_status="PENDING",
+                    payment_status="PENDING",
+                    expires_at=reservations.now() + timedelta(minutes=10),
+                )
+            )
+        with pytest.raises(HTTPException) as exc:
+            worker.result(timeout=20)
+        assert exc.value.status_code == 409
+    assert reservations.count_live_holds(1, [1]) == 1

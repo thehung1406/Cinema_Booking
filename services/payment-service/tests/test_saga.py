@@ -593,3 +593,29 @@ def test_vnpay_url_uses_trusted_x_real_ip_and_falls_back_cleanly(pair):
     assert ip_for({'X-Real-IP':'::ffff:203.0.113.42'})=='203.0.113.42'
     assert ip_for({'X-Real-IP':'not-an-ip'})=='127.0.0.1'
     assert ip_for({})=='127.0.0.1'
+
+
+def test_v1_payment_contracts_accept_legacy_reservation_id():
+    from cinema_platform.payment_contracts import BookingResult, Captured
+
+    common = dict(
+        payment_id=1,
+        booking_id=2,
+        booking_version=1,
+        checkout_digest='a' * 64,
+        reservation_id=str(uuid4()),
+    )
+    captured = Captured.model_validate({
+        **common,
+        'amount': '75000.00',
+        'currency': 'VND',
+        'transaction_ref': 'legacy-txn',
+        'collected_at': now().isoformat(),
+    })
+    result = BookingResult.model_validate({
+        **common,
+        'outcome': 'CONFIRMED',
+        'reason': 'TICKETS_ISSUED',
+    })
+    assert 'reservation_id' not in captured.model_dump()
+    assert 'reservation_id' not in result.model_dump()
