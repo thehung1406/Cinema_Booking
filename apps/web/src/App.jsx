@@ -20,7 +20,7 @@ import AIAssistant from "./components/AIAssistant";
 import ReviewsPage from "./components/admin/ReviewsPage";
 import AdminLayout from "./components/admin/AdminLayout";
 import PaymentReconciliation from "./components/admin/PaymentReconciliation";
-import { FilmsPage, RoomsPage, SeatsPage, ShowtimesPage, PricesPage } from "./components/admin/AdminCatalogPages";
+import { FilmsPage, RoomsPage, RoomTypesPage, SeatsPage, ShowtimesPage, PricesPage } from "./components/admin/AdminCatalogPages";
 import { EmployeesPage, RolesPage } from "./components/admin/AdminPeoplePages";
 import { DocumentsPage, ReportsPage } from "./components/admin/AdminKnowledgeReports";
 function LegacyRoute({ to }) {
@@ -43,6 +43,7 @@ function App() {
           <Route path="films" element={<FilmsPage />} />
           <Route path="rooms" element={<RoomsPage />} />
           <Route path="rooms/:roomId/seats" element={<SeatsPage />} />
+          <Route path="room-types" element={<RoomTypesPage />} />
           <Route path="showtimes" element={<ShowtimesPage />} />
           <Route path="prices" element={<PricesPage />} />
           <Route path="employees" element={<EmployeesPage />} />

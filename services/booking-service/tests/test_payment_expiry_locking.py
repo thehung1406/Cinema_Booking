@@ -6,7 +6,7 @@ from sqlmodel import Session
 
 from booking_service import bookings, payment_saga, reservations
 from booking_service.config import settings
-from booking_service.models import Booking, BookingDetail, Checkout, Reservation, SeatStatus, Ticket
+from booking_service.models import Booking, Checkout, Reservation, SeatStatus, Ticket
 from booking_service.models.payment_saga import PaymentReceipt
 from booking_support import run_during_expiry
 from cinema_platform.events import EventEnvelope, OutboxRecord
@@ -65,7 +65,7 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
     if expired:
         booking_status, seat_status = "EXPIRED", "AVAILABLE"
         outcome, reason = "REJECTED", "RESERVATION_EXPIRED"
-        expected_tickets = []
+        expected_tickets = [(1, "CANCELLED"), (2, "CANCELLED")]
         expected_events = {"CheckoutCreated.v1", "BookingExpired.v1"}
     else:
         booking_status, seat_status = "CONFIRMED", "BOOKED"
@@ -88,10 +88,9 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
             assert seat.hold_by_user_id is None and seat.hold_expired_at is None
             assert seat.version == held_versions[seat_id] + 1
         tickets = db.execute(
-            select(BookingDetail.seat_id, Ticket.status)
-            .join(Ticket, Ticket.booking_detail_id == BookingDetail.id)
-            .where(BookingDetail.booking_id == booking_id)
-            .order_by(BookingDetail.seat_id)
+            select(Ticket.seat_id, Ticket.status)
+            .where(Ticket.booking_id == booking_id)
+            .order_by(Ticket.seat_id)
         ).all()
         assert tickets == expected_tickets
 

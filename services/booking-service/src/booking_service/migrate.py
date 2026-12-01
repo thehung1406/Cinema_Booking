@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-from sqlalchemy import MetaData, Table, Integer, cast, create_engine, func, select, text
+from sqlalchemy import MetaData, Table, Integer, cast, create_engine, func, inspect, select, text
 from sqlalchemy.engine import make_url
 
 from .config import Settings
@@ -23,6 +23,8 @@ from cinema_platform.reporting_v2 import seed_missing_keys
 TABLE_MAP={**Model.metadata.tables,**SalesBase.metadata.tables,**MessagingBase.metadata.tables}
 
 TABLES = ("booking_sales_configurations","booking_sales_gates","bookings","booking_details","booking_food_items","payments","tickets","seat_status","outbox_events","inbox_events","message_replay_audits")
+TARGET_TABLES = tuple(name for name in TABLES if name != "booking_details")
+TICKET_FACT_COLUMNS = ("booking_id","seat_id","price","ticket_code","status","issued_at","used_at")
 
 
 def canonical(value):
@@ -33,17 +35,55 @@ def canonical(value):
     raise TypeError(type(value).__name__)
 
 
+def _source_tickets(connection, tables):
+    if "booking_details" not in tables:
+        table = tables["tickets"]
+        cols = [table.c[c] for c in ("id", *TICKET_FACT_COLUMNS)]
+        rows = connection.execute(select(*cols).order_by(table.c.booking_id, table.c.seat_id)).mappings().all()
+        return [dict(r) for r in rows]
+    details, bookings, tickets = tables["booking_details"], tables["bookings"], tables["tickets"]
+    query = (
+        select(
+            tickets.c.id.label("id"),
+            details.c.booking_id.label("booking_id"),
+            details.c.seat_id.label("seat_id"),
+            details.c.price.label("price"),
+            tickets.c.ticket_code.label("ticket_code"),
+            tickets.c.status.label("ticket_status"),
+            bookings.c.booking_status.label("booking_status"),
+            tickets.c.issued_at.label("issued_at"),
+            tickets.c.used_at.label("used_at"),
+        )
+        .select_from(details.join(bookings, bookings.c.id == details.c.booking_id).outerjoin(tickets, tickets.c.booking_detail_id == details.c.id))
+        .order_by(details.c.booking_id, details.c.seat_id)
+    )
+    merged = []
+    for row in connection.execute(query).mappings():
+        status = row["ticket_status"] if row["id"] is not None else ("PENDING" if row["booking_status"] == "PENDING" else "CANCELLED")
+        merged.append(dict(
+            id=row["id"], booking_id=row["booking_id"], seat_id=row["seat_id"], price=row["price"],
+            ticket_code=row["ticket_code"], status=status, issued_at=row["issued_at"], used_at=row["used_at"],
+        ))
+    return merged
+
+
 def snapshot(connection, tables, columns):
     summary = {}
-    for name in TABLES:
-        table = tables[name]
+    for name in TARGET_TABLES:
         digest, count = hashlib.sha256(), 0
-        rows = connection.execution_options(stream_results=True).execute(select(*(table.c[c] for c in columns[name])).order_by(*table.primary_key.columns)).mappings()
-        for row in rows:
-            digest.update(json.dumps(dict(row), sort_keys=True, ensure_ascii=False, default=canonical, separators=(",", ":")).encode() + b"\n")
-            count += 1
-        rows.close()
-        connection.execution_options(stream_results=False)
+        if name == "tickets":
+            for row in _source_tickets(connection, tables):
+                fact = {c: row[c] for c in TICKET_FACT_COLUMNS}
+                digest.update(json.dumps(fact, sort_keys=True, ensure_ascii=False, default=canonical, separators=(",", ":")).encode() + b"\n")
+                count += 1
+        else:
+            table = tables[name]
+            rows = connection.execution_options(stream_results=True).execute(select(*(table.c[c] for c in columns[name])).order_by(*table.primary_key.columns)).mappings()
+            for row in rows:
+                digest.update(json.dumps(dict(row), sort_keys=True, ensure_ascii=False, default=canonical, separators=(",", ":")).encode() + b"\n")
+                count += 1
+            rows.close()
+            connection.execution_options(stream_results=False)
         summary[name] = {"rows": count, "sha256": digest.hexdigest()}
     return summary
 
@@ -55,21 +95,21 @@ def sequence_value(connection, name):
 
 
 def reseed(source, destination):
-    for name in ("bookings","booking_details","booking_food_items","payments","tickets","seat_status"):
-        max_id = source.execute(select(func.max(TABLE_MAP[name].c.id))).scalar_one() or 0
-        maximum = max(max_id, sequence_value(source, name), sequence_value(destination, name))
+    for name in ("bookings","booking_food_items","payments","tickets","seat_status"):
+        src_max = source.execute(select(func.max(TABLE_MAP[name].c.id))).scalar_one() or 0
+        dst_max = destination.execute(select(func.max(TABLE_MAP[name].c.id))).scalar_one() or 0
+        maximum = max(src_max, dst_max, sequence_value(source, name), sequence_value(destination, name))
         destination.execute(text("SELECT setval(pg_get_serial_sequence(:name, 'id'), :value, :called)"), {"name": name, "value": max(maximum, 1), "called": maximum > 0})
 
 
 def bootstrap(db):
     from uuid import NAMESPACE_URL,uuid5
-    from datetime import timedelta
-    from .models import Booking,BookingDetail,SeatStatus,Reservation,Checkout,SalesConfiguration
+    from .models import Booking,Ticket,SeatStatus,Reservation,Checkout,SalesConfiguration
     from .checkout import create_checkout,deadline
     from sqlmodel import select
     for booking in db.exec(select(Booking).order_by(Booking.id)):
         if not db.get(SalesConfiguration,(booking.showtime_id,booking.sales_version)): raise ValueError("Missing sales history")
-        details=list(db.exec(select(BookingDetail).where(BookingDetail.booking_id==booking.id).order_by(BookingDetail.seat_id)))
+        details=list(db.exec(select(Ticket).where(Ticket.booking_id==booking.id).order_by(Ticket.seat_id)))
         rid=str(uuid5(NAMESPACE_URL,"cinema:legacy-booking:"+str(booking.id)))
         status="CONFIRMED" if booking.booking_status=="CONFIRMED" else "EXPIRED" if booking.booking_status=="EXPIRED" else "RELEASED" if booking.booking_status=="CANCELLED" else "CHECKOUT"
         db.add(Reservation(id=rid,user_id=booking.user_id,showtime_id=booking.showtime_id,sales_version=booking.sales_version,seat_ids=[d.seat_id for d in details],status=status,expires_at=deadline(booking),created_at=booking.booking_date))
@@ -87,10 +127,12 @@ def bootstrap(db):
 def transfer(source,target,*,apply=False,frozen=False):
     if apply and not frozen: raise ValueError("Freeze Booking source and target writers before copy")
     if source.url==target.url: raise ValueError("Separate databases required")
-    reflected={name:Table(name,MetaData(),autoload_with=source) for name in TABLES}
+    source_tables = TABLES if inspect(source).has_table("booking_details") else TARGET_TABLES
+    reflected={name:Table(name,MetaData(),autoload_with=source) for name in source_tables}
     columns = {
-        name: [c for c in table.c.keys() if c in TABLE_MAP[name].c]
-        for name, table in reflected.items()
+        name: [c for c in reflected[name].c.keys() if c in TABLE_MAP[name].c]
+        for name in TARGET_TABLES
+        if name != "tickets"
     }
     with source.connect().execution_options(isolation_level="REPEATABLE READ") as src,src.begin():
         src.execute(text("SET TRANSACTION READ ONLY"))
@@ -113,8 +155,18 @@ def transfer(source,target,*,apply=False,frozen=False):
             # Dedicated frozen migration profile only. Disable user triggers inside
             # this single locked transaction for historical BOOKED rows; re-enable
             # before commit after all old columns, ownership and snapshots verify.
-            for name in TABLES: dst.execute(text(f'ALTER TABLE {name} DISABLE TRIGGER USER'))
-            for name in TABLES:
+            for name in TARGET_TABLES: dst.execute(text(f'ALTER TABLE {name} DISABLE TRIGGER USER'))
+            for name in TARGET_TABLES:
+                if name == "tickets":
+                    ticket_rows = _source_tickets(src, reflected)
+                    next_id = max((r["id"] for r in ticket_rows if r["id"] is not None), default=0)
+                    for row in ticket_rows:
+                        if row["id"] is None:
+                            next_id += 1
+                            row["id"] = next_id
+                    if ticket_rows:
+                        dst.execute(TABLE_MAP["tickets"].insert(), ticket_rows)
+                    continue
                 rows=src.execution_options(stream_results=True).execute(select(*(reflected[name].c[c] for c in columns[name])).order_by(*reflected[name].primary_key.columns)).mappings()
                 while batch:=rows.fetchmany(500): dst.execute(TABLE_MAP[name].insert(),[dict(r) for r in batch])
                 rows.close(); src.execution_options(stream_results=False)
@@ -123,7 +175,7 @@ def transfer(source,target,*,apply=False,frozen=False):
             with Session(bind=dst,join_transaction_mode="create_savepoint") as db:
                 bootstrap(db); db.commit()
             if snapshot(dst,TABLE_MAP,columns)!=before: raise ValueError("Bootstrap changed original financial/history facts")
-            for name in TABLES: dst.execute(text(f'ALTER TABLE {name} ENABLE TRIGGER USER'))
+            for name in TARGET_TABLES: dst.execute(text(f'ALTER TABLE {name} ENABLE TRIGGER USER'))
             seed_missing_keys(dst)
             reseed(src,dst)
     return dict(verified=True,copied=True,tables=before)

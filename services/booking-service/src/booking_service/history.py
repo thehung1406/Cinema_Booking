@@ -1,7 +1,7 @@
 """Booking-owned immutable publication facts; no Cinema ORM/API joins."""
 from fastapi import HTTPException
 from sqlmodel import select
-from .models import BookingDetail
+from .models import Ticket
 from .models.sales import SalesConfiguration
 from .food import FoodService
 
@@ -11,7 +11,7 @@ def booking_detail(db, booking, *, config=None, details=None, foods=None):
     if config is None: raise HTTPException(503, "Thiếu snapshot lịch sử bán vé")
     snapshot = config.snapshot
     seats = {seat["id"]: seat for seat in snapshot["seats"]}
-    if details is None: details = db.exec(select(BookingDetail).where(BookingDetail.booking_id == booking.id).order_by(BookingDetail.id)).all()
+    if details is None: details = db.exec(select(Ticket).where(Ticket.booking_id == booking.id).order_by(Ticket.id)).all()
     lines = []
     for row in details:
         seat = seats.get(row.seat_id)
@@ -34,6 +34,6 @@ def booking_list(db, bookings):
     configs={(c.showtime_id,c.sales_version):c for c in db.scalars(select(SalesConfiguration).where(tuple_(SalesConfiguration.showtime_id,SalesConfiguration.sales_version).in_(keys)))}
     ids=[b.id for b in bookings]
     details={i:[] for i in ids}
-    for d in db.exec(select(BookingDetail).where(BookingDetail.booking_id.in_(ids)).order_by(BookingDetail.id)): details[d.booking_id].append(d)
+    for d in db.exec(select(Ticket).where(Ticket.booking_id.in_(ids)).order_by(Ticket.id)): details[d.booking_id].append(d)
     foods=FoodService.for_bookings(db,ids)
     return [booking_detail(db,b,config=configs.get((b.showtime_id,b.sales_version)),details=details[b.id],foods=foods.get(b.id,[])) for b in bookings]

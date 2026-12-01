@@ -46,7 +46,7 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
             with Session(booking_store) as db: assert not list(db.scalars(select(Booking)))
             with source.begin() as conn: conn.execute(text("UPDATE seat_status SET status='BOOKED' WHERE seat_id=1"))
         result=transfer(source,booking_store,apply=True,frozen=True)
-        assert result['verified'] and result['copied'] and len(result['tables'])==11
+        assert result['verified'] and result['copied'] and len(result['tables'])==10
         assert transfer(source,booking_store)['verified']
         assert not transfer(source,booking_store,apply=True,frozen=True)['copied']
         with booking_store.connect() as conn:
@@ -59,6 +59,8 @@ def test_actual_source_copy_preserves_history_checkout_deadline_and_message_iden
             assert db.get(Reservation,booking.reservation_id).status=='CONFIRMED'
             assert checkout.amount==Decimal('75000.00') and db.get(Payment,61).checkout_version==1
             assert db.get(Ticket,71).ticket_code=='copy-ticket'
+            expired_ticket=db.scalars(select(Ticket).where(Ticket.booking_id==42)).one()
+            assert (expired_ticket.seat_id,expired_ticket.price,expired_ticket.status,expired_ticket.ticket_code)==(2,Decimal('75000.00'),'CANCELLED',None)
             assert db.get(OutboxRecord,str(envelope.event_id)).payload==envelope.model_dump(mode='json')
         with pytest.raises(DBAPIError):
             with booking_store.begin() as conn: conn.execute(text('UPDATE checkout_snapshots SET amount=1'))

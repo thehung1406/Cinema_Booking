@@ -1,9 +1,9 @@
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
-from sqlalchemy import (Column, DateTime, ForeignKey, ForeignKeyConstraint, Integer, JSON, Numeric,
-    String, UniqueConstraint, CheckConstraint, Index, text)
+from sqlalchemy import (DateTime, ForeignKey, ForeignKeyConstraint, Integer, JSON, Numeric,
+    String, UniqueConstraint, CheckConstraint, Index, func, text)
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 def utcnow(): return datetime.now(timezone.utc)
@@ -26,6 +26,14 @@ class Theater(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class RoomType(Base):
+    __tablename__ = "room_types"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(50))
+    __table_args__ = (Index("uq_room_types_code_lower", func.lower(code), unique=True),)
+
+
 class CinemaRoom(Base):
     __tablename__ = "cinema_rooms"
     __table_args__ = (CheckConstraint("capacity BETWEEN 1 AND 2000", name="ck_room_capacity"),
@@ -34,10 +42,17 @@ class CinemaRoom(Base):
     theater_id: Mapped[int] = mapped_column(ForeignKey("theaters.id", ondelete="RESTRICT"), index=True)
     name: Mapped[str] = mapped_column(String(50))
     capacity: Mapped[int]
-    room_type: Mapped[str | None] = mapped_column(String(50))
+    room_type_id: Mapped[int] = mapped_column(
+        ForeignKey("room_types.id", name="cinema_rooms_room_type_id_fkey", ondelete="RESTRICT"), index=True,
+    )
+    room_type_item: Mapped[RoomType] = relationship()
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     operation_id: Mapped[str | None] = mapped_column(String(36))
+
+    @property
+    def room_type(self) -> str:
+        return self.room_type_item.code
 
 
 class SeatType(Base):

@@ -1,7 +1,7 @@
 from alembic import op
 
-revision = "cinema_006"
-down_revision = "cinema_005"
+revision = "cinema_007"
+down_revision = "cinema_006"
 branch_labels = None
 depends_on = None
 

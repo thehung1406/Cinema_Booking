@@ -55,7 +55,13 @@ def provision(client):
     rooms = request('GET','/admin/rooms',params={'theater_id':theater['id'],'limit':200})['items']
     room = next((row for row in rooms if row['name'] == room_name), None)
     if room is None:
-        room = request('POST','/admin/rooms',json={'theater_id':theater['id'],'name':room_name,'capacity':12,'room_type':'2D','status':'ACTIVE'})
+        room_type = next((row for row in refs.get('room_types', []) if row['code'].casefold() == '2d'), None)
+        if room_type is None:
+            raise RuntimeError('Existing Cinema catalog needs the 2D room type before creating this demo')
+        room = request('POST','/admin/rooms',json={
+            'theater_id':theater['id'],'name':room_name,'capacity':12,
+            'room_type_id':room_type['id'],'status':'ACTIVE',
+        })
     prices = request('GET','/admin/prices',params={'room_id':room['id'],'limit':200})['items']
     standard = next((row for row in prices if row['name'] == 'Standard'), None)
     if standard is None:

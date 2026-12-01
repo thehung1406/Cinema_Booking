@@ -47,7 +47,8 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
         }
         receipt = db.get(PaymentReceipt, payment_id)
         assert receipt.outcome == "REJECTED" and receipt.result == result.data
-        assert db.scalar(select(Ticket.id)) is None
+        cancelled_tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
+        assert len(cancelled_tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in cancelled_tickets)
         booking_events = select(OutboxRecord.event_type).where(
             OutboxRecord.aggregate_id == f"booking:{booking_id}"
         )
@@ -91,4 +92,4 @@ def test_staff_cannot_cancel_paid_booking(pair):
         assert (booking.booking_status, booking.payment_status) == ("CONFIRMED", "PAID")
         assert db.get(Reservation, booking.reservation_id).status == "CONFIRMED"
         assert {seat.status for seat in db.scalars(select(SeatStatus))} == {"BOOKED"}
-        assert len(list(db.scalars(select(Ticket)))) == 2
+        assert len(list(db.scalars(select(Ticket).where(Ticket.status == "ISSUED")))) == 2

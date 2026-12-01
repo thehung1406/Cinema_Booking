@@ -1,11 +1,13 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
 from sqlalchemy import select, func, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from .models import Theater, CinemaRoom, SeatType, Seat, Showtime, Publication, Operation, utcnow
+from .models import Theater, CinemaRoom, RoomType, SeatType, Seat, Showtime, Publication, Operation, utcnow
 from .contracts import SalesSnapshot, normalize_snapshot
 from .schemas import RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
 from .clients import RemoteFailure
@@ -25,8 +27,10 @@ def data(row):
     hidden = {"operation_id", "control_epoch"} if isinstance(row,(CinemaRoom,Seat,Showtime)) else set()
     if isinstance(row,(Seat,Showtime)): hidden.add("deleted_at")
     if isinstance(row, Showtime): hidden.add("catalog_film_snapshot")
-    return jsonable_encoder({c.name:getattr(row,c.name) for c in row.__table__.columns if c.name not in hidden},
-                            custom_encoder={__import__('decimal').Decimal:str})
+    values = {c.name: getattr(row, c.name) for c in row.__table__.columns if c.name not in hidden}
+    if isinstance(row, CinemaRoom):
+        values["room_type"] = row.room_type
+    return jsonable_encoder(values, custom_encoder={Decimal: str})
 
 
 def get(db, model, item_id, *, lock=False):
@@ -35,6 +39,39 @@ def get(db, model, item_id, *, lock=False):
     item = db.scalar(query)
     if item is None or getattr(item,"deleted_at",None): raise HTTPException(404,"Không tìm thấy dữ liệu")
     return item
+
+
+def save_room_type(db, item):
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        if constraint == "uq_room_types_code_lower":
+            raise HTTPException(409, "Mã loại phòng đã tồn tại") from exc
+        raise
+
+
+def delete_room_type(db, room_type_id):
+    # Submission and application take this lock before adding a new reference.
+    item = get(db, RoomType, room_type_id, lock=True)
+    if db.scalar(
+        select(CinemaRoom.id).where(CinemaRoom.room_type_id == room_type_id).limit(1)
+    ) is not None:
+        raise HTTPException(409, "Loại phòng còn được sử dụng")
+    if db.scalar(
+        select(Operation.id)
+        .where(
+            Operation.kind == "ROOM_UPDATE",
+            Operation.status.in_(RUNNABLE_STATUSES),
+            Operation.phase.in_(("CLOSING", "DRAINING", "APPLYING")),
+            Operation.payload["room_type_id"].as_string() == str(room_type_id),
+        )
+        .limit(1)
+    ) is not None:
+        raise HTTPException(409, "Loại phòng đang được sử dụng trong tác vụ chưa áp dụng")
+    db.delete(item)
 
 
 def room_shows(db, room_id):
@@ -73,7 +110,12 @@ def validate_local(db, kind, body, room_id, target_id):
         if db.scalar(select(Seat.id).where(Seat.room_id==room_id,Seat.seat_name==item.seat_name,Seat.deleted_at.is_(None),Seat.id!=(target_id or 0))):
             raise HTTPException(409,"Vị trí ghế đã tồn tại")
     elif kind=="ROOM_UPDATE":
-        item=RoomWrite.model_validate(body); get(db,Theater,item.theater_id)
+        try:
+            item = RoomWrite.model_validate(body)
+        except ValidationError as exc:
+            raise HTTPException(422, "Dữ liệu phòng chiếu không hợp lệ") from exc
+        get(db, Theater, item.theater_id)
+        room_type = get(db, RoomType, item.room_type_id, lock=True)
         count=db.scalar(select(func.count()).select_from(Seat).where(Seat.room_id==room_id,Seat.deleted_at.is_(None)))
         if item.capacity<count: raise HTTPException(409,"Sức chứa không được nhỏ hơn số ghế hiện có")
         if item.theater_id!=room.theater_id and room_shows(db,room_id): raise HTTPException(409,"Phòng đã có lịch; không thể chuyển rạp")
@@ -82,6 +124,7 @@ def validate_local(db, kind, body, room_id, target_id):
         now=datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).replace(tzinfo=None)
         if item.status!="ACTIVE" and any(s.status=="ACTIVE" and datetime.combine(s.show_date,s.end_time)>now for s in room_shows(db,room_id)):
             raise HTTPException(409,"Phòng có lịch chưa kết thúc; cần xử lý lịch trước bảo trì")
+        return room_type
     elif kind=="ROOM_DELETE":
         if room_shows(db,room_id): raise HTTPException(409,"Phòng đã có lịch chiếu")
     elif kind.startswith("PRICE"):
@@ -333,7 +376,7 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                                     raise HTTPException(409,"Ghế đã có đơn/vé; không thể sửa hoặc xóa")
                         start_phase(op, "APPLYING"); db.commit()
                     if op.phase=="APPLYING":
-                        validate_local(db,op.kind,op.payload,op.room_id,op.target_id)
+                        room_type = validate_local(db,op.kind,op.payload,op.room_id,op.target_id)
                         if op.kind in {"SHOW_CREATE","SHOW_UPDATE"}:
                             item = ShowtimeWrite.model_validate(op.payload)
                             try:
@@ -355,7 +398,7 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                             if film is None:
                                 raise HTTPException(409, "Phim không tồn tại hoặc đã ngừng hoạt động")
                             progress["film_snapshot"] = _build_film_snapshot(film, item)
-                        result=apply_mutation(db,op,progress)
+                        result=apply_mutation(db,op,progress,room_type=room_type)
                         op.result=jsonable_encoder(result); op.progress=dict(progress)
                         start_phase(op, "PUBLISHING")
                         shows=[s for s in room_shows(db,op.room_id)] if op.kind not in {"SHOW_CREATE","SHOW_UPDATE","SHOW_DELETE","OPEN","PUBLISH"} else [db.get(Showtime,op.target_id)]
@@ -415,7 +458,7 @@ def finish(db,op,result):
     db.commit()
 
 
-def apply_mutation(db,op,progress):
+def apply_mutation(db,op,progress,*,room_type):
     kind, body, target=op.kind,op.payload,op.target_id
     if kind in {"SHOW_CREATE","SHOW_UPDATE"}:
         item=get(db,Showtime,target) if target else Showtime()
@@ -441,7 +484,10 @@ def apply_mutation(db,op,progress):
         db.add(item); db.flush(); op.target_id=item.id
     elif kind=="ROOM_UPDATE":
         item=get(db,CinemaRoom,op.room_id)
-        for key,value in RoomWrite.model_validate(body).model_dump().items(): setattr(item,key,value)
+        for key, value in RoomWrite.model_validate(body).model_dump(exclude={"room_type_id"}).items():
+            setattr(item, key, value)
+        item.room_type_item = room_type
+        db.flush()
     elif kind=="ROOM_DELETE":
         item=get(db,CinemaRoom,op.room_id); item.deleted_at=utcnow()
     else: item=get(db,Showtime,target)

@@ -1451,10 +1451,6 @@
             "type": "integer",
             "title": "Id"
           },
-          "booking_detail_id": {
-            "type": "integer",
-            "title": "Booking Detail Id"
-          },
           "ticket_code": {
             "type": "string",
             "title": "Ticket Code"
@@ -1484,7 +1480,6 @@
         "type": "object",
         "required": [
           "id",
-          "booking_detail_id",
           "ticket_code",
           "status",
           "issued_at",

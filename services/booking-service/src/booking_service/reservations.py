@@ -24,6 +24,8 @@ def expire_show(db,show_id):
         if booking and booking.booking_status=='PENDING':
             booking.booking_status='EXPIRED'
             if booking.payment_status=='PENDING': booking.payment_status='FAILED'
+            from .tickets import TicketService
+            TicketService.cancel_pending(db,booking.id)
             from .events import checkout_event
             checkout_event(db,booking,"BookingExpired.v1")
         reservation.status='EXPIRED'; count+=1

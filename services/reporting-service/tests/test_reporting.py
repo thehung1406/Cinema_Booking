@@ -331,29 +331,83 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
 
 
 @pytest.mark.parametrize("booking_store", ["booking_004"], indirect=True)
-def test_booking_title_migration_revises_existing_facts(pair, reporting_store):
-    checkout_id = new_order(pair, ids=(1,))
-    capture(pair, checkout_id)
-    deliver(pair)
-    historical_id = new_order(pair, ids=(2,))
-    with pair.book.begin() as conn:
-        conn.execute(text("ALTER TABLE bookings DISABLE TRIGGER booking_checkout"))
-        conn.execute(
-            text(
-                "UPDATE bookings SET catalog_film_snapshot=CAST(:film AS json) WHERE id=:id"
-            ),
-            [
-                {
-                    "id": checkout_id,
-                    "film": '{"title":"At checkout","image":"private-test-value"}',
-                },
-                {"id": historical_id, "film": "{}"},
-            ],
-        )
-        conn.execute(text("ALTER TABLE bookings ENABLE TRIGGER booking_checkout"))
+def test_booking_title_migration_revises_existing_facts(booking_store, reporting_store):
+    checkout_id, historical_id = 1, 2
+    stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
+    future = datetime.now(timezone.utc) + timedelta(minutes=10)
+    snapshot_payload = {
+        "film": {"id": 2000001, "title": "Only in Catalog"},
+        "room": {"id": 2000003, "status": "ACTIVE"},
+        "seats": [
+            {"id": 1, "price": "75000.00", "status": "ACTIVE"},
+            {"id": 2, "price": "75000.00", "status": "ACTIVE"},
+        ],
+    }
+    with booking_store.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO booking_sales_configurations(
+                showtime_id, sales_version, digest, film_id, room_id, theater_id,
+                show_date, start_time, end_time, status, snapshot, imported_at
+            ) VALUES (
+                1, 1, :digest, 2000001, 2000003, 2000004,
+                CURRENT_DATE + 5, TIME '18:00', TIME '20:00', 'ACTIVE',
+                CAST(:snapshot AS jsonb), :stamp
+            )
+        """), {"digest": "a" * 64, "snapshot": json.dumps(snapshot_payload), "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
+            VALUES (1, 1, 3, 'OPEN', true)
+        """))
+        for tbl in (
+            "reservations", "bookings", "booking_details", "tickets",
+            "seat_status", "booking_payment_receipts",
+        ):
+            conn.execute(text(f"ALTER TABLE {tbl} DISABLE TRIGGER USER"))
+        conn.execute(text("""
+            INSERT INTO reservations(id,user_id,showtime_id,sales_version,seat_ids,status,expires_at,created_at) VALUES
+              ('res-title-1',1,1,1,'[1]','CONFIRMED',:future,:stamp),
+              ('res-title-2',2,1,1,'[2]','CHECKOUT',:future,:stamp)
+        """), {"future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO bookings(id,user_id,showtime_id,sales_version,catalog_film_snapshot,booking_date,
+                total_amount,payment_method,payment_status,booking_status,created_at,expires_at,
+                reservation_id,booking_version,currency) VALUES
+              (:c_id,1,1,1,'{"title":"At checkout","image":"private-test-value"}',:stamp,75000.00,'VNPAY','PAID','CONFIRMED',:stamp,:future,'res-title-1',1,'VND'),
+              (:h_id,2,1,1,'{}',:stamp,75000.00,'VNPAY','PENDING','PENDING',:stamp,:future,'res-title-2',1,'VND')
+        """), {"c_id": checkout_id, "h_id": historical_id, "future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO seat_status(seat_id,showtime_id,status,version,hold_by_user_id,hold_expired_at,
+                created_at,updated_at,sales_version,reservation_id) VALUES
+              (1,1,'BOOKED',2,NULL,NULL,:stamp,:stamp,1,'res-title-1'),
+              (2,1,'HOLD',1,2,:future,:stamp,:stamp,1,'res-title-2')
+        """), {"future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO booking_details(id,booking_id,seat_id,price) VALUES
+              (11,:c_id,1,75000.00),
+              (12,:h_id,2,75000.00)
+        """), {"c_id": checkout_id, "h_id": historical_id})
+        conn.execute(text("""
+            INSERT INTO tickets(id,booking_detail_id,ticket_code,status,issued_at,used_at) VALUES
+              (101,11,'title-mig-ticket-1','ISSUED',:stamp,NULL)
+        """), {"stamp": stamp})
+        conn.execute(text("SELECT setval(pg_get_serial_sequence('tickets','id'), 101, true)"))
+        conn.execute(text("""
+            INSERT INTO booking_payment_receipts(payment_id,booking_id,booking_version,amount,outcome,reason,result,created_at) VALUES
+              (1,:c_id,1,75000.00,'CONFIRMED','TICKETS_ISSUED','{}',:stamp)
+        """), {"c_id": checkout_id, "stamp": stamp})
+        for tbl in (
+            "reservations", "bookings", "booking_details", "tickets",
+            "seat_status", "booking_payment_receipts",
+        ):
+            conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
+        conn.execute(text("""
+            INSERT INTO report_dirty(kind, key)
+            SELECT kind, key FROM reporting_export
+            ON CONFLICT DO NOTHING
+        """))
 
     def streamed_facts():
-        with Session(pair.book) as db:
+        with Session(booking_store) as db:
             return [
                 EventEnvelope.model_validate(payload)
                 for payload in db.scalars(
@@ -364,7 +418,7 @@ def test_booking_title_migration_revises_existing_facts(pair, reporting_store):
             ]
 
     # Persist the pre-upgrade export using the historical capture tables.
-    with Session(pair.book) as db, db.begin():
+    with Session(booking_store) as db, db.begin():
         generation = db.execute(
             text("SELECT generation FROM report_source_state WHERE id=1")
         ).scalar_one()
@@ -414,7 +468,7 @@ def test_booking_title_migration_revises_existing_facts(pair, reporting_store):
         Path(__file__).resolve().parents[2] / "booking-service" / "alembic.ini"
     )
     command.upgrade(Config(str(booking_ini)), "head")
-    updated = snapshot(pair.book, "booking")
+    updated = snapshot(booking_store, "booking")
     assert updated["generation"] == initial["generation"]
     assert updated["count"] == initial["count"]
     assert updated["sha256"] != initial["sha256"]

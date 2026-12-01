@@ -2,7 +2,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import Session, SQLModel, select
 from ..dependencies import get_session
-from ..models import Booking, BookingDetail, Ticket
+from ..models import Booking, Ticket
 from ..tickets import TicketService
 from ..dependencies import get_current_user, require_permission
 
@@ -11,7 +11,6 @@ router = APIRouter(prefix="/tickets", tags=["Tickets"])
 
 class TicketRead(SQLModel):
     id: int
-    booking_detail_id: int
     ticket_code: str
     status: str
     issued_at: datetime
@@ -25,8 +24,10 @@ def booking_tickets(booking_id: int, db: Session = Depends(get_session), user=De
         raise HTTPException(404, "Booking không tồn tại")
     if booking.user_id != user.id:
         raise HTTPException(403, "Bạn không có quyền xem vé này")
-    return db.exec(select(Ticket).join(BookingDetail)
-                   .where(BookingDetail.booking_id == booking_id).order_by(Ticket.id)).all()
+    return db.exec(select(Ticket).where(
+        Ticket.booking_id == booking_id,
+        Ticket.status.in_(["ISSUED", "USED"]),
+    ).order_by(Ticket.id)).all()
 
 
 @router.post("/{ticket_code}/check-in", response_model=TicketRead)
