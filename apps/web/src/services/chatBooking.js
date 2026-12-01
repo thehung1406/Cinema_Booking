@@ -35,7 +35,7 @@ export function seatIdsForCommand(names, seats) {
   });
 }
 
-export function checkoutPayload(showtimeId, reservationId, seats, items, quantities) {
+export function checkoutPayload(showtimeId, seats, items, quantities) {
   const cents = price => {
     if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(String(price))) throw new Error('Chưa xác minh được giá. Hãy tải lại dữ liệu.');
     return Math.round(Number(price) * 100);
@@ -51,7 +51,7 @@ export function checkoutPayload(showtimeId, reservationId, seats, items, quantit
     return { food_item_id: item.id, quantity: quantities[item.id] };
   });
   return {
-    showtime_id: showtimeId, reservation_id: reservationId, seats: seatLines,
+    showtime_id: showtimeId, seats: seatLines,
     food_items: food, total_amount: (total / 100).toFixed(2),
   };
 }

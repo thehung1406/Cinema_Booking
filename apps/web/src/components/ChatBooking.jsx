@@ -7,11 +7,11 @@ import { checkoutPayload, seatIdsForCommand } from '../services/chatBooking';
 import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
 
 const errorText = (error, fallback) => typeof error.response?.data?.detail === 'string' ? error.response.data.detail : fallback;
-const orderScope = (userId, showtimeId, reservationId) => `ai:${attemptScope(userId, showtimeId, reservationId, [])}`;
+const orderScope = (userId, showtimeId, seatIds, holdExpiredAt = '') => `ai:${attemptScope(userId, showtimeId, seatIds, holdExpiredAt)}`;
 const formatAmount = value => formatCurrency(value, 2);
 const isHeldByCustomer = seat => seat.status === 'HOLD' && seat.is_held_by_me;
 
-export default function ChatBooking({ draft, userId, consumeCommand, pendingSeatHolds, onReservation, onDiscard }) {
+export default function ChatBooking({ draft, userId, consumeCommand, pendingSeatHolds, onSeatIds, onDiscard }) {
   const navigate = useNavigate();
   const { showtimeId } = draft;
   const holdScope = `${userId}:${showtimeId}`;
@@ -21,7 +21,12 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
   const [items, setItems] = useState(null);
   const [quantities, setQuantities] = useState({});
   const [choosingFood, setChoosingFood] = useState(false);
-  const [pending, setPending] = useState(() => draft.reservationId && readAttempt(sessionStorage, orderScope(userId, showtimeId, draft.reservationId)));
+  const [pending, setPending] = useState(() => {
+    if (!draft.seatIds?.length || !draft.holdExpiredAt) return null;
+    const scope = orderScope(userId, showtimeId, draft.seatIds, draft.holdExpiredAt);
+    const item = readAttempt(sessionStorage, scope);
+    return item ? { ...item, scope } : null;
+  });
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [menuError, setMenuError] = useState(false);
@@ -33,10 +38,10 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
   const operation = useRef(false);
   const mounted = useRef(false);
   const held = (seats || []).filter(isHeldByCustomer);
-  const reservation = held[0]?.reservation_id;
-  const seconds = held.length ? Math.max(0, Math.ceil((Math.min(...held.map(seat => Date.parse(seat.hold_expired_at))) - now) / 1000)) : 0;
+  const hasHeld = held.length > 0;
+  const seconds = hasHeld ? Math.max(0, Math.ceil((Math.min(...held.map(seat => Date.parse(seat.hold_expired_at))) - now) / 1000)) : 0;
 
-  const hasActiveHold = Boolean(reservation) && seconds > 0;
+  const hasActiveHold = hasHeld && seconds > 0;
 
   useEffect(() => {
     mounted.current = true;
@@ -87,13 +92,13 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       setMenuError(false);
     }).catch(() => { if (!controller.signal.aborted) setMenuError(true); });
     return () => controller.abort();
-  }, [choosingFood, hasActiveHold, reservation, pending, revision]);
+  }, [choosingFood, hasActiveHold, hasHeld, pending, revision]);
 
   useEffect(() => {
-    if (!reservation) return;
+    if (!hasHeld) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [reservation]);
+  }, [hasHeld]);
 
   const refresh = useCallback(() => {
     setLoadError(false);
@@ -118,7 +123,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
   }, []);
 
   const hold = useCallback(async seatIds => {
-    if (reservation || pending || unconfirmedHold || !seatIds.length || pendingSeatHolds.has(holdScope) || !startOperation()) return;
+    if (hasHeld || pending || unconfirmedHold || !seatIds.length || pendingSeatHolds.has(holdScope) || !startOperation()) return;
     setChoosingFood(false);
     setQuantities({});
     try {
@@ -126,7 +131,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       pendingSeatHolds.set(holdScope, request);
       const { data } = await request;
       if (!mounted.current) return;
-      onReservation(data[0].reservation_id);
+      onSeatIds(data.map(seat => seat.seat_id), data[0]?.hold_expired_at || null);
       refresh();
     } catch (exception) {
       if (!mounted.current) return;
@@ -136,12 +141,12 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       pendingSeatHolds.delete(holdScope);
       finishOperation();
     }
-  }, [reservation, pending, unconfirmedHold, startOperation, showtimeId, onReservation, refresh, finishOperation, pendingSeatHolds, holdScope, reportHoldFailure]);
+  }, [hasHeld, pending, unconfirmedHold, startOperation, showtimeId, onSeatIds, refresh, finishOperation, pendingSeatHolds, holdScope, reportHoldFailure]);
 
   useEffect(() => {
     if (!draft.command || !seats || busy || !consumeCommand(draft.command)) return;
     if (unconfirmedHold) return;
-    if (reservation || pending) {
+    if (hasHeld || pending) {
       setError('Hãy chọn Đổi ghế hoặc cập nhật ghế trước khi nhập nhóm ghế mới.');
       return;
     }
@@ -150,18 +155,19 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     } catch (exception) {
       setError(exception.message);
     }
-  }, [draft.command, seats, busy, consumeCommand, reservation, pending, unconfirmedHold, hold]);
+  }, [draft.command, seats, busy, consumeCommand, hasHeld, pending, unconfirmedHold, hold]);
 
   async function release(discard = false) {
-    if (!reservation || pending || !startOperation()) return;
+    if (!hasHeld || pending || !startOperation()) return;
     try {
       await api.post('/ai/booking/release', {
-        showtime_id: showtimeId, reservation_id: reservation, seat_ids: held.map(seat => seat.seat_id),
+        showtime_id: showtimeId, seat_ids: held.map(seat => seat.seat_id),
+        ...(held[0]?.hold_expired_at ? { hold_expired_at: held[0].hold_expired_at } : {}),
       }, { timeout: 9000 });
       if (!mounted.current) return;
       if (discard) onDiscard();
       else {
-        onReservation(null);
+        onSeatIds([], null);
         setQuantities({});
         setChoosingFood(false);
         refresh();
@@ -175,19 +181,21 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
 
   let preview = null;
   if (hasActiveHold && (!choosingFood || items)) {
-    try { preview = checkoutPayload(showtimeId, reservation, held, choosingFood ? items : [], quantities); }
+    try { preview = checkoutPayload(showtimeId, held, choosingFood ? items : [], quantities); }
     catch { /* A missing or invalid price keeps checkout unavailable. */ }
   }
 
   async function checkout() {
     if ((!pending && !preview) || !startOperation()) return;
     setCheckoutConflict(false);
-    const scope = orderScope(userId, showtimeId, pending?.payload.reservation_id || reservation);
+    const seatIds = pending?.payload?.seats?.map(seat => seat.seat_id) || held.map(seat => seat.seat_id);
+    const holdExpiredAt = held[0]?.hold_expired_at || draft.holdExpiredAt || '';
+    const scope = pending?.scope || orderScope(userId, showtimeId, seatIds, holdExpiredAt);
     let attempt = pending;
     try {
       if (!attempt) {
-        onReservation(reservation);
-        attempt = saveAttempt(sessionStorage, scope, preview, crypto.randomUUID());
+        onSeatIds(seatIds, holdExpiredAt || null);
+        attempt = { ...saveAttempt(sessionStorage, scope, preview, crypto.randomUUID()), scope };
       }
       setPending(attempt);
       const { data } = await api.post('/ai/booking/checkout', attempt.payload, {
@@ -228,7 +236,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
         refresh();
       }}>Cập nhật ghế</button>
       <button type="button" className="assistant-direct-link" onClick={onDiscard}>Đóng bước đặt vé</button>
-    </> : reservation ? <>
+    </> : hasHeld ? <>
       <p>Ghế đang giữ {held.map(seat => seat.seat_name).join(', ')} · Tiền vé {formatAmount(held.reduce((total, seat) => total + Number(seat.price), 0))}</p>
       {seconds > 0 ? <p>Còn {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} giữ ghế</p> : <p role="status">Ghế đã hết hạn. Hãy cập nhật để chọn lại.</p>}
       {hasActiveHold && choosingFood && <>

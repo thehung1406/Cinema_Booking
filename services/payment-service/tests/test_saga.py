@@ -55,8 +55,8 @@ def pair(ready,payment_store,monkeypatch):
 
 def new_order(pair,ids=(1,2),key=None):
     with Session(pair.book) as db:
-        rid=reservations.hold(db,1,list(ids),1)[0]['reservation_id']
-        return bookings.create(db,request(ids=ids,reservation=rid,total=75000*len(ids)),1,key or uuid4().hex)['bookingId']
+        reservations.hold(db,1,list(ids),1)
+        return bookings.create(db,request(ids=ids,total=75000*len(ids)),1,key or uuid4().hex)['bookingId']
 
 
 def start(pair,bid):
@@ -183,20 +183,20 @@ def test_two_paid_attempts_never_duplicate_tickets_and_failure_is_not_booking_fa
         assert len(list(db.scalars(select(PaymentReceipt))))==2
 
 
-def test_late_paid_cannot_take_seats_from_new_reservation(pair,monkeypatch):
+def test_late_paid_cannot_take_seats_from_new_hold(pair,monkeypatch):
     monkeypatch.setattr(booking_settings,'hold_seconds',1)
     bid=new_order(pair); url=start(pair,bid); time.sleep(1.1)
     from booking_service.worker import tick
     tick(pair.book)
-    with Session(pair.book) as db: rid=reservations.hold(db,1,[1,2],2)[0]['reservation_id']
+    with Session(pair.book) as db: new_exp=reservations.hold(db,1,[1,2],2)[0]['hold_expired_at']
     pair.pc.post('/payment/vnpay-return',json=signed(pair,url)); result=deliver(pair)
     assert result.data['reason']=='RESERVATION_EXPIRED'
     with Session(pair.book) as db:
         assert db.get(Booking,bid).payment_status=='PAID' and db.get(Booking,bid).booking_status=='EXPIRED'
         assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
-        assert all(s.reservation_id==rid and s.hold_by_user_id==2 and s.status=='HOLD' for s in db.scalars(select(SeatStatus)))
+        assert list(db.scalars(select(SeatStatus)))==[]
+        assert reservations.showtime_holds(1,[1,2])=={1:(2,1,new_exp),2:(2,1,new_exp)}
     with Session(pair.pay) as db: assert db.scalar(select(Case).where(Case.reason=='BOOKING_REJECTED'))
-
 
 def test_booking_transaction_rolls_back_tickets_inbox_and_outbox_then_recovers(pair,monkeypatch):
     bid=new_order(pair); capture(pair,bid); event=event_from(pair.pay,'PaymentCaptured.v1')
@@ -208,6 +208,7 @@ def test_booking_transaction_rolls_back_tickets_inbox_and_outbox_then_recovers(p
     with Session(pair.book) as db:
         assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED'])))) and not list(db.scalars(select(PaymentReceipt))) and not list(db.scalars(select(InboxRecord)))
         assert db.get(Booking,bid).booking_status=='PENDING'
+        assert reservations.count_live_holds(1,[1,2])==2
     monkeypatch.setattr(payment_saga,'booking_confirmed',original); deliver(pair,event)
 
 
@@ -592,3 +593,29 @@ def test_vnpay_url_uses_trusted_x_real_ip_and_falls_back_cleanly(pair):
     assert ip_for({'X-Real-IP':'::ffff:203.0.113.42'})=='203.0.113.42'
     assert ip_for({'X-Real-IP':'not-an-ip'})=='127.0.0.1'
     assert ip_for({})=='127.0.0.1'
+
+
+def test_v1_payment_contracts_accept_legacy_reservation_id():
+    from cinema_platform.payment_contracts import BookingResult, Captured
+
+    common = dict(
+        payment_id=1,
+        booking_id=2,
+        booking_version=1,
+        checkout_digest='a' * 64,
+        reservation_id=str(uuid4()),
+    )
+    captured = Captured.model_validate({
+        **common,
+        'amount': '75000.00',
+        'currency': 'VND',
+        'transaction_ref': 'legacy-txn',
+        'collected_at': now().isoformat(),
+    })
+    result = BookingResult.model_validate({
+        **common,
+        'outcome': 'CONFIRMED',
+        'reason': 'TICKETS_ISSUED',
+    })
+    assert 'reservation_id' not in captured.model_dump()
+    assert 'reservation_id' not in result.model_dump()

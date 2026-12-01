@@ -56,7 +56,7 @@ def seed(db):
         )
 
     put("catalog", "film", 1, dict(id=1, title="=Safe film", retired=False))
-    for version, seats in [(1, [1, 2, 3]), (2, [1, 2])]:
+    for version, seats, current in [(1, [1, 2, 3], False), (2, [1, 2], True)]:
         put(
             "booking",
             "config",
@@ -64,6 +64,7 @@ def seed(db):
             dict(
                 showtime_id=10,
                 sales_version=version,
+                is_current=current,
                 film_id=1,
                 theater_id=2,
                 show_date="2026-11-02",
@@ -71,7 +72,6 @@ def seed(db):
                 active_seat_ids=seats,
             ),
         )
-    put("booking", "gate", 10, dict(showtime_id=10, sales_version=2))
     put("booking", "booked_seats", 10, dict(showtime_id=10, seat_ids=[1, 3]))
     put(
         "booking",
@@ -479,11 +479,17 @@ def test_booking_title_migration_revises_existing_facts(booking_store, reporting
         for event in streamed_facts()
         if event.event_id not in prior_ids
     }
-    assert set(updates) == {
+    assert {
         f"booking:booking:{checkout_id}",
         f"booking:booking:{historical_id}",
-    }
+    } <= set(updates)
     with Session(reporting_store) as db, db.begin():
+        for extra_id, extra in updates.items():
+            if extra_id not in {
+                f"booking:booking:{checkout_id}",
+                f"booking:booking:{historical_id}",
+            }:
+                assert receive(db, extra)
         for booking_id, title in [
             (checkout_id, "At checkout"),
             (historical_id, "Only in Catalog"),
@@ -566,13 +572,13 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
                 ("review", "review", 1),
             ]
         }
-        # The first sale uses the matching historical config. Its current gate
+        # The first sale uses the matching historical config. Its current config
         # points to a different theater and contributes no seats to this report.
         put(
             "booking",
             "config",
             "10:2",
-            {**original["config"], "sales_version": 2, "theater_id": 9},
+            {**original["config"], "sales_version": 2, "is_current": True, "theater_id": 9},
             version=2,
         )
         for show, film, theater, day, status, deleted in [
@@ -587,6 +593,7 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
             payload = dict(
                 showtime_id=show,
                 sales_version=1,
+                is_current=True,
                 film_id=film,
                 theater_id=theater,
                 show_date=f"2026-11-{day:02d}",
@@ -600,7 +607,6 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
                 {} if deleted else payload,
                 deleted=deleted,
             )
-            put("booking", "gate", show, dict(showtime_id=show, sales_version=1))
             put("booking", "booked_seats", show, dict(showtime_id=show, seat_ids=[1]))
             put(
                 "booking",

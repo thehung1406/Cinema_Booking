@@ -64,11 +64,10 @@ def test_local_report_contention_and_broker_confirmation_baseline(
         "winners": 1,
         "conflicts": 15,
     }
+    holds_map = reservations.showtime_holds(1, [1, 2])
+    winner_id = next(iter(holds_map.values()))[0]
     with Session(pair.book) as db:
-        from booking_service.models import Reservation
-
-        r = db.scalar(select(Reservation).where(Reservation.status == "ACTIVE"))
-        reservations.release(db, 1, [1, 2], r.user_id, r.id)
+        reservations.release(db, 1, [1, 2], winner_id)
         template = sales.configuration(db, 1).snapshot
     operator = connect(os.environ["TEST_AMQP_OPERATOR_PUBLIC"])
     channel = operator.channel()
@@ -103,7 +102,7 @@ def test_local_report_contention_and_broker_confirmation_baseline(
                 sales.close(db, show, 1)
                 sales.install(db, cfg, cfg.digest(), 2)
                 sales.open_sales(db, show, 1, cfg.digest(), 3)
-                rid = reservations.hold(db, show, [1, 2], 1)[0]["reservation_id"]
+                reservations.hold(db, show, [1, 2], 1)
                 bid = bookings.create(
                     db,
                     BookingCreateRequest(
@@ -111,7 +110,6 @@ def test_local_report_contention_and_broker_confirmation_baseline(
                         showtimeId=show,
                         totalAmount="150000",
                         paymentMethod="Online",
-                        reservationId=rid,
                         seats=[dict(seat_id=i, price=75000) for i in [1, 2]],
                     ),
                     1,
@@ -179,6 +177,7 @@ def test_local_report_contention_and_broker_confirmation_baseline(
         dict(
             showtime_id=10,
             sales_version=1,
+            is_current=True,
             film_id=1,
             theater_id=1,
             show_date=date.today().isoformat(),
@@ -186,7 +185,6 @@ def test_local_report_contention_and_broker_confirmation_baseline(
             active_seat_ids=list(range(1, 2001)),
         ),
     )
-    put("booking", "gate", 10, dict(showtime_id=10, sales_version=1))
     put(
         "booking",
         "booked_seats",

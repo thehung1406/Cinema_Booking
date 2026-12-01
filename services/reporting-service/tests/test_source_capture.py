@@ -6,10 +6,13 @@ from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
+from sqlmodel import Session
 
+from booking_service import bookings, reservations
 from cinema_platform import reporting
 from cinema_platform.auth import hash_service_key
 from cinema_platform.outbox import relay_one
+from test_booking import request
 
 FACT = "ReportFactChanged.v1"
 CHECKPOINT = "ReportCheckpoint.v1"
@@ -176,7 +179,7 @@ def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(booking
             INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
             VALUES (1, 1, 3, 'OPEN', true)
         """))
-        conn.execute(text("DELETE FROM report_dirty WHERE kind='gate'"))
+        conn.execute(text("DELETE FROM report_dirty WHERE kind='config'"))
         conn.execute(text("UPDATE report_source_state SET checkpoint=6 WHERE id=1"))
         before = conn.execute(
             text("SELECT generation FROM report_source_state")
@@ -190,17 +193,20 @@ def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(booking
             text("SELECT generation,checkpoint FROM report_source_state")
         ).one() == (before, 6)
         assert conn.execute(text("""
-            SELECT pending FROM report_dirty WHERE kind='gate' AND key='1'
+            SELECT pending FROM report_dirty WHERE kind='config' AND key='1:1'
         """)).scalar_one()
 
 
 def test_on_demand_snapshot_repairs_missing_key_and_pages_frozen_manifest(ready):
+    with Session(ready) as db:
+        reservations.hold(db, 1, [1, 2], 1)
+        bookings.create(db, request(), 1, "snapshot-seed")
     with ready.begin() as conn:
-        conn.execute(text("DELETE FROM report_dirty WHERE kind='gate'"))
+        conn.execute(text("DELETE FROM report_dirty WHERE kind='config'"))
     assert reporting.materialize(ready, "booking") > 0
     with ready.connect() as conn:
         assert not conn.execute(text("""
-            SELECT EXISTS (SELECT 1 FROM report_source_facts WHERE kind='gate')
+            SELECT EXISTS (SELECT 1 FROM report_source_facts WHERE kind='config')
         """)).scalar_one()
     manifest = reporting.snapshot(ready, "booking")
     key = "isolated-report-export-key-for-test"
@@ -211,7 +217,7 @@ def test_on_demand_snapshot_repairs_missing_key_and_pages_frozen_manifest(ready)
         first = client.get(path, params={"limit": 1}).json()
         rest = client.get(path, params={"after": first["next_cursor"]}).json()
         rows = first["items"] + rest["items"]
-        assert any(row["kind"] == "gate" for row in rows)
+        assert any(row["kind"] == "config" for row in rows)
         assert reporting.digest_facts(rows) == manifest["sha256"]
         assert client.get(path, params={"after": rest["next_cursor"]}).json() == {
             "items": [],

@@ -10,7 +10,7 @@ from sqlmodel import Session
 from booking_service import bookings, reservations
 from booking_service.config import Settings
 from booking_service.main import create_app
-from booking_service.models import Booking, Reservation, SeatStatus, Ticket
+from booking_service.models import Booking, SeatStatus, Ticket
 from booking_support import run_during_expiry
 from cinema_platform.events import OutboxRecord
 from cinema_platform.reporting import materialize
@@ -20,9 +20,9 @@ from test_booking import ready, request
 @pytest.fixture
 def pending_order(ready):
     with Session(ready) as db:
-        reservation_id = reservations.hold(db, 1, [1, 2], 1)[0]["reservation_id"]
-        order = bookings.create(db, request(reservation=reservation_id), 1, "staff-cancel")
-        return order["bookingId"], reservation_id
+        reservations.hold(db, 1, [1, 2], 1)
+        order = bookings.create(db, request(), 1, "staff-cancel")
+        return order["bookingId"]
 
 
 def booking_fact(engine, booking_id):
@@ -41,11 +41,10 @@ def booking_fact(engine, booking_id):
 def test_staff_cancellation_releases_holds_and_updates_reporting(
     ready, pending_order, payment_status
 ):
-    booking_id, reservation_id = pending_order
+    booking_id = pending_order
     before = booking_fact(ready, booking_id)
     assert before["payload"]["booking_status"] == "PENDING"
-    with Session(ready) as db:
-        held_versions = {seat.seat_id: seat.version for seat in db.scalars(select(SeatStatus))}
+    assert reservations.count_live_holds(1, [1, 2]) == 2
 
     principal = dict(user_id=2, role="USER", is_active=True, permissions=[])
     app = create_app(
@@ -63,13 +62,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
         with Session(ready) as db:
             booking = db.get(Booking, booking_id)
             assert (booking.booking_status, booking.payment_status) == ("PENDING", "PENDING")
-            assert db.get(Reservation, reservation_id).status == "CHECKOUT"
-            seats = list(db.scalars(select(SeatStatus)))
-            assert {seat.seat_id: seat.version for seat in seats} == held_versions
-            for seat in seats:
-                assert seat.status == "HOLD"
-                assert seat.reservation_id == reservation_id
-                assert seat.hold_by_user_id == booking.user_id
+            assert reservations.count_live_holds(1, [1, 2]) == 2
 
         principal["permissions"] = ["bookings.manage"]
         missing = client.patch("/bookings/99999/payment-status", headers=auth, params=params)
@@ -86,13 +79,10 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", payment_status)
-        assert db.get(Reservation, reservation_id).status == "RELEASED"
-        for seat in db.scalars(select(SeatStatus)):
-            assert seat.status == "AVAILABLE"
-            assert seat.hold_by_user_id is None and seat.hold_expired_at is None
-            assert seat.version == held_versions[seat.seat_id] + 1
+        assert reservations.count_live_holds(1, [1, 2]) == 0
+        assert db.scalar(select(SeatStatus)) is None
         tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
-        assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None and t.issued_at is None for t in tickets)
+        assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in tickets)
         booking_events = select(OutboxRecord.event_type).where(
             OutboxRecord.aggregate_id == f"booking:{booking_id}"
         )
@@ -111,13 +101,10 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
 
 @pytest.mark.parametrize("expires", [True, False], ids=["expiry-wins", "no-expiry"])
 def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expires):
-    booking_id, reservation_id = pending_order
+    booking_id = pending_order
     showtime_id = 1
-    seat_query = select(SeatStatus).where(SeatStatus.showtime_id == showtime_id)
     with Session(ready) as db:
-        deadline = db.get(Reservation, reservation_id).expires_at
-        held_versions = {seat.seat_id: seat.version for seat in db.scalars(seat_query)}
-    assert held_versions.keys() == {1, 2}
+        deadline = db.get(Booking, booking_id).expires_at
 
     expiry_time = deadline + timedelta(seconds=1 if expires else -1)
     monkeypatch.setattr(reservations, "now", lambda: expiry_time)
@@ -130,35 +117,27 @@ def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expire
         db.rollback()
         return error.value
 
-    expired_count, result = run_during_expiry(ready, showtime_id, cancel, locks_seats=not expires)
+    expired_count, result = run_during_expiry(ready, showtime_id, cancel)
     expected_events = ["CheckoutCreated.v1"]
     if expires:
         assert expired_count == 1
         assert result.status_code == 409
         assert result.detail == "Chỉ có thể hủy đơn đang chờ xử lý"
         expected_booking = ("EXPIRED", "FAILED")
-        expected_reservation = "EXPIRED"
         expected_events.append("BookingExpired.v1")
     else:
         assert expired_count == 0
         assert result["bookingId"] == booking_id
         expected_booking = ("CANCELLED", "CANCELLED")
         assert (result["bookingStatus"], result["paymentStatus"]) == expected_booking
-        expected_reservation = "RELEASED"
 
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == expected_booking
-        assert db.get(Reservation, reservation_id).status == expected_reservation
-        seats = list(db.scalars(seat_query))
-        assert {seat.seat_id: seat.version for seat in seats} == {
-            seat_id: version + 1 for seat_id, version in held_versions.items()
-        }
-        for seat in seats:
-            assert seat.status == "AVAILABLE"
-            assert seat.hold_by_user_id is None and seat.hold_expired_at is None
+        assert reservations.count_live_holds(showtime_id, [1, 2]) == 0
+        assert db.scalar(select(SeatStatus)) is None
         tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
-        assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None and t.issued_at is None for t in tickets)
+        assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in tickets)
         booking_events = select(OutboxRecord.event_type).where(
             OutboxRecord.aggregate_id == f"booking:{booking_id}"
         )

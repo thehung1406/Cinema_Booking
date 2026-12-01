@@ -1,8 +1,8 @@
 from alembic import op
 from sqlalchemy import inspect
 
-revision = "booking_008"
-down_revision = "booking_007"
+revision = "booking_009"
+down_revision = "booking_008"
 branch_labels = None
 depends_on = None
 

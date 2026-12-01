@@ -211,8 +211,13 @@ await context.route("**/*", async (route) => {
   else if (path === "/seats/showtime/11") body = seats;
   else if (["/seats/hold", "/seats/release"].includes(path)) {
     const payload = request.postDataJSON();
-    assert.deepEqual(payload, { showtime_id: 11, seat_ids: [3] });
     const holding = path.endsWith("hold");
+    assert.deepEqual(
+      payload,
+      holding
+        ? { showtime_id: 11, seat_ids: [3] }
+        : { showtime_id: 11, seat_ids: [3], hold_expired_at: seats[2].hold_expired_at },
+    );
     seats = seats.map((s) =>
       s.seat_id === 3
         ? {
@@ -234,7 +239,6 @@ await context.route("**/*", async (route) => {
       paymentMethod: "Online",
       seats: [{ seat_id: 3, price: 120000 }],
       foodItems: [],
-      reservationId: null,
     });
     body = { bookingId: 77 };
   } else if (path === "/food-items") body = [];

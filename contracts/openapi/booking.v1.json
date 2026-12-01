@@ -508,6 +508,23 @@
             }
           },
           {
+            "name": "hold_expired_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Hold Expired At"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -901,18 +918,6 @@
             "title": "Seats",
             "description": "Danh sách ghế đặt"
           },
-          "reservationId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 36
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reservationid"
-          },
           "foodItems": {
             "items": {
               "$ref": "#/components/schemas/FoodSelection"
@@ -1209,18 +1214,6 @@
       },
       "HoldSeatRequest": {
         "properties": {
-          "reservation_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 36
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reservation Id"
-          },
           "showtime_id": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
@@ -1268,10 +1261,6 @@
             "type": "string",
             "format": "date-time",
             "title": "Hold Expired At"
-          },
-          "reservation_id": {
-            "type": "string",
-            "title": "Reservation Id"
           }
         },
         "type": "object",
@@ -1279,8 +1268,7 @@
           "seat_id",
           "seat_name",
           "status",
-          "hold_expired_at",
-          "reservation_id"
+          "hold_expired_at"
         ],
         "title": "HoldSeatResponse",
         "description": "Response sau khi giữ ghế"
@@ -1318,18 +1306,6 @@
       },
       "ReleaseSeatRequest": {
         "properties": {
-          "reservation_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 36
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reservation Id"
-          },
           "showtime_id": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
@@ -1344,6 +1320,19 @@
             "minItems": 1,
             "title": "Seat Ids",
             "description": "Danh sách ID ghế cần hủy giữ"
+          },
+          "hold_expired_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Expired At",
+            "description": "Mốc hết hạn của lượt giữ cần hủy"
           }
         },
         "type": "object",
@@ -1421,17 +1410,6 @@
             "type": "boolean",
             "title": "Is Held By Me",
             "default": false
-          },
-          "reservation_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reservation Id"
           }
         },
         "type": "object",

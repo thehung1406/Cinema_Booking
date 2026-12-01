@@ -6,6 +6,7 @@ from cinema_platform.auth import CallerKeyHashes
 
 class Settings(BaseSettings):
     database_url:str
+    redis_url:str=""
     service_key:str=""
     caller_key_hashes:CallerKeyHashes=Field(default_factory=dict,repr=False)
     identity_origin:str="http://identity-service:8084"

@@ -7,7 +7,6 @@ const base = process.env.UI_BASE_URL || 'http://127.0.0.1:5174';
 async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expires, releaseAction, reopen, reloadMenu }) {
   const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
   await page.addInitScript(() => localStorage.setItem('userInfo', JSON.stringify({ id: 7, access_token: 'mock-token', role: 'USER' })));
-  const reservation = '915167e4-6130-4ad0-826c-7922986d41da';
   const holdDuration = 600000;
   const now = Date.now();
   const expiry = new Date(now + holdDuration).toISOString();
@@ -58,7 +57,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       body = seatIds.map(id => ({
         seat_id: id, seat_name: `A${id + 1}`, price: 90000,
         status: held.includes(id) ? 'HOLD' : 'AVAILABLE', is_held_by_me: held.includes(id),
-        hold_expired_at: held.includes(id) ? expiry : null, reservation_id: held.includes(id) ? reservation : null,
+        hold_expired_at: held.includes(id) ? expiry : null,
       }));
     }
     if (path === '/food-items') {
@@ -86,7 +85,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
           status = 503;
           body = { detail: 'Chưa nhận được kết quả giữ ghế' };
         } else {
-          body = held.map(id => ({ seat_id: id, seat_name: `A${id + 1}`, status: 'HOLD', reservation_id: reservation, hold_expired_at: expiry }));
+          body = held.map(id => ({ seat_id: id, seat_name: `A${id + 1}`, status: 'HOLD', hold_expired_at: expiry }));
         }
       }
     }
@@ -212,7 +211,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       await booking.getByRole('button', { name: releaseAction, exact: true }).click();
       if (releaseAction === 'Đổi ghế') await booking.getByRole('group', { name: 'Ghế của suất chiếu' }).waitFor();
       else await booking.waitFor({ state: 'detached' });
-      assert.deepEqual(releases, [{ showtime_id: 11, reservation_id: reservation, seat_ids: [4, 5] }]);
+      assert.deepEqual(releases, [{ showtime_id: 11, seat_ids: [4, 5], hold_expired_at: expiry }]);
       assert.equal(holds.length, 1);
       return;
     }

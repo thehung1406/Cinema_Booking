@@ -18,7 +18,6 @@ class BookingCreateRequest(BaseModel):
     totalAmount: Decimal = Field(..., alias="totalAmount",gt=0,max_digits=12,decimal_places=2,description="Tổng tiền")
     paymentMethod: str = Field(...,alias="paymentMethod",min_length=1,max_length=50)
     seats: List[SeatBookingRequest] = Field(..., min_length=1, description="Danh sách ghế đặt")
-    reservationId: Optional[str] = Field(default=None,max_length=36)
     foodItems: List[FoodSelection] = Field(default_factory=list, max_length=50)
 
     class Config:

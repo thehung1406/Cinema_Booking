@@ -26,8 +26,8 @@ def test_booking_keeps_combo_snapshot_after_menu_edit(ready,catalog_client,monke
         return response.json()
     monkeypatch.setattr(catalog,'call',call)
     with Session(ready) as db:
-        rid=reservations.hold(db,1,[1,2],1)[0]['reservation_id']
-        body=request(reservation=rid,total=200000)
+        reservations.hold(db,1,[1,2],1)
+        body=request(total=200000)
         body.foodItems=[FoodSelection(food_item_id=3,quantity=2)]
         created=bookings.create(db,body,1,'real-quote')
         booking=db.get(Booking,created['bookingId'])

@@ -1,5 +1,4 @@
 {
-  "additionalProperties": false,
   "properties": {
     "payment_id": {
       "exclusiveMinimum": 0,
@@ -15,11 +14,6 @@
       "exclusiveMinimum": 0,
       "title": "Booking Version",
       "type": "integer"
-    },
-    "reservation_id": {
-      "format": "uuid",
-      "title": "Reservation Id",
-      "type": "string"
     },
     "checkout_digest": {
       "pattern": "^[a-f0-9]{64}$",
@@ -60,7 +54,6 @@
     "payment_id",
     "booking_id",
     "booking_version",
-    "reservation_id",
     "checkout_digest",
     "amount",
     "currency",
