@@ -13,6 +13,8 @@ async def admin_catalog(request, settings):
         ("cinema", ("theaters", "rooms", "room_types")),
         ("catalog", ("genres", "formats", "films")),
     )
+    if not settings.legacy_enabled and any(domain not in settings.enabled_domains for domain, _ in owners):
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
     replies = await asyncio.gather(
         *(request.app.state.upstream.get(f"{settings.origin_for(domain)}/admin/catalog", headers=headers)
           for domain, _ in owners),
@@ -37,4 +39,5 @@ async def admin_catalog(request, settings):
             result.update({key: data[key] for key in keys})
         except (ValueError, TypeError):
             return JSONResponse({"detail": "Invalid admin reference response"}, status_code=503)
+    result["room_types_supported"] = "cinema" in settings.enabled_domains
     return JSONResponse(result, headers={"X-Service-Name": "gateway"})

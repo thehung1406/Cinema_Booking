@@ -3,19 +3,21 @@
 from alembic import op
 import sqlalchemy as sa
 
+from cinema_service.legacy_room_types import STRIP_WHITESPACE_SQL
+
 revision = "cinema_006"
 down_revision = "cinema_005"
 branch_labels = None
 depends_on = None
 
 
-ROOM_CODES = """
-    SELECT id, COALESCE(NULLIF(UPPER(BTRIM(room_type)), ''), '2D') AS code
+ROOM_CODES = f"""
+    SELECT id, COALESCE(NULLIF(UPPER(BTRIM(room_type, {STRIP_WHITESPACE_SQL})), ''), '2D') AS code
     FROM cinema_rooms
 """
 
-OPERATION_CODES = """
-    SELECT id, COALESCE(NULLIF(UPPER(BTRIM(payload->>'room_type')), ''), '2D') AS code
+OPERATION_CODES = f"""
+    SELECT id, COALESCE(NULLIF(UPPER(BTRIM(payload->>'room_type', {STRIP_WHITESPACE_SQL})), ''), '2D') AS code
     FROM cinema_operations
     WHERE kind = 'ROOM_UPDATE'
       AND phase IN ('CLOSING', 'DRAINING', 'APPLYING')

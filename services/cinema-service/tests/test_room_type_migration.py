@@ -45,9 +45,10 @@ def insert_legacy_operations(connection, operations):
 def test_room_type_upgrade_preserves_history_and_converts_unapplied_updates(cinema_store):
     base_payload = {"name": "Edited room", "theater_id": 1, "capacity": 10, "status": "ACTIVE"}
     operations = {
-        "closing": ("ROOM_UPDATE", "CLOSING", "PENDING", {**base_payload, "room_type": " dolby cinema "}),
-        "draining": ("ROOM_UPDATE", "DRAINING", "WAITING", {**base_payload, "room_type": " Laser "}),
+        "closing": ("ROOM_UPDATE", "CLOSING", "PENDING", {**base_payload, "room_type": "\t dolby cinema\r\n"}),
+        "draining": ("ROOM_UPDATE", "DRAINING", "WAITING", {**base_payload, "room_type": "\u00a0Laser\u2009"}),
         "applying": ("ROOM_UPDATE", "APPLYING", "RETRY", {**base_payload, "room_type": None}),
+        "whitespace-only": ("ROOM_UPDATE", "APPLYING", "PENDING", {**base_payload, "room_type": "\t\x1c\u3000"}),
         "legacy-omission": ("ROOM_UPDATE", "CLOSING", "PENDING", base_payload),
         "existing-id": ("ROOM_UPDATE", "DRAINING", "RETRY", {**base_payload, "room_type_id": 1, "room_type": "X" * 31}),
         "existing-null-id": ("ROOM_UPDATE", "DRAINING", "RETRY", {**base_payload, "room_type_id": None, "room_type": "IGNORE"}),
@@ -61,8 +62,8 @@ def test_room_type_upgrade_preserves_history_and_converts_unapplied_updates(cine
     historical_snapshot = '{ "room": { "room_type": " imax " }, "sales_version": 1 }'
     with cinema_store.begin() as connection:
         insert_legacy_rooms(connection, [
-            (None, False), ("   ", False), (" imax ", False), (" laser ", False),
-            ("LaSeR", False), (" PRIVATE ", True), (" " + "x" * 30 + " ", False),
+            (None, False), ("\t\x1c\u3000", False), ("\r\n imax\t", False), ("\u00a0laser\u2009", False),
+            ("LaSeR", False), (" PRIVATE ", True), ("\n" + "x" * 30 + "\u202f", False),
         ])
         insert_legacy_operations(connection, operations)
         connection.execute(text("""
@@ -86,7 +87,10 @@ def test_room_type_upgrade_preserves_history_and_converts_unapplied_updates(cine
         codes = {row.code: (row.id, row.name) for row in connection.execute(text("SELECT id, code, name FROM room_types"))}
         assert set(codes) == {"2D", "3D", "IMAX", "4DX", "LASER", "PRIVATE", "DOLBY CINEMA", "X" * 30}
         assert all(code == name for code, (_, name) in codes.items())
-        converted = {"closing": "DOLBY CINEMA", "draining": "LASER", "applying": "2D", "legacy-omission": "2D"}
+        converted = {
+            "closing": "DOLBY CINEMA", "draining": "LASER", "applying": "2D",
+            "whitespace-only": "2D", "legacy-omission": "2D",
+        }
         for row in connection.execute(text("SELECT id, payload::text AS payload, progress, phase, status FROM cinema_operations")):
             _, phase, status, original = operations[row.id]
             assert (row.phase, row.status, row.progress) == (phase, status, {"rooms": [1]})

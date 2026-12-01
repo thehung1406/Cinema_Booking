@@ -16,6 +16,9 @@ def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequen
         metadata=MetaData()
         for name in TABLES: Table(name,metadata,autoload_with=root,resolve_fks=False)
         metadata.create_all(source)
+        legacy_types = [
+            None, '\t\x1c\u3000', '\u00a0laser\u2009', 'LaSeR', '\r\n VIP\t', '\n' + 'x' * 30 + '\u202f',
+        ]
         fact=dict(id=88,title='Snapshot',catalog_version=1,format_ids=[77],format_name='2D')
         with cinema_store.begin() as conn:
             vip_id = conn.execute(text("INSERT INTO room_types (code, name) VALUES ('vip', 'VIP Screen') RETURNING id")).scalar_one()
@@ -23,7 +26,7 @@ def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequen
             conn.execute(metadata.tables['theaters'].insert().values(id=41,name='Theater',address='Test',city='Test'))
             conn.execute(metadata.tables['cinema_rooms'].insert(), [
                 dict(id=room_id, theater_id=41, name=f'Room {room_id}', capacity=10, status='ACTIVE', room_type=code)
-                for room_id, code in [(42, None), (43, '   '), (44, ' laser '), (45, 'LaSeR'), (46, ' VIP ')]
+                for room_id, code in enumerate(legacy_types, start=42)
             ])
             conn.execute(metadata.tables['seat_types'].insert().values(id=43,room_id=42,name='Standard',base_price='12345.67'))
             conn.execute(metadata.tables['seats'].insert().values(id=44,room_id=42,seat_type_id=43,seat_name='A1',status='ACTIVE'))
@@ -42,15 +45,15 @@ def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequen
         with cinema_store.begin() as conn:
             conn.execute(text('UPDATE cinema_rooms SET room_type_id = :id WHERE id = 46'), {'id': vip_id})
         with source.connect() as conn:
-            assert conn.execute(text('SELECT room_type FROM cinema_rooms ORDER BY id')).scalars().all() == [
-                None, '   ', ' laser ', 'LaSeR', ' VIP ',
-            ]
+            assert conn.execute(text('SELECT room_type FROM cinema_rooms ORDER BY id')).scalars().all() == legacy_types
         with cinema_store.connect() as conn:
             assert all(sequence_value(conn, name) >= 3000000 for name in TABLES)
             assert conn.execute(text("SELECT count(*) FROM room_types WHERE code = 'LASER'")).scalar_one() == 1
             assert conn.execute(text("SELECT name FROM room_types WHERE id = :id"), {'id': vip_id}).scalar_one() == 'VIP Screen'
         with Session(cinema_store) as db:
-            assert [db.get(CinemaRoom, room_id).room_type for room_id in range(42, 47)] == ['2D', '2D', 'LASER', 'LASER', 'vip']
+            assert [db.get(CinemaRoom, room_id).room_type for room_id in range(42, 48)] == [
+                '2D', '2D', 'LASER', 'LASER', 'vip', 'X' * 30,
+            ]
             assert db.get(CinemaRoom, 46).room_type_id == vip_id
             assert db.get(Showtime,45).catalog_film_snapshot==fact
             assert db.execute(text('SELECT base_price FROM seat_types WHERE id=43')).scalar_one()==__import__('decimal').Decimal('12345.67')

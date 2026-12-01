@@ -13,11 +13,12 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-from sqlalchemy import MetaData, Table, create_engine, func, select, text
+from sqlalchemy import MetaData, Table, create_engine, func, literal_column, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 
 from .config import Settings
+from .legacy_room_types import STRIP_WHITESPACE_SQL
 from .models import Base
 
 TABLES = ("theaters", "cinema_rooms", "seat_types", "seats", "showtimes")
@@ -42,7 +43,8 @@ def transfer_rows(tables, name, columns, *, checksum=False):
             source = table.join(room_types, table.c.room_type_id == room_types.c.id)
             code = room_types.c.code
         else:
-            code = func.coalesce(func.nullif(func.upper(func.btrim(room_type)), ""), "2D")
+            trimmed = func.btrim(room_type, literal_column(STRIP_WHITESPACE_SQL))
+            code = func.coalesce(func.nullif(func.upper(trimmed), ""), "2D")
         # Compare the case-insensitive code identity on both stores.
         selected.append((func.lower(code) if checksum else code).label("room_type"))
     return select(*selected).select_from(source).order_by(*table.primary_key.columns)

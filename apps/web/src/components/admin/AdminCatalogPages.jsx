@@ -11,26 +11,31 @@ const numbers = (value, keys) => ({ ...value, ...Object.fromEntries(keys.map((ke
 const pick = (item, defaults) => Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, item?.[key] ?? value]));
 const options = (items, label = "name") => items?.map((item) => <option key={item.id} value={item.id}>{item[label]}</option>);
 
-function EntityPage({ resource, title, description, createLabel, columns, defaults, prepare = (value) => value, fields, filters, actions, searchable = true, searchPlaceholder = "Nhập tên để tìm…" }) {
+function EntityPage({ resource, title, description, createLabel, columns, defaults, prepare = (value) => value, fields, filters, actions, searchable = true, searchPlaceholder = "Nhập tên để tìm…", usesCatalog = true, requireCatalogForEditor = false }) {
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [extra, setExtra] = useState({});
   const [editor, setEditor] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [notice, setNotice] = useState("");
-  const catalog = useAdminData("/admin/catalog");
+  const catalog = useAdminData(usesCatalog ? "/admin/catalog" : null);
   const list = useAdminData(`/admin/${resource}`, { ...(searchable ? { q: query } : {}), ...extra, offset, limit: 20 });
   const data = catalog.data || {};
-  const refresh = () => { list.reload(); catalog.reload(); setNotice("Đã lưu thay đổi."); };
+  const reload = () => {
+    list.reload();
+    if (usesCatalog) catalog.reload();
+  };
+  const refresh = () => { reload(); setNotice("Đã lưu thay đổi."); };
   return <>
-    <PageHeading title={title} description={description} createLabel={createLabel} onCreate={() => setEditor({})} />
+    <PageHeading title={title} description={description} createLabel={createLabel}
+      onCreate={requireCatalogForEditor && !catalog.data ? undefined : () => setEditor({})} />
     {notice && <p role="status" className="admin-notice">{notice}</p>}
     <section className="admin-panel" aria-label={title}>
       <div className="admin-toolbar">{searchable && <Field type="search" label="Tìm kiếm" placeholder={searchPlaceholder} value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />}
         {filters?.(extra, (key, value) => { setExtra((old) => ({ ...old, [key]: value || undefined })); setOffset(0); }, data)}
       </div>
       <DataTable columns={columns(data)} rows={list.data?.items} loading={list.loading || catalog.loading}
-        error={list.error || catalog.error} reload={() => { list.reload(); catalog.reload(); }} actions={(row) => <>
+        error={list.error || catalog.error} reload={reload} actions={(row) => <>
           {actions?.(row)}<button onClick={() => setEditor(row)}>Sửa</button>
           <button className="admin-danger" onClick={() => setDeleting(row)}>Xóa</button></>} />
       <Pagination total={list.data?.total} offset={offset} onChange={setOffset} />
@@ -78,7 +83,7 @@ export function FilmsPage() {
 }
 
 export function RoomsPage() {
-  return <EntityPage resource="rooms" title="Phòng chiếu & ghế" createLabel="Thêm phòng chiếu" description="Thiết lập phòng chiếu, sức chứa và sơ đồ ghế tại từng rạp."
+  return <EntityPage resource="rooms" title="Phòng chiếu & ghế" createLabel="Thêm phòng chiếu" description="Thiết lập phòng chiếu, sức chứa và sơ đồ ghế tại từng rạp." requireCatalogForEditor
     columns={(catalog) => [
       { key: "name", label: "Phòng chiếu" },
       { key: "theater_id", label: "Rạp", render: (row) => lookup(catalog.theaters, row.theater_id)?.name || "—" },
@@ -88,23 +93,26 @@ export function RoomsPage() {
     ]}
     actions={(row) => <Link to={`/admin/rooms/${row.id}/seats`}>Sơ đồ ghế</Link>}
     filters={(extra, set, catalog) => <Field label="Rạp" value={extra.theater_id || ""} onChange={(event) => set("theater_id", event.target.value)}><option value="">Tất cả rạp</option>{options(catalog.theaters)}</Field>}
-    defaults={() => ({ theater_id: "", name: "", capacity: 100, room_type_id: "", status: "ACTIVE" })}
-    prepare={(value) => numbers(value, ["theater_id", "capacity", "room_type_id"])}
+    defaults={(catalog) => {
+      const supportsRoomTypes = catalog.room_types_supported ?? Array.isArray(catalog.room_types);
+      return { theater_id: "", name: "", capacity: 100, status: "ACTIVE", ...(supportsRoomTypes ? { room_type_id: "" } : { room_type: "2D" }) };
+    }}
+    prepare={(value) => numbers(value, "room_type_id" in value ? ["theater_id", "capacity", "room_type_id"] : ["theater_id", "capacity"])}
     fields={(value, set, _setValue, catalog) => <>
       <Field label="Rạp *" required value={value.theater_id} onChange={set("theater_id")}><option value="">Chọn rạp</option>{options(catalog.theaters)}</Field>
       <Field label="Tên phòng *" required maxLength={50} value={value.name} onChange={set("name")} />
       <div className="admin-form-grid"><Field label="Sức chứa *" required type="number" min={1} max={2000} value={value.capacity} onChange={set("capacity")} />
-        <Field label="Loại phòng *" required value={value.room_type_id} onChange={set("room_type_id")}>
+        {"room_type_id" in value ? <Field label="Loại phòng *" required value={value.room_type_id} onChange={set("room_type_id")}>
           <option value="">Chọn loại phòng</option>
           {catalog.room_types?.map(({ id, name, code }) =>
             <option key={id} value={id}>{name === code ? name : `${name} (${code})`}</option>)}
-        </Field></div>
+        </Field> : <Field label="Loại phòng" maxLength={50} value={value.room_type} onChange={set("room_type")} />}</div>
       <Field label="Trạng thái" value={value.status} onChange={set("status")}><option value="ACTIVE">Hoạt động</option><option value="MAINTENANCE">Bảo trì</option></Field>
     </>} />;
 }
 
 export function RoomTypesPage() {
-  return <EntityPage resource="room-types" title="Loại phòng chiếu" createLabel="Thêm loại phòng"
+  return <EntityPage resource="room-types" title="Loại phòng chiếu" createLabel="Thêm loại phòng" usesCatalog={false}
     description="Quản lý danh mục loại phòng dùng khi tạo hoặc cập nhật phòng chiếu."
     searchPlaceholder="Nhập mã hoặc tên loại phòng…"
     columns={() => [{ key: "code", label: "Mã loại phòng" }, { key: "name", label: "Tên loại phòng" }]}

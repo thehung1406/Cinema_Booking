@@ -38,6 +38,7 @@ let operationPaused = false;
 let retryAttempts = 0;
 let reportStale = true;
 let reportTitle = "Phim #1";
+let catalogAvailable = true;
 
 
 await page.route("**/*", async (route) => {
@@ -79,7 +80,10 @@ await page.route("**/*", async (route) => {
     }
     return respond(cinemaOperation);
   }
-  if (path === "/admin/catalog") return respond({ films, rooms, room_types: roomTypes, genres: [{ id: 1, name: "Hành động" }], formats: [{ id: 1, name: "2D", code: "2D" }], theaters: [{ id: 1, name: "CGV Kiểm thử" }] });
+  if (path === "/admin/catalog") {
+    if (!catalogAvailable) return respond({ detail: "Danh mục phim không khả dụng" }, 503);
+    return respond({ films, rooms, room_types: roomTypes, genres: [{ id: 1, name: "Hành động" }], formats: [{ id: 1, name: "2D", code: "2D" }], theaters: [{ id: 1, name: "CGV Kiểm thử" }] });
+  }
   const roomTypeMatch = path.match(/^\/admin\/room-types(?:\/(\d+))?$/);
   if (roomTypeMatch) {
     if (role === "STAFF") return respond({ detail: "Không đủ quyền" }, 403);
@@ -195,8 +199,10 @@ try {
   await page.getByRole("cell", { name: /Phim mới kiểm thử/ }).waitFor();
   assert.deepEqual(writes.find((write) => write.path === "/admin/films").body.genre_ids, [1]);
 
+  catalogAvailable = false;
   await page.getByRole("link", { name: "Loại phòng chiếu", exact: true }).click();
   await page.getByRole("heading", { name: "Loại phòng chiếu", exact: true }).waitFor();
+  await page.getByRole("cell", { name: "Chuẩn 2D", exact: true }).waitFor();
   await page.getByRole("button", { name: "Thêm loại phòng" }).click();
   const roomTypeEditor = page.getByRole("dialog");
   const codeField = roomTypeEditor.getByLabel("Mã loại phòng *", { exact: true });
@@ -231,6 +237,7 @@ try {
   await roomTypeEditor.getByRole("alert").filter({ hasText: "Loại phòng đang được sử dụng" }).waitFor();
   await roomTypeEditor.getByRole("button", { name: "Hủy", exact: true }).click();
 
+  catalogAvailable = true;
   await page.getByRole("link", { name: "Phòng chiếu & ghế", exact: true }).click();
   const existingRoom = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Phòng 01", exact: true }) });
   await existingRoom.getByRole("cell", { name: "Chuẩn 2D", exact: true }).waitFor();
@@ -263,6 +270,7 @@ try {
   await roomEditor.getByRole("button", { name: "Đóng", exact: true }).last().click();
   await existingRoom.getByRole("cell", { name: "Rạp IMAX", exact: true }).waitFor();
 
+  catalogAvailable = false;
   await page.getByRole("link", { name: "Loại phòng chiếu", exact: true }).click();
   await referencedType.getByRole("button", { name: "Xóa", exact: true }).click();
   await roomTypeEditor.getByRole("button", { name: "Xác nhận", exact: true }).click();
@@ -270,6 +278,7 @@ try {
   await page.getByText("1–2 / 2 bản ghi", { exact: true }).waitFor();
   assert.equal(await referencedType.count(), 0);
 
+  catalogAvailable = true;
   await page.getByRole("link", { name: "Phòng chiếu & ghế", exact: true }).click();
   await existingRoom.getByRole("link", { name: "Sơ đồ ghế" }).click();
   await page.getByRole("button", { name: "Thêm ghế", exact: false }).click();
@@ -383,6 +392,59 @@ try {
       if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, `admin-${route.replaceAll("/", "-")}-${width}.png`), fullPage: true });
     }
   }
+
+  const roomCatalogRoute = (url) => /^\/api\/admin\/(catalog|rooms(?:\/\d+)?)$/.test(url.pathname);
+  for (const roomTypeReferences of [
+    {},
+    { room_types: [], room_types_supported: false },
+    { room_types: [], room_types_supported: true },
+  ]) {
+    const fixtureRooms = [{ id: 20, theater_id: 1, name: "Phòng cũ", capacity: 20, room_type: "4DX", status: "ACTIVE" }];
+    const roomWrites = [];
+    await page.route(roomCatalogRoute, async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith("/catalog")) {
+        return route.fulfill({ json: { ...roomTypeReferences, rooms: fixtureRooms, theaters: [{ id: 1, name: "CGV Kiểm thử" }] } });
+      }
+      if (request.method() === "GET") return route.fulfill({ json: { items: fixtureRooms, total: fixtureRooms.length } });
+      const body = request.postDataJSON();
+      roomWrites.push(body);
+      const updated = request.method() === "PUT";
+      const room = { ...body, id: updated ? 20 : 21 };
+      if (updated) fixtureRooms[0] = room;
+      else fixtureRooms.push(room);
+      return route.fulfill({ status: updated ? 200 : 201, json: room });
+    });
+
+    await page.goto(`${baseURL}/admin/rooms`);
+    await page.getByRole("button", { name: "Thêm phòng chiếu" }).click();
+    await roomEditor.getByLabel("Rạp *", { exact: true }).selectOption("1");
+    await roomEditor.getByLabel("Tên phòng *", { exact: true }).fill("Phòng thêm mới");
+    if (roomTypeReferences.room_types_supported) {
+      assert.equal(await roomTypeSelect.locator("option").count(), 1);
+      await roomEditor.getByRole("button", { name: "Lưu thay đổi" }).click();
+      assert.equal(await roomTypeSelect.evaluate((select) => select.validity.valueMissing), true);
+      assert.deepEqual(roomWrites, []);
+      await roomEditor.getByRole("button", { name: "Hủy", exact: true }).click();
+    } else {
+      const roomTypeInput = roomEditor.getByRole("textbox", { name: "Loại phòng", exact: true });
+      assert.equal(await roomTypeInput.inputValue(), "2D");
+      await roomEditor.getByRole("button", { name: "Lưu thay đổi" }).click();
+      await page.getByRole("cell", { name: "Phòng thêm mới", exact: true }).waitFor();
+      assert.deepEqual(roomWrites[0], { theater_id: 1, name: "Phòng thêm mới", capacity: 100, room_type: "2D", status: "ACTIVE" });
+
+      const oldRoom = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "Phòng cũ", exact: true }) });
+      await oldRoom.getByRole("button", { name: "Sửa", exact: true }).click();
+      assert.equal(await roomTypeInput.inputValue(), "4DX");
+      await roomTypeInput.fill("Phòng đặc biệt");
+      await roomEditor.getByRole("button", { name: "Lưu thay đổi" }).click();
+      await oldRoom.getByRole("cell", { name: "Phòng đặc biệt", exact: true }).waitFor();
+      assert.deepEqual(roomWrites[1], { theater_id: 1, name: "Phòng cũ", capacity: 20, room_type: "Phòng đặc biệt", status: "ACTIVE" });
+    }
+    await page.unroute(roomCatalogRoute);
+  }
+
   role = "MANAGER";
   await page.goto(`${baseURL}/admin`);
   await page.getByRole("heading", { name: "Quản lý phim", exact: true }).waitFor();
