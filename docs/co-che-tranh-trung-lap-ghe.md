@@ -1,38 +1,29 @@
 # Cơ chế chống trùng ghế
 
-Booking Service quản lý lượt giữ ghế, đơn đặt vé và trạng thái ghế trong PostgreSQL của dịch vụ. Hệ thống xem một ghế là duy nhất trong phạm vi một suất chiếu, với ràng buộc `UNIQUE (showtime_id, seat_id)`. Cơ chế hiện hành bắt đầu từ [ADR 0009](adr/0009-booking-store-and-immutable-checkout.md). Redis và Celery thuộc thiết kế monolith trước đây.
+> **Ghi chú phiên bản:** Tài liệu này mô tả thiết kế đã chốt theo issue `#115` và `#118` (**Cách 2: Redis giữ ghế tạm + Optimistic Lock trên `SeatStatus`**; code đang được chuyển đổi từ bản `Reservation` + `SalesGate` cũ).
 
-## Giữ ghế và xử lý yêu cầu đồng thời
+Booking Service tách rõ **giữ ghế tạm thời** (trên Redis `booking-redis`) và **trạng thái sở hữu ghế bền vững** (trên PostgreSQL `seat_status`). Hệ thống xem một ghế là duy nhất trong phạm vi một suất chiếu thông qua ràng buộc `UNIQUE (showtime_id, seat_id)`.
 
-Khi nhận yêu cầu giữ một nhóm ghế, Booking lấy khóa hàng `SELECT … FOR UPDATE` trong transaction PostgreSQL theo thứ tự sau.
+## Kiến trúc dữ liệu chống trùng ghế
 
-1. Khóa `SalesGate` của suất chiếu để tuần tự hóa các thao tác ghi trên cùng suất. Kiểm tra cổng đang mở bán, xử lý các lượt giữ đã hết hạn và kiểm tra ghế theo phiên bản bán vé hiện hành.
-2. Khóa `Reservation` hiện có của người dùng cho suất đó, nếu có. Khi một luồng xử lý cả reservation và đơn đã tạo, nó khóa `Reservation` rồi `Booking` trước khi khóa ghế.
-3. Khóa các hàng `SeatStatus` đã tồn tại theo thứ tự `seat_id` tăng dần. Nếu một ghế đã bán hoặc đang được reservation khác giữ còn hạn, từ chối cả nhóm với HTTP `409`. Nếu hợp lệ, tạo các hàng ghế còn thiếu và ghi toàn bộ nhóm ở trạng thái `HOLD` trong cùng transaction.
+- **Giữ ghế tạm thời (10 phút — Redis `booking-redis`):** Lưu trạng thái đang chọn/giữ tạm của người dùng bằng Redis TTL (`BOOKING_HOLD_SECONDS`, mặc định 600 giây) và xử lý nguyên tử bằng **Lua script**. Không lưu `hold_by_user_id`, `hold_expired_at` hay bảng `reservations` trong PostgreSQL.
+- **Trạng thái ghế bền vững (`SeatStatus` trong PostgreSQL):** Chỉ còn 2 trạng thái `AVAILABLE | BOOKED`, cột `version: int` dùng cho **optimistic locking**, và ràng buộc `UNIQUE (showtime_id, seat_id)`.
 
-Ví dụ, hai người cùng yêu cầu giữ A1 và A2 dù gửi danh sách theo thứ tự khác nhau. Yêu cầu lấy được khóa suất trước ghi và commit cả hai ghế. Yêu cầu còn lại đọc trạng thái sau khi lấy được khóa, thấy ghế đã được giữ và nhận `409`. Khi hai nhóm chỉ trùng một phần, yêu cầu bị từ chối cũng không giữ riêng các ghế còn trống trong nhóm.
+## Luồng giữ ghế và xử lý yêu cầu đồng thời
 
-Đối chiếu thứ tự khóa và tính duy nhất với [khóa suất chiếu](../services/booking-service/src/booking_service/sales.py), [giữ và khóa ghế](../services/booking-service/src/booking_service/reservations.py), [thứ tự khóa khi xử lý đơn](../services/booking-service/src/booking_service/booking_repo.py) và [ràng buộc PostgreSQL](../services/booking-service/alembic/versions/001_booking_store.py).
+1. **Giữ ghế (`HOLD` trên Redis):**
+   - Booking kiểm tra ghế chưa `BOOKED` trong PostgreSQL và gọi Lua script nguyên tử trên `booking-redis` để kiểm tra toàn bộ danh sách ghế của suất chiếu.
+   - Nếu toàn bộ nhóm ghế chưa bị người khác giữ, Redis ghi khóa giữ cho đúng `user_id` kèm TTL 10 phút. Nếu chỉ 1 ghế trong nhóm đang bị giữ hoặc đã `BOOKED`, yêu cầu bị từ chối nguyên tử với HTTP `409` (không giữ sót ghế lẻ).
+   - Khi hết 10 phút, Redis tự động hết hạn key (TTL) mà không cần `booking-worker` quét PostgreSQL để dọn `HOLD`.
+2. **Tạo đơn (`POST /bookings`):**
+   - Kiểm tra khóa giữ ghế trên Redis còn hiệu lực và thuộc đúng người dùng hiện tại, đồng thời kiểm tra lại `SeatStatus` trong PostgreSQL chưa `BOOKED`.
+   - Lưu `Booking`, `Ticket` (chứa thông tin ghế và giá vé đã chốt theo `#114`) và `BookingFoodItem` trong PostgreSQL.
+3. **Xác nhận thanh toán (`PaymentCaptured.v1`):**
+   - Booking xác nhận đơn còn hợp lệ (chưa hết hạn/hủy) và cập nhật các hàng `SeatStatus` từ `AVAILABLE` → `BOOKED` kèm kiểm tra optimistic lock `WHERE status = 'AVAILABLE' AND version = :expected_version` (hoặc chèn mới `BOOKED` dưới ràng buộc `UNIQUE (showtime_id, seat_id)`).
+   - Nếu có xung đột ghi đồng thời hoặc ghế đã `BOOKED`, giao dịch bị từ chối nhất quán và không phát hành trùng vé.
+   - Khi hủy đơn trước khi xác nhận hoặc quá hạn checkout chưa thanh toán, khóa giữ trên Redis được giải phóng (hoặc tự hết TTL) và `SeatStatus` giữ nguyên `AVAILABLE`.
 
-## Thời hạn giữ và checkout
+## Đối chiếu mã nguồn và issue liên quan
 
-Mỗi người dùng có tối đa một reservation ở trạng thái `ACTIVE` hoặc `CHECKOUT` cho một suất chiếu. Khi tạo reservation, Booking ghi `expires_at` dựa trên `BOOKING_HOLD_SECONDS`, mặc định 600 giây. Thêm ghế hoặc gửi lại yêu cầu dùng cùng mốc hết hạn.
-
-Checkout kiểm tra danh sách ghế khớp với reservation và từng ghế vẫn thuộc đúng reservation, còn hạn và đúng phiên bản bán vé. Checkout chốt danh sách ghế, giữ nguyên hạn và chuyển reservation sang `CHECKOUT`. Mỗi reservation chỉ tạo được một đơn.
-
-Khi nhận sự kiện thanh toán, Booking kiểm tra đơn, checkout và quyền giữ ghế dưới khóa trước khi chuyển ghế sang `BOOKED` và cấp vé. Nếu thanh toán đến sau hạn, Booking từ chối xác nhận lượt giữ cũ và không ghi đè lượt giữ của người đến sau.
-
-Đối chiếu với [cấu hình thời hạn](../services/booking-service/src/booking_service/config.py), [tạo checkout](../services/booking-service/src/booking_service/bookings.py), [xác nhận thanh toán](../services/booking-service/src/booking_service/payment_saga.py) và [ADR 0010 về ranh giới Booking và Payment Service](adr/0010-payment-saga.md).
-
-## Hết hạn và giải phóng ghế
-
-- Khi đọc sơ đồ, Booking chỉ hiển thị `HOLD` nếu lượt giữ còn hạn. Ghế đã hết hạn hiển thị `AVAILABLE` nếu suất và ghế còn mở bán, hoặc `UNAVAILABLE` nếu điều kiện bán không còn thỏa. Thao tác đọc không sửa dữ liệu.
-- Khi được bật ghi, `booking-worker` tìm các suất có reservation `ACTIVE` hoặc `CHECKOUT` đã đến hạn và gọi `expire_show()` trong một transaction cho từng suất. Hàm dùng cùng thứ tự khóa, chuyển reservation sang `EXPIRED` và chỉ đưa về `AVAILABLE` những ghế còn ở trạng thái `HOLD` và mang đúng ID reservation đang hết hạn. Đơn `PENDING` đi kèm chuyển sang `EXPIRED` và phát `BookingExpired.v1` trong cùng transaction.
-- Worker nghỉ một giây sau mỗi vòng. Việc dọn dữ liệu còn phụ thuộc thời gian xử lý và chờ khóa. Luồng giữ ghế cũng gọi `expire_show()` trước khi xét yêu cầu mới.
-
-Đối chiếu với [đọc sơ đồ và giải phóng ghế](../services/booking-service/src/booking_service/reservations.py), [vòng lặp worker](../services/booking-service/src/booking_service/worker.py) và [cấu hình triển khai](../compose.yml).
-
-## Kiểm chứng trong mã nguồn
-
-- [Test PostgreSQL của Booking](../services/booking-service/tests/test_booking.py) kiểm tra hai yêu cầu giữ ghế đồng thời, từ chối cả nhóm khi một ghế xung đột, một đơn mỗi reservation và hạn checkout cố định.
-- [Test tích hợp Booking và Payment](../services/payment-service/tests/test_saga.py) kiểm tra thanh toán đến muộn với một lượt giữ mới trên cùng nhóm ghế.
+- Quy hoạch chuyển đổi sang Redis hold + `SeatStatus` (`AVAILABLE | BOOKED` + `version`): Issue [#115](https://github.com/thehung1406/Cinema_Booking/issues/115) và [#118](https://github.com/thehung1406/Cinema_Booking/issues/118).
+- Lịch sử thiết kế cũ (`Reservation` + `SalesGate` trên PostgreSQL): xem [ADR 0009](adr/0009-booking-store-and-immutable-checkout.md) (đã được đánh dấu `Superseded`).

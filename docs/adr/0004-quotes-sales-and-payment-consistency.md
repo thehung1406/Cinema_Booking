@@ -1,5 +1,7 @@
 # ADR 0004 — Chính sách nhất quán để tách các miền còn lại
 
+> **Trạng thái (01/12/2026): Superseded by `#115`–`#119`** đối với các phần food quotes (`#116`), sales publication (`#117`), `reservations`/`sales_gates` (`#115`, `#118`) và bảng đối soát Payment (`#119`). Nội dung dưới đây giữ làm lịch sử thiết kế M6–M10.
+
 Ngày: 02/11/2026. Trạng thái: quyết định thiết kế cho M6–M10; các workflow tương ứng chưa triển khai ở đợt Notification.
 
 - **Owner dữ liệu:** giữ ánh xạ 28 bảng trong tài liệu cấu trúc; từng bảng có một writer. Admin chia về owner, reporting dùng projection. Không duy trì FK/ORM xuyên database sau cutover.

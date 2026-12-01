@@ -1,11 +1,17 @@
 # Booking Service
 
-API 8087 sở hữu reservation, immutable checkout, đơn, ghế theo suất, vé/check-in và sales configuration nhận từ Cinema. PostgreSQL riêng tại `booking_005`, expiry worker và outbox relay riêng. Không có ORM/DB credential của Identity/Catalog/Cinema; thông tin liên hệ và quote được đọc từ owner API, sau đó chụp vào checkout.
+> **Ghi chú phiên bản:** Đã cập nhật theo thiết kế mục tiêu **#114**, **#115** & **#118** (4 thực thể chính: `Booking`, `Ticket` gộp `BookingDetail`, `BookingFoodItem`, `SeatStatus` chỉ còn `AVAILABLE|BOOKED` + `version`; giữ ghế tạm trên `booking-redis`; bỏ `reservations`, `booking_sales_gates`, và 6 bảng phụ/legacy; code đang được triển khai từ bản M10).
 
-Payment đã tách sang DB/API riêng ở M9. Booking nhận `PaymentCaptured.v1`, xác nhận ghế/cấp vé trong transaction riêng và phát `PaymentBookingResult.v1`; gateway payment routes đi Payment API 8088. Bảng/payment helper giai đoạn M8 còn phục vụ transfer/test lịch sử và được ownership fence chặn ghi sau bàn giao. Runtime Booking không nhận merchant secret.
+API `8087` sở hữu `bookings`, `tickets`, `booking_food_items`, `seat_status` trong PostgreSQL riêng cùng `booking-redis` cho giữ ghế tạm 10 phút (Lua script nguyên tử + TTL) và RabbitMQ outbox/consumer cho Payment saga.
 
-Chạy root `compose.yml` theo [runtime cuối](../../docs/runbooks/final-runtime.md). Initializer chỉ tự bật ranh giới Payment khi ledger legacy rỗng; DB không rỗng phải thực hiện handoff có đối chiếu, không seed hoặc ghi đè. Mỗi migrate/API/worker/capture chỉ nhận credential theo vai trò.
+- Khi tạo đơn, Booking kiểm tra giữ ghế trên `booking-redis`, đọc giá vé từ Cinema và món ăn từ Catalog rồi lưu snapshot vào `Ticket` (#114) và `BookingFoodItem`.
+- Payment xử lý tại Payment Service (`8088`). Khi nhận `PaymentCaptured.v1`, Booking cập nhật `SeatStatus` (`AVAILABLE → BOOKED` kèm optimistic lock `version` + `UNIQUE(showtime_id, seat_id)`), chuyển `Booking` sang `CONFIRMED`, phát hành `Ticket` (`ISSUED`) và phát `PaymentBookingResult.v1`, `BookingConfirmed.v1`, `BookingConfirmationEmailRequested.v1`.
 
-[Contract](../../contracts/internal/booking.v1.md), [cutover lịch sử](../../docs/runbooks/booking.md), [evidence M8](../../docs/migration/booking-phase.md), [Payment M9](../../docs/migration/payment-phase.md), [ADR](../../docs/adr/0009-booking-store-and-immutable-checkout.md).
+[Contract](../../contracts/internal/booking.v1.md), [cơ chế chống trùng ghế](../../docs/co-che-tranh-trung-lap-ghe.md), [cutover lịch sử M8](../../docs/runbooks/booking.md), [evidence M8](../../docs/migration/booking-phase.md), [ADR 0009 (Superseded)](../../docs/adr/0009-booking-store-and-immutable-checkout.md).
 
-Kiểm tra đầy đủ: `python scripts/dev/prepare_messaging.py --test`, rồi `docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests`. Bao gồm migrations/constraints, lịch sử copy/checksum/sequence, hold/checkout/expiry/callback races, saga/outbox và HTTP qua gateway tới owner APIs.
+Kiểm tra đầy đủ:
+
+```powershell
+python scripts/dev/prepare_messaging.py --test
+docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests
+```

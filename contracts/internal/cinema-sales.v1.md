@@ -1,5 +1,7 @@
 # Cinema → Booking sales v1
 
+> **Ghi chú phiên bản:** Đã triển khai **#116** (bỏ `catalog_binding_id`, `CATALOG_FINALIZE`, `COMPENSATING`; kiểm tra phim trực tiếp qua HTTP với Catalog). Thiết kế mục tiêu **#113** & **#117** (thêm `room_types`, bỏ `sales_publications`, `cinema_operations`, `cinema-worker`) thuộc đợt đơn giản hóa tiếp theo.
+
 Cinema owns theaters, rooms, physical seats, seat types/prices and showtimes. Booking owns availability/holds, orders, payment legacy and tickets. Booking never joins the five archived Cinema tables after ownership transfer.
 
 Private APIs require `X-Service-Key` and are blocked at the public gateway. Origins are fixed configuration. Runtime Cinema connects only to its own PostgreSQL database. The one-shot migration profile alone receives the source credential.

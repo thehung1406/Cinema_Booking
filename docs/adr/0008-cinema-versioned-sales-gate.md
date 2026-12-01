@@ -1,5 +1,7 @@
 # ADR 0008 — Cinema publications and a Booking sales gate
 
+> **Status (2026-12-01): Superseded by `#113`, `#115`, `#117`, `#118`** (adds `room_types`, drops `sales_publications`, `cinema_operations`, `cinema-worker`, `booking_sales_configurations`, and `booking_sales_gates` in favor of synchronous HTTP validation). Retained below as M7 architectural history.
+
 Date: 2026-11-02. Scope: M7 local extraction.
 
 ## Decision

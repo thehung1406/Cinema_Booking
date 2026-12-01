@@ -1,5 +1,7 @@
 # Cinema Booking
 
+> **Ghi chú phiên bản:** Kiến trúc dưới đây phản ánh thiết kế mục tiêu **30 lớp thực thể chính (`#113`–`#119`)**; mã nguồn đang được cập nhật từ nền M10 hiện có.
+
 **Đặt vé xem phim, từ chọn suất chiếu đến nhận vé qua email.**
 
 Giao diện React kết nối qua API Gateway với 9 microservice FastAPI. Mỗi service sở hữu cơ sở dữ liệu PostgreSQL riêng.
@@ -34,7 +36,7 @@ flowchart TD
     Ticket -->|"Yêu cầu gửi email"| Email["Notification gửi email"]
 ```
 
-[Thiết kế đối soát giao dịch trùng hoặc đến muộn](docs/adr/0010-payment-saga.md)
+[Cơ chế chống trùng ghế (#115)](docs/co-che-tranh-trung-lap-ghe.md) · [Ranh giới Payment (#119)](contracts/internal/payment.v1.md)
 
 </details>
 
@@ -66,17 +68,17 @@ flowchart TD
 | Service | Dữ liệu và trách nhiệm |
 | --- | --- |
 | [Identity](services/identity-service) | Tài khoản, phiên đăng nhập, vai trò và quyền. |
-| [Catalog](services/catalog-service) | Phim, thực đơn và báo giá đồ ăn. |
-| [Cinema](services/cinema-service) | Rạp, phòng chiếu, sơ đồ ghế, lịch chiếu và mở bán. |
-| [Booking](services/booking-service) | Giữ ghế, chốt giá đơn, cấp vé và check-in. |
-| [Payment](services/payment-service) | Giao dịch VNPay, bằng chứng thanh toán và đối soát. |
+| [Catalog](services/catalog-service) | Phim, thể loại, định dạng và thực đơn đồ ăn (`#116` bỏ bảng phụ quote/binding). |
+| [Cinema](services/cinema-service) | Rạp, loại phòng (`RoomType`), phòng chiếu, sơ đồ ghế và lịch chiếu (`#113`, `#117`). |
+| [Booking](services/booking-service) | Giữ ghế tạm trên Redis (Lua), `SeatStatus` (`AVAILABLE\|BOOKED` + `version`), đơn, vé gộp chi tiết và check-in (`#114`, `#115`, `#118`). |
+| [Payment](services/payment-service) | Giao dịch VNPay và fulfillment trên một bảng `payments` duy nhất (`#119`). |
 | [Notification](services/notification-service) | Hàng đợi gửi email và kết quả gửi. |
 | [Review](services/review-service) | Đánh giá phim, kiểm duyệt và kết quả phân tích cảm xúc. |
 | [AI](services/ai-service) | Hội thoại, kho tri thức và công cụ tra cứu, hỗ trợ đặt vé. |
 | [Reporting](services/reporting-service) | Dữ liệu tổng hợp và báo cáo quản trị. |
 
 - **Xác thực.** Identity cấp access token, xoay vòng refresh token qua cookie `HttpOnly` và kiểm tra phiên cùng quyền hiện hành. [Thiết kế phiên đăng nhập](docs/adr/0006-identity-tokens-and-session-store.md)
-- **Mở bán suất chiếu.** Cinema công bố phiên bản mở bán và chờ Booking xác nhận trước khi cho đặt ghế. [Thiết kế mở bán](docs/adr/0008-cinema-versioned-sales-gate.md)
+- **Kiểm tra cấu hình suất chiếu.** Cinema kiểm tra đồng bộ qua HTTP với Booking trước khi sửa lịch/ghế đang bán và ghi nhận trạng thái đồng bộ trên suất chiếu (`#117`). [Hợp đồng Cinema → Booking](contracts/internal/cinema-sales.v1.md)
 
 ## AI và báo cáo
 
