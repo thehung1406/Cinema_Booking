@@ -44,7 +44,7 @@ def main():
     try:
         command.upgrade(Config('/workspace/services/payment-service/alembic.ini'),'head')
         cfg=Settings(writes_enabled=True)
-        fact=CheckoutFact(booking_id=900000001,booking_version=1,reservation_id=uuid4(),user_id=1,amount='75000.00',currency='VND',deadline=datetime.now(timezone.utc)+timedelta(minutes=10),digest='a'*64,payment_method='Online',booking_date=datetime.now(timezone.utc),booking_status='PENDING',payment_status='PENDING')
+        fact=CheckoutFact(booking_id=900000001,booking_version=1,user_id=1,amount='75000.00',currency='VND',deadline=datetime.now(timezone.utc)+timedelta(minutes=10),digest='a'*64,payment_method='Online',booking_date=datetime.now(timezone.utc),booking_status='PENDING',payment_status='PENDING')
         clients.checkout=lambda bid:fact
         app=create_app(cfg,engine=engine,auth_transport=httpx.MockTransport(lambda req:httpx.Response(200,json=dict(user_id=1,role='USER',is_active=True,permissions=[]))))
         with TestClient(app) as api:

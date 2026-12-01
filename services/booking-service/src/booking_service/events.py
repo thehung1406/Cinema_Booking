@@ -67,6 +67,6 @@ def booking_confirmed(db, booking, payment_id, *, include_public=True):
 def checkout_event(db,booking,kind):
     from .checkout import require_checkout
     checkout=require_checkout(db,booking)
-    data=dict(booking_id=booking.id,booking_version=checkout.booking_version,reservation_id=checkout.reservation_id,
+    data=dict(booking_id=booking.id,booking_version=checkout.booking_version,
         amount=str(checkout.amount),currency=checkout.currency,deadline=checkout.deadline.isoformat(),showtime_id=booking.showtime_id,sales_version=booking.sales_version)
     enqueue(db,EventEnvelope(event_id=uuid5(NAMESPACE_URL,f"cinema:booking:{booking.id}:{kind}"),event_type=kind,producer="booking",aggregate_id=f"booking:{booking.id}",aggregate_version=checkout.booking_version,correlation_id=f"booking:{booking.id}",data=data),"public")

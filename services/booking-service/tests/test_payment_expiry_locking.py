@@ -6,7 +6,7 @@ from sqlmodel import Session
 
 from booking_service import bookings, payment_saga, reservations
 from booking_service.config import settings
-from booking_service.models import Booking, Checkout, Reservation, SeatStatus, Ticket
+from booking_service.models import Booking, Checkout, SeatStatus, Ticket
 from booking_service.models.payment_saga import PaymentReceipt
 from booking_support import run_during_expiry
 from cinema_platform.events import EventEnvelope, OutboxRecord
@@ -21,8 +21,8 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
         conn.execute(text("UPDATE payment_ownership SET owner='service' WHERE id=1"))
 
     with Session(ready) as db:
-        reservation_id = reservations.hold(db, 1, [1, 2], 1)[0]["reservation_id"]
-        order = bookings.create(db, request(reservation=reservation_id), 1, "expiry-capture")
+        reservations.hold(db, 1, [1, 2], 1)
+        order = bookings.create(db, request(), 1, "expiry-capture")
         booking_id = order["bookingId"]
         checkout = db.get(Checkout, booking_id)
         deadline = checkout.deadline
@@ -30,7 +30,6 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
             payment_id=1,
             booking_id=booking_id,
             booking_version=checkout.booking_version,
-            reservation_id=checkout.reservation_id,
             checkout_digest=checkout.digest,
             amount=checkout.amount,
             currency=checkout.currency,
@@ -38,7 +37,6 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
             collected_at=payment_saga.now(),
         )
         seat_query = select(SeatStatus).where(SeatStatus.showtime_id == 1)
-        held_versions = {seat.seat_id: seat.version for seat in db.scalars(seat_query)}
 
     capture = EventEnvelope(
         event_type="PaymentCaptured.v1",
@@ -63,12 +61,12 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
     assert payment_saga.now() < deadline
 
     if expired:
-        booking_status, seat_status = "EXPIRED", "AVAILABLE"
+        booking_status = "EXPIRED"
         outcome, reason = "REJECTED", "RESERVATION_EXPIRED"
         expected_tickets = [(1, "CANCELLED"), (2, "CANCELLED")]
         expected_events = {"CheckoutCreated.v1", "BookingExpired.v1"}
     else:
-        booking_status, seat_status = "CONFIRMED", "BOOKED"
+        booking_status = "CONFIRMED"
         outcome, reason = "CONFIRMED", "TICKETS_ISSUED"
         expected_tickets = [(1, "ISSUED"), (2, "ISSUED")]
         expected_events = {
@@ -80,13 +78,13 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == (booking_status, "PAID")
-        assert db.get(Reservation, reservation_id).status == booking_status
         seats = {seat.seat_id: seat for seat in db.scalars(seat_query)}
-        assert set(seats) == set(held_versions) == {1, 2}
-        for seat_id, seat in seats.items():
-            assert (seat.status, seat.reservation_id) == (seat_status, reservation_id)
-            assert seat.hold_by_user_id is None and seat.hold_expired_at is None
-            assert seat.version == held_versions[seat_id] + 1
+        if expired:
+            assert seats == {}
+        else:
+            assert set(seats) == {1, 2}
+            assert all(s.status == "BOOKED" and s.version == 1 for s in seats.values())
+        assert reservations.count_live_holds(1, [1, 2]) == 0
         tickets = db.execute(
             select(Ticket.seat_id, Ticket.status)
             .where(Ticket.booking_id == booking_id)
@@ -108,7 +106,6 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
             "payment_id": captured.payment_id,
             "booking_id": booking_id,
             "booking_version": captured.booking_version,
-            "reservation_id": reservation_id,
             "checkout_digest": captured.checkout_digest,
             "outcome": outcome,
             "reason": reason,

@@ -31,9 +31,12 @@ def create_app(settings=None,*,engine=None,auth_transport=None):
     def live(): return dict(status='ok',service='booking')
     @app.get('/health/ready')
     def ready():
+        from .reservations import RedisUnavailableError, ping_redis
         try:
             with engine.connect() as conn: conn.execute(text('SELECT 1 FROM checkout_snapshots LIMIT 0'))
-        except SQLAlchemyError: return JSONResponse(dict(status='not_ready',service='booking'),status_code=503)
+            ping_redis()
+        except (SQLAlchemyError, RedisUnavailableError):
+            return JSONResponse(dict(status='not_ready',service='booking'),status_code=503)
         return dict(status='ready',service='booking')
     from .router import booking,seat,payment,ticket,internal
     for router in (booking.router,seat.router,payment.router,ticket.router): app.include_router(router,dependencies=[Depends(writes)])

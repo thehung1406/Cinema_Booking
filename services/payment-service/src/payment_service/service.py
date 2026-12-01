@@ -16,7 +16,7 @@ def lock(db,booking_id): db.execute(text('SELECT pg_advisory_xact_lock(8812,:id)
 def register(db,fact):
     lock(db,fact.booking_id)
     row=db.get(Checkout,(fact.booking_id,fact.booking_version))
-    values=dict(reservation_id=str(fact.reservation_id),user_id=fact.user_id,amount=fact.amount,currency=fact.currency,deadline=fact.deadline,digest=fact.digest,payment_method=fact.payment_method,booking_date=fact.booking_date)
+    values=dict(user_id=fact.user_id,amount=fact.amount,currency=fact.currency,deadline=fact.deadline,digest=fact.digest,payment_method=fact.payment_method,booking_date=fact.booking_date)
     if row:
         if any(getattr(row,k)!=v for k,v in values.items()): raise ValueError('Immutable checkout changed')
     else:
@@ -44,7 +44,7 @@ def attempt(db,fact,user_id):
     db.commit(); return payment
 
 def capture_event(db,payment,checkout,amount):
-    data=Captured(payment_id=payment.id,booking_id=payment.booking_id,booking_version=payment.checkout_version,reservation_id=checkout.reservation_id,checkout_digest=checkout.digest,amount=amount,currency=payment.currency,transaction_ref=payment.transaction_ref,collected_at=payment.paid_at)
+    data=Captured(payment_id=payment.id,booking_id=payment.booking_id,booking_version=payment.checkout_version,checkout_digest=checkout.digest,amount=amount,currency=payment.currency,transaction_ref=payment.transaction_ref,collected_at=payment.paid_at)
     event=EventEnvelope(event_id=uuid5(NAMESPACE_URL,f'payment:{payment.id}:PaymentCaptured.v1'),event_type='PaymentCaptured.v1',producer='payment',aggregate_id=f'payment:{payment.id}',aggregate_version=1,correlation_id=f'booking:{payment.booking_id}',data=data.model_dump(mode='json'))
     if db.get(OutboxRecord,str(event.event_id)) is None: enqueue(db,event,'public')
 
@@ -100,7 +100,7 @@ def receive_result(db,event):
         if payment is None: raise ValueError('Unknown payment result')
         lock(db,payment.booking_id)
         checkout=db.get(Checkout,(payment.booking_id,payment.checkout_version))
-        if payment.status!='PAID' or result.booking_id!=payment.booking_id or result.booking_version!=payment.checkout_version or str(result.reservation_id)!=checkout.reservation_id or result.checkout_digest!=checkout.digest: raise ValueError('Result checkout mismatch')
+        if payment.status!='PAID' or result.booking_id!=payment.booking_id or result.booking_version!=payment.checkout_version or result.checkout_digest!=checkout.digest: raise ValueError('Result checkout mismatch')
         row=db.get(Fulfillment,payment.id)
         if row is None: row=Fulfillment(payment_id=payment.id); db.add(row)
         if row.outcome in {'CONFIRMED','REJECTED'} and (row.outcome,row.reason)!=(result.outcome,result.reason): raise ValueError('Conflicting Booking outcome')

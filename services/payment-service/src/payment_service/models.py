@@ -10,7 +10,6 @@ class Checkout(Base):
     __tablename__='payment_checkouts'
     booking_id:Mapped[int]=mapped_column(Integer,primary_key=True)
     booking_version:Mapped[int]=mapped_column(Integer,primary_key=True)
-    reservation_id:Mapped[str]=mapped_column(String(36))
     user_id:Mapped[int]=mapped_column(Integer,index=True)
     amount:Mapped[Decimal]=mapped_column(Numeric(12,2))
     currency:Mapped[str]=mapped_column(String(3))

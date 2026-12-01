@@ -30,17 +30,17 @@ export default function FoodSelection() {
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState(Date.now());
   const [pendingCheckout, setPendingCheckout] = useState(null);
-  const checkoutScope = (user) => attemptScope(user.id, showtimeId, seats[0]?.reservation_id || location.state?.reservationId, seatIds.current || []);
+  const checkoutScope = (user) => attemptScope(user.id, showtimeId, seatIds.current || []);
   useEffect(() => {
     const user = getCurrentUser();
     if (!user?.id || !seats.length) return;
-    const scope = attemptScope(user.id, showtimeId, seats[0]?.reservation_id || location.state?.reservationId, seatIds.current || []);
+    const scope = attemptScope(user.id, showtimeId, seatIds.current || []);
     const pending = readAttempt(sessionStorage, scope);
     if (pending) {
       setPendingCheckout(pending);
       setQuantities(Object.fromEntries((pending.payload.foodItems || []).map((item) => [item.food_item_id, item.quantity])));
     }
-  }, [seats, showtimeId, location.state?.reservationId]);
+  }, [seats, showtimeId]);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -117,7 +117,6 @@ export default function FoodSelection() {
         totalAmount: ticketTotal + (skipFood ? 0 : foodTotal),
         seats: seats.map(s => ({ seat_id: s.seat_id, price: Number(s.price) })),
         foodItems: skipFood ? [] : selected.map(item => ({ food_item_id: item.id, quantity: quantities[item.id] })),
-        reservationId: seats[0]?.reservation_id || location.state?.reservationId || null,
       }, crypto.randomUUID());
       const r = await api.post("/bookings", submitted.payload, { headers: { "Idempotency-Key": submitted.key } });
       sessionStorage.removeItem(scope); setPendingCheckout(null);

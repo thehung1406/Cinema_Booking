@@ -251,7 +251,7 @@ export default function AIAssistant() {
     setBookingDraft(draft);
     try {
       const key = `chat-booking:${userId}`;
-      if (draft) sessionStorage.setItem(key, JSON.stringify({ showtimeId: draft.showtimeId, partySize: draft.partySize, reservationId: draft.reservationId }));
+      if (draft) sessionStorage.setItem(key, JSON.stringify({ showtimeId: draft.showtimeId, partySize: draft.partySize, seatIds: draft.seatIds }));
       else sessionStorage.removeItem(key);
     } catch { /* Continue with the draft in this tab when storage is unavailable. */ }
   }
@@ -567,7 +567,7 @@ export default function AIAssistant() {
                 {busy && <p className="assistant-loading" role="status"><span aria-hidden="true" />{pendingQuestion ? 'Đang tìm thông tin…' : 'Đang xử lý…'}</p>}
                 {userId && bookingDraft && <ChatBooking key={`${userId}:${bookingDraft.showtimeId}`} draft={bookingDraft} userId={userId}
                   consumeCommand={consumeBookingCommand} pendingSeatHolds={pendingSeatHolds.current}
-                  onReservation={reservationId => updateBooking({ ...bookingDraftRef.current, reservationId })}
+                  onSeatIds={seatIds => updateBooking({ ...bookingDraftRef.current, seatIds })}
                   onDiscard={() => updateBooking(null)} />}
               </div>
             </div>

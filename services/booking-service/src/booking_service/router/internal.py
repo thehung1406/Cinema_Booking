@@ -30,8 +30,13 @@ def open_sales(showtime_id:int,body:OpenSales,db=Depends(get_session)): return s
 
 @router.get('/internal/v1/sales/{showtime_id}/state',dependencies=[allow('cinema')])
 def state(showtime_id:int,seat_id:int|None=None,db=Depends(get_session)):
-    row=sales.gate(db,showtime_id,lock=True,create=True)
-    result=dict(epoch=row.epoch,is_open=row.is_open,sales_version=row.sales_version,**sales.stats(db,showtime_id,seat_id=seat_id))
+    row=sales.current_config(db,showtime_id,lock=True,required=False)
+    result=dict(
+        epoch=row.epoch if row else 0,
+        is_open=row.is_open if row else False,
+        sales_version=row.sales_version if row else None,
+        **sales.stats(db,showtime_id,seat_id=seat_id,config=row),
+    )
     db.commit(); return result
 
 @router.get('/internal/v1/booking-read/report',dependencies=[allow('reporting','operator')])
@@ -83,7 +88,7 @@ def checkout(booking_id:int,db=Depends(get_session)):
     if booking is None: raise HTTPException(404,'Không có checkout')
     item=require_checkout(db,booking)
     # Payment boundary does not require PII, film metadata or food descriptions.
-    return dict(user_id=booking.user_id,payment_method=booking.payment_method,booking_date=booking.booking_date,booking_id=booking.id,booking_version=item.booking_version,reservation_id=item.reservation_id,amount=str(item.amount),currency=item.currency,deadline=item.deadline,digest=item.digest,booking_status=booking.booking_status,payment_status=booking.payment_status)
+    return dict(user_id=booking.user_id,payment_method=booking.payment_method,booking_date=booking.booking_date,booking_id=booking.id,booking_version=item.booking_version,amount=str(item.amount),currency=item.currency,deadline=item.deadline,digest=item.digest,booking_status=booking.booking_status,payment_status=booking.payment_status)
 
 class Bridge(BaseModel): booking_id:int=Field(gt=0)
 

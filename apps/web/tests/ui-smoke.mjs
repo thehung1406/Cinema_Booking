@@ -234,7 +234,6 @@ await context.route("**/*", async (route) => {
       paymentMethod: "Online",
       seats: [{ seat_id: 3, price: 120000 }],
       foodItems: [],
-      reservationId: null,
     });
     body = { bookingId: 77 };
   } else if (path === "/food-items") body = [];

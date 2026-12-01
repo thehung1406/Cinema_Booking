@@ -13,7 +13,7 @@ from test_booking import ready
 
 
 @pytest.fixture
-def payment_store(monkeypatch):
+def payment_store(monkeypatch, request):
     url = os.environ.get("PAYMENT_DATABASE_URL", "")
     if "test" not in url:
         pytest.skip("Isolated Payment PostgreSQL required")
@@ -30,7 +30,8 @@ def payment_store(monkeypatch):
     engine = create_engine(migration_url)
     try:
         command.upgrade(
-            Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head"
+            Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")),
+            getattr(request, "param", "head"),
         )
         yield engine
     finally:
