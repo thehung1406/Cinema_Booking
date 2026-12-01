@@ -6,10 +6,13 @@ from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import event, text
+from sqlmodel import Session
 
+from booking_service import bookings, reservations
 from cinema_platform import reporting
 from cinema_platform.auth import hash_service_key
 from cinema_platform.outbox import relay_one
+from test_booking import request
 
 FACT = "ReportFactChanged.v1"
 CHECKPOINT = "ReportCheckpoint.v1"
@@ -195,6 +198,9 @@ def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(booking
 
 
 def test_on_demand_snapshot_repairs_missing_key_and_pages_frozen_manifest(ready):
+    with Session(ready) as db:
+        reservations.hold(db, 1, [1, 2], 1)
+        bookings.create(db, request(), 1, "snapshot-seed")
     with ready.begin() as conn:
         conn.execute(text("DELETE FROM report_dirty WHERE kind='config'"))
     assert reporting.materialize(ready, "booking") > 0

@@ -437,13 +437,15 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
         """), {"stamp": stamp, "used_at": used_at})
         conn.execute(text("""
             INSERT INTO checkout_snapshots(booking_id,booking_version,reservation_id,amount,currency,deadline,digest,snapshot)
-            VALUES (1,1,'res-paid',155000.00,'VND',:future,:dig,'{"booking_id":1}')
-        """), {"future": future, "dig": "b" * 64})
+            VALUES (1,1,'res-paid',155000.00,'VND',:future,:dig,CAST(:snapshot AS jsonb))
+        """), {"future": future, "dig": "b" * 64, "snapshot": '{"booking_id":1}'})
         conn.execute(text("""
             INSERT INTO booking_payment_receipts(payment_id,booking_id,booking_version,amount,outcome,reason,result,created_at)
-            VALUES (1,1,1,155000.00,'CONFIRMED','TICKETS_ISSUED',
-                    '{"payment_id":1,"booking_id":1,"booking_version":1,"reservation_id":"res-paid","checkout_digest":"bbbb","outcome":"CONFIRMED","reason":"TICKETS_ISSUED"}',:stamp)
-        """), {"stamp": stamp})
+            VALUES (1,1,1,155000.00,'CONFIRMED','TICKETS_ISSUED',CAST(:result AS jsonb),:stamp)
+        """), {
+            "result": '{"payment_id":1,"booking_id":1,"booking_version":1,"reservation_id":"res-paid","checkout_digest":"bbbb","outcome":"CONFIRMED","reason":"TICKETS_ISSUED"}',
+            "stamp": stamp,
+        })
         for tbl in ("reservations", "bookings", "tickets", "seat_status", "booking_payment_receipts"):
             conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
 

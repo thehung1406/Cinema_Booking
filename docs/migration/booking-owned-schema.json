@@ -1,19 +1,5 @@
 [
   {
-    "table": "reservations",
-    "columns": [
-      "id",
-      "user_id",
-      "showtime_id",
-      "sales_version",
-      "seat_ids",
-      "status",
-      "expires_at",
-      "created_at"
-    ],
-    "foreign_keys": []
-  },
-  {
     "table": "bookings",
     "columns": [
       "id",
@@ -34,13 +20,10 @@
       "booking_status",
       "created_at",
       "expires_at",
-      "reservation_id",
       "booking_version",
       "currency"
     ],
-    "foreign_keys": [
-      "reservation_id -> reservations.id"
-    ]
+    "foreign_keys": []
   },
   {
     "table": "seat_status",
@@ -50,16 +33,11 @@
       "showtime_id",
       "status",
       "version",
-      "hold_by_user_id",
-      "hold_expired_at",
-      "created_at",
-      "updated_at",
       "sales_version",
-      "reservation_id"
+      "created_at",
+      "updated_at"
     ],
-    "foreign_keys": [
-      "reservation_id -> reservations.id"
-    ]
+    "foreign_keys": []
   },
   {
     "table": "booking_food_items",
@@ -95,7 +73,6 @@
     "columns": [
       "booking_id",
       "booking_version",
-      "reservation_id",
       "amount",
       "currency",
       "deadline",
@@ -103,8 +80,7 @@
       "snapshot"
     ],
     "foreign_keys": [
-      "booking_id -> bookings.id",
-      "reservation_id -> reservations.id"
+      "booking_id -> bookings.id"
     ]
   },
   {
@@ -158,22 +134,12 @@
       "end_time",
       "status",
       "snapshot",
-      "imported_at"
+      "imported_at",
+      "is_current",
+      "is_open",
+      "epoch",
+      "action"
     ],
     "foreign_keys": []
-  },
-  {
-    "table": "booking_sales_gates",
-    "columns": [
-      "showtime_id",
-      "sales_version",
-      "epoch",
-      "action",
-      "is_open"
-    ],
-    "foreign_keys": [
-      "sales_version -> booking_sales_configurations.sales_version",
-      "showtime_id -> booking_sales_configurations.showtime_id"
-    ]
   }
 ]
