@@ -11,7 +11,7 @@ const numbers = (value, keys) => ({ ...value, ...Object.fromEntries(keys.map((ke
 const pick = (item, defaults) => Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, item?.[key] ?? value]));
 const options = (items, label = "name") => items?.map((item) => <option key={item.id} value={item.id}>{item[label]}</option>);
 
-function EntityPage({ resource, title, description, createLabel, columns, defaults, prepare = (value) => value, fields, filters, actions, searchable = true }) {
+function EntityPage({ resource, title, description, createLabel, columns, defaults, prepare = (value) => value, fields, filters, actions, searchable = true, searchPlaceholder = "Nhập tên để tìm…" }) {
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [extra, setExtra] = useState({});
@@ -26,7 +26,7 @@ function EntityPage({ resource, title, description, createLabel, columns, defaul
     <PageHeading title={title} description={description} createLabel={createLabel} onCreate={() => setEditor({})} />
     {notice && <p role="status" className="admin-notice">{notice}</p>}
     <section className="admin-panel" aria-label={title}>
-      <div className="admin-toolbar">{searchable && <Field type="search" label="Tìm kiếm" placeholder="Nhập tên để tìm…" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />}
+      <div className="admin-toolbar">{searchable && <Field type="search" label="Tìm kiếm" placeholder={searchPlaceholder} value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />}
         {filters?.(extra, (key, value) => { setExtra((old) => ({ ...old, [key]: value || undefined })); setOffset(0); }, data)}
       </div>
       <DataTable columns={columns(data)} rows={list.data?.items} loading={list.loading || catalog.loading}
@@ -83,19 +83,35 @@ export function RoomsPage() {
       { key: "name", label: "Phòng chiếu" },
       { key: "theater_id", label: "Rạp", render: (row) => lookup(catalog.theaters, row.theater_id)?.name || "—" },
       { key: "capacity", label: "Sức chứa", render: (row) => `${row.capacity} ghế` },
-      { key: "room_type", label: "Loại phòng" },
+      { key: "room_type_id", label: "Loại phòng", render: (row) => lookup(catalog.room_types, row.room_type_id)?.name || row.room_type || "—" },
       { key: "status", label: "Trạng thái", render: (row) => <span className={`admin-badge ${row.status === "ACTIVE" ? "success" : "pending"}`}>{row.status === "ACTIVE" ? "Hoạt động" : "Bảo trì"}</span> },
     ]}
     actions={(row) => <Link to={`/admin/rooms/${row.id}/seats`}>Sơ đồ ghế</Link>}
     filters={(extra, set, catalog) => <Field label="Rạp" value={extra.theater_id || ""} onChange={(event) => set("theater_id", event.target.value)}><option value="">Tất cả rạp</option>{options(catalog.theaters)}</Field>}
-    defaults={() => ({ theater_id: "", name: "", capacity: 100, room_type: "2D", status: "ACTIVE" })}
-    prepare={(value) => numbers(value, ["theater_id", "capacity"])}
+    defaults={() => ({ theater_id: "", name: "", capacity: 100, room_type_id: "", status: "ACTIVE" })}
+    prepare={(value) => numbers(value, ["theater_id", "capacity", "room_type_id"])}
     fields={(value, set, _setValue, catalog) => <>
       <Field label="Rạp *" required value={value.theater_id} onChange={set("theater_id")}><option value="">Chọn rạp</option>{options(catalog.theaters)}</Field>
       <Field label="Tên phòng *" required maxLength={50} value={value.name} onChange={set("name")} />
       <div className="admin-form-grid"><Field label="Sức chứa *" required type="number" min={1} max={2000} value={value.capacity} onChange={set("capacity")} />
-        <Field label="Loại phòng" maxLength={50} value={value.room_type} onChange={set("room_type")} /></div>
+        <Field label="Loại phòng *" required value={value.room_type_id} onChange={set("room_type_id")}>
+          <option value="">Chọn loại phòng</option>
+          {catalog.room_types?.map(({ id, name, code }) =>
+            <option key={id} value={id}>{name === code ? name : `${name} (${code})`}</option>)}
+        </Field></div>
       <Field label="Trạng thái" value={value.status} onChange={set("status")}><option value="ACTIVE">Hoạt động</option><option value="MAINTENANCE">Bảo trì</option></Field>
+    </>} />;
+}
+
+export function RoomTypesPage() {
+  return <EntityPage resource="room-types" title="Loại phòng chiếu" createLabel="Thêm loại phòng"
+    description="Quản lý danh mục loại phòng dùng khi tạo hoặc cập nhật phòng chiếu."
+    searchPlaceholder="Nhập mã hoặc tên loại phòng…"
+    columns={() => [{ key: "code", label: "Mã loại phòng" }, { key: "name", label: "Tên loại phòng" }]}
+    defaults={() => ({ code: "", name: "" })}
+    fields={(value, set) => <>
+      <Field label="Mã loại phòng *" required maxLength={30} value={value.code} onChange={set("code")} />
+      <Field label="Tên loại phòng *" required maxLength={50} value={value.name} onChange={set("name")} />
     </>} />;
 }
 

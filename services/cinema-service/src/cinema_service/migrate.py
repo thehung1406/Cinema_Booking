@@ -1,6 +1,6 @@
 """Privileged one-shot copy/verify, never used by the runtime API.
 
-Copies seven allowlisted Cinema tables and frozen schedule-reference facts. Refuses to overwrite divergent data.
+Copies five allowlisted Cinema tables and frozen schedule-reference facts. Refuses to overwrite divergent data.
 """
 
 import argparse
@@ -13,7 +13,8 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
-from sqlalchemy import MetaData, Table, Integer, cast, create_engine, func, select, text
+from sqlalchemy import MetaData, Table, create_engine, func, select, text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import make_url
 
 from .config import Settings
@@ -30,12 +31,30 @@ def canonical(value):
     raise TypeError(type(value).__name__)
 
 
+def transfer_rows(tables, name, columns, *, checksum=False):
+    table = tables[name]
+    source = table
+    selected = [table.c[column] for column in columns if column != "room_type"]
+    if name == "cinema_rooms":
+        room_type = table.c.get("room_type")
+        if room_type is None:
+            room_types = tables["room_types"]
+            source = table.join(room_types, table.c.room_type_id == room_types.c.id)
+            code = room_types.c.code
+        else:
+            code = func.coalesce(func.nullif(func.upper(func.btrim(room_type)), ""), "2D")
+        # Compare the case-insensitive code identity on both stores.
+        selected.append((func.lower(code) if checksum else code).label("room_type"))
+    return select(*selected).select_from(source).order_by(*table.primary_key.columns)
+
+
 def snapshot(connection, tables, columns):
     summary = {}
     for name in TABLES:
-        table = tables[name]
         digest, count = hashlib.sha256(), 0
-        rows = connection.execution_options(stream_results=True).execute(select(*(table.c[c] for c in columns[name])).order_by(*table.primary_key.columns)).mappings()
+        rows = connection.execution_options(stream_results=True).execute(
+            transfer_rows(tables, name, columns[name], checksum=True),
+        ).mappings()
         for row in rows:
             digest.update(json.dumps(dict(row), sort_keys=True, ensure_ascii=False, default=canonical, separators=(",", ":")).encode() + b"\n")
             count += 1
@@ -43,6 +62,42 @@ def snapshot(connection, tables, columns):
         connection.execution_options(stream_results=False)
         summary[name] = {"rows": count, "sha256": digest.hexdigest()}
     return summary
+
+
+def resolve_room_type_id(connection, code):
+    room_types = Base.metadata.tables["room_types"]
+    new_type = insert(room_types).values(code=code, name=code).on_conflict_do_nothing(
+        index_elements=[func.lower(room_types.c.code)],
+    ).returning(room_types.c.id)
+    room_type_id = connection.scalar(new_type)
+    if room_type_id is not None:
+        return room_type_id
+    return connection.execute(select(room_types.c.id).where(
+        func.lower(room_types.c.code) == func.lower(code),
+    )).scalar_one()
+
+
+def copy_rows(source, destination, tables, columns):
+    type_ids = {}
+    for name in TABLES:
+        rows = source.execution_options(stream_results=True).execute(
+            transfer_rows(tables, name, columns[name]),
+        ).mappings()
+        try:
+            while batch := rows.fetchmany(500):
+                values = [dict(row) for row in batch]
+                if name == "cinema_rooms":
+                    for room in values:
+                        code = room.pop("room_type")
+                        if len(code) > 30:
+                            raise ValueError(f"cinema_rooms row {room['id']} has a normalized room type code longer than 30 characters")
+                        if code not in type_ids:
+                            type_ids[code] = resolve_room_type_id(destination, code)
+                        room["room_type_id"] = type_ids[code]
+                destination.execute(Base.metadata.tables[name].insert(), values)
+        finally:
+            rows.close()
+            source.execution_options(stream_results=False)
 
 
 def sequence_value(connection, name):
@@ -75,12 +130,9 @@ def transfer(source,target,*,apply=False,frozen=False):
             if not apply: raise ValueError("Cinema checksums differ")
             if any(item["rows"] for item in current.values()) or dst.execute(text("SELECT count(*) FROM cinema_operations")).scalar_one():
                 raise ValueError("Destination is not empty; refusing overwrite")
-            for name in TABLES:
-                rows=src.execution_options(stream_results=True).execute(select(reflected[name]).order_by(*reflected[name].primary_key.columns)).mappings()
-                while batch:=rows.fetchmany(500): dst.execute(Base.metadata.tables[name].insert(),[dict(row) for row in batch])
-                rows.close(); src.execution_options(stream_results=False)
-            reseed(src,dst)
+            copy_rows(src,dst,reflected,columns)
             if snapshot(dst,Base.metadata.tables,columns)!=before: raise ValueError("Post-copy checksum mismatch")
+            reseed(src,dst)
     return dict(verified=True,copied=True,tables=before)
 
 

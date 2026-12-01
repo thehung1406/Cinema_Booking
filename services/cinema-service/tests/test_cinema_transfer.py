@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine,MetaData,Table,text
 from sqlalchemy.orm import Session
-from cinema_service.migrate import transfer,TABLES
-from cinema_service.models import Showtime,Theater
+from cinema_service.migrate import transfer,TABLES,sequence_value
+from cinema_service.models import CinemaRoom,Showtime,Theater
 
 
 def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequence_highwater(cinema_store):
@@ -17,9 +17,14 @@ def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequen
         for name in TABLES: Table(name,metadata,autoload_with=root,resolve_fks=False)
         metadata.create_all(source)
         fact=dict(id=88,title='Snapshot',catalog_version=1,format_ids=[77],format_name='2D')
+        with cinema_store.begin() as conn:
+            vip_id = conn.execute(text("INSERT INTO room_types (code, name) VALUES ('vip', 'VIP Screen') RETURNING id")).scalar_one()
         with source.begin() as conn:
             conn.execute(metadata.tables['theaters'].insert().values(id=41,name='Theater',address='Test',city='Test'))
-            conn.execute(metadata.tables['cinema_rooms'].insert().values(id=42,theater_id=41,name='Room',capacity=10,status='ACTIVE'))
+            conn.execute(metadata.tables['cinema_rooms'].insert(), [
+                dict(id=room_id, theater_id=41, name=f'Room {room_id}', capacity=10, status='ACTIVE', room_type=code)
+                for room_id, code in [(42, None), (43, '   '), (44, ' laser '), (45, 'LaSeR'), (46, ' VIP ')]
+            ])
             conn.execute(metadata.tables['seat_types'].insert().values(id=43,room_id=42,name='Standard',base_price='12345.67'))
             conn.execute(metadata.tables['seats'].insert().values(id=44,room_id=42,seat_type_id=43,seat_name='A1',status='ACTIVE'))
             conn.execute(metadata.tables['showtimes'].insert().values(id=45,room_id=42,film_id=88,format_id=77,
@@ -30,7 +35,23 @@ def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequen
         assert result['verified'] and result['copied'] and set(result['tables'])==set(TABLES)
         assert transfer(source,cinema_store)['verified']
         assert not transfer(source,cinema_store,apply=True,frozen=True)['copied']
+        with cinema_store.begin() as conn:
+            conn.execute(text("UPDATE cinema_rooms SET room_type_id = (SELECT id FROM room_types WHERE code = 'IMAX') WHERE id = 46"))
+        with pytest.raises(ValueError, match='Cinema checksums differ'):
+            transfer(source, cinema_store)
+        with cinema_store.begin() as conn:
+            conn.execute(text('UPDATE cinema_rooms SET room_type_id = :id WHERE id = 46'), {'id': vip_id})
+        with source.connect() as conn:
+            assert conn.execute(text('SELECT room_type FROM cinema_rooms ORDER BY id')).scalars().all() == [
+                None, '   ', ' laser ', 'LaSeR', ' VIP ',
+            ]
+        with cinema_store.connect() as conn:
+            assert all(sequence_value(conn, name) >= 3000000 for name in TABLES)
+            assert conn.execute(text("SELECT count(*) FROM room_types WHERE code = 'LASER'")).scalar_one() == 1
+            assert conn.execute(text("SELECT name FROM room_types WHERE id = :id"), {'id': vip_id}).scalar_one() == 'VIP Screen'
         with Session(cinema_store) as db:
+            assert [db.get(CinemaRoom, room_id).room_type for room_id in range(42, 47)] == ['2D', '2D', 'LASER', 'LASER', 'vip']
+            assert db.get(CinemaRoom, 46).room_type_id == vip_id
             assert db.get(Showtime,45).catalog_film_snapshot==fact
             assert db.execute(text('SELECT base_price FROM seat_types WHERE id=43')).scalar_one()==__import__('decimal').Decimal('12345.67')
             new=Theater(name='New',address='Test',city='Test'); db.add(new); db.commit()
