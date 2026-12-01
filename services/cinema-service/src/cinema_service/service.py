@@ -6,7 +6,7 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select, func, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from .models import Theater, CinemaRoom, SeatType, Seat, Showtime, Publication, Operation, utcnow
-from .contracts import SalesSnapshot
+from .contracts import SalesSnapshot, normalize_snapshot
 from .schemas import RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
 from .clients import RemoteFailure
 
@@ -55,7 +55,7 @@ def snapshot(db, show, version):
 
 
 def may_open(payload):
-    item = SalesSnapshot.model_validate(payload)
+    item = SalesSnapshot.model_validate(normalize_snapshot(payload))
     return item.status=="ACTIVE" and item.room.status=="ACTIVE" and any(s.status=="ACTIVE" for s in item.seats) and datetime.combine(item.show_date,item.start_time)>datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).replace(tzinfo=None)
 
 
@@ -199,6 +199,8 @@ def publish_show(db, op, show, pub, progress, clients):
         return True
     if not pub.acknowledged:
         epoch = next_epoch(db, show, progress, f"import:{show.id}")
+        if isinstance(pub.snapshot, dict) and "catalog_binding_id" in pub.snapshot:
+            progress[f"normalized:{show.id}"] = True
         op.progress = dict(progress)
         db.commit()
         clients.install(pub.snapshot, epoch)
@@ -210,7 +212,10 @@ def publish_show(db, op, show, pub, progress, clients):
         epoch = next_epoch(db, show, progress, open_key)
         op.progress = dict(progress)
         db.commit()
-        clients.open(pub.snapshot, epoch)
+        if isinstance(pub.snapshot, dict) and "catalog_binding_id" in pub.snapshot and not progress.get(f"normalized:{show.id}"):
+            clients.open(pub.snapshot, epoch, digest=pub.digest)
+        else:
+            clients.open(pub.snapshot, epoch)
         show.sales_state = "OPEN"
     else:
         if open_key in progress:
@@ -231,6 +236,57 @@ def publish_show(db, op, show, pub, progress, clients):
     return True
 
 
+def _parse_catalog_date(value):
+    if value is None:
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ") from exc
+    raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+
+
+def _build_film_snapshot(film, item):
+    if not isinstance(film.get("title"), str) or not film["title"]:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    catalog_version = film.get("catalog_version")
+    if not isinstance(catalog_version, int) or isinstance(catalog_version, bool) or catalog_version <= 0:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    format_ids = film.get("format_ids")
+    formats = film.get("formats")
+    if not isinstance(format_ids, list) or not isinstance(formats, list) or len(format_ids) != len(formats):
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    try:
+        format_map = dict(zip(format_ids, formats))
+    except TypeError as exc:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ") from exc
+    format_name = format_map.get(item.format_id)
+    if format_name is not None and not isinstance(format_name, str):
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    if not format_name:
+        raise HTTPException(409, "Phim không hỗ trợ định dạng đã chọn")
+    release_date = _parse_catalog_date(film.get("release_date"))
+    end_date = _parse_catalog_date(film.get("end_date"))
+    if (release_date and item.show_date < release_date) or (end_date and item.show_date > end_date):
+        raise HTTPException(409, "Ngày chiếu ngoài thời gian phát hành phim")
+    duration = film.get("duration_minutes")
+    if duration is not None and (not isinstance(duration, int) or isinstance(duration, bool)):
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ")
+    minutes = (
+        datetime.combine(item.show_date, item.end_time)
+        - datetime.combine(item.show_date, item.start_time)
+    ).total_seconds() / 60
+    if not duration or duration <= 0 or minutes < duration:
+        raise HTTPException(409, "Khoảng chiếu phải đủ thời lượng phim")
+    try:
+        return jsonable_encoder({**film, "format_name": format_name})
+    except (ValueError, TypeError) as exc:
+        raise RemoteFailure(503, "Dữ liệu phim từ Catalog không hợp lệ") from exc
+
+
 def execute(engine, op_id, clients, *, manual_bootstrap=False):
     # Session advisory lock survives phase commits and is released on crash.
     from sqlalchemy.orm import Session
@@ -245,6 +301,12 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                 if not manual_bootstrap and op.next_retry_at and op.next_retry_at > utcnow(): return
                 try:
                     progress=dict(op.progress)
+                    if op.phase == "CATALOG_FINALIZE":
+                        finish(db, op, op.result or {"id": op.target_id, "sales_state": "OPEN"})
+                        return
+                    if op.phase == "COMPENSATING":
+                        fail(db, op, progress.get("failure", op.message or "Tác vụ không thể hoàn tất"))
+                        return
                     if "shows" not in progress:
                         shows=[] if op.kind=="SHOW_CREATE" else ([get(db,Showtime,op.target_id)] if op.kind in {"SHOW_UPDATE","SHOW_DELETE","OPEN","CLOSE","PUBLISH"} else room_shows(db,op.room_id))
                         progress["shows"]=[s.id for s in shows]
@@ -292,34 +354,7 @@ def execute(engine, op_id, clients, *, manual_bootstrap=False):
                             )
                             if film is None:
                                 raise HTTPException(409, "Phim không tồn tại hoặc đã ngừng hoạt động")
-                            format_ids = film.get("format_ids") or []
-                            formats = film.get("formats") or []
-                            format_map = dict(zip(format_ids, formats))
-                            format_name = format_map.get(item.format_id)
-                            if not format_name:
-                                raise HTTPException(409, "Phim không hỗ trợ định dạng đã chọn")
-                            release_date = (
-                                date.fromisoformat(film["release_date"])
-                                if isinstance(film.get("release_date"), str)
-                                else film.get("release_date")
-                            )
-                            end_date = (
-                                date.fromisoformat(film["end_date"])
-                                if isinstance(film.get("end_date"), str)
-                                else film.get("end_date")
-                            )
-                            if (release_date and item.show_date < release_date) or (
-                                end_date and item.show_date > end_date
-                            ):
-                                raise HTTPException(409, "Ngày chiếu ngoài thời gian phát hành phim")
-                            minutes = (
-                                datetime.combine(item.show_date, item.end_time)
-                                - datetime.combine(item.show_date, item.start_time)
-                            ).total_seconds() / 60
-                            duration = film.get("duration_minutes")
-                            if not duration or minutes < duration:
-                                raise HTTPException(409, "Khoảng chiếu phải đủ thời lượng phim")
-                            progress["film_snapshot"] = jsonable_encoder({**film, "format_name": format_name})
+                            progress["film_snapshot"] = _build_film_snapshot(film, item)
                         result=apply_mutation(db,op,progress)
                         op.result=jsonable_encoder(result); op.progress=dict(progress)
                         start_phase(op, "PUBLISHING")

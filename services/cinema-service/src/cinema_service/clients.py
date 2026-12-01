@@ -1,5 +1,5 @@
 import httpx
-from .contracts import SalesSnapshot
+from .contracts import SalesSnapshot, normalize_snapshot
 
 
 class RemoteFailure(Exception):
@@ -42,16 +42,17 @@ class Clients:
         return data
 
     def install(self, snapshot, epoch):
-        snapshot = SalesSnapshot.model_validate(snapshot)
+        snapshot = SalesSnapshot.model_validate(normalize_snapshot(snapshot))
         digest = snapshot.digest()
         data = self.booking("POST", f"/{snapshot.showtime_id}/import", json={"epoch":epoch,"snapshot":snapshot.model_dump(mode="json"),"digest":digest})
         if data.get("showtime_id") != snapshot.showtime_id or data.get("acknowledged") is not True or data.get("digest") != digest or data.get("sales_version") != snapshot.sales_version or data.get("epoch") != epoch:
             raise RemoteFailure(503,"Chưa nhận đủ ACK cấu hình bán vé")
         return data
 
-    def open(self, snapshot, epoch):
-        snapshot = SalesSnapshot.model_validate(snapshot)
-        data = self.booking("POST", f"/{snapshot.showtime_id}/open", json={"epoch":epoch,"sales_version":snapshot.sales_version,"digest":snapshot.digest()})
-        if data.get("sales_version") != snapshot.sales_version or data.get("is_open") is not True or data.get("digest") != snapshot.digest() or data.get("epoch") != epoch:
+    def open(self, snapshot, epoch, *, digest=None):
+        snapshot = SalesSnapshot.model_validate(normalize_snapshot(snapshot))
+        expected_digest = digest or snapshot.digest()
+        data = self.booking("POST", f"/{snapshot.showtime_id}/open", json={"epoch":epoch,"sales_version":snapshot.sales_version,"digest":expected_digest})
+        if data.get("sales_version") != snapshot.sales_version or data.get("is_open") is not True or data.get("digest") != expected_digest or data.get("epoch") != epoch:
             raise RemoteFailure(503,"Chưa xác nhận mở bán")
         return data

@@ -363,6 +363,7 @@ def test_showtime_create_and_update_validate_catalog_batch_and_complete_to_done(
         [
             {
                 "id": 101,
+                "title": "Test film",
                 "catalog_version": 1,
                 "format_ids": [201],
                 "formats": ["2D"],
@@ -374,6 +375,7 @@ def test_showtime_create_and_update_validate_catalog_batch_and_complete_to_done(
         [
             {
                 "id": 101,
+                "title": "Test film",
                 "catalog_version": 1,
                 "format_ids": [201, 202],
                 "formats": ["2D", "IMAX"],
@@ -385,6 +387,7 @@ def test_showtime_create_and_update_validate_catalog_batch_and_complete_to_done(
         [
             {
                 "id": 101,
+                "title": "Test film",
                 "catalog_version": 1,
                 "format_ids": [201, 202],
                 "formats": ["2D", "IMAX"],
@@ -396,6 +399,7 @@ def test_showtime_create_and_update_validate_catalog_batch_and_complete_to_done(
         [
             {
                 "id": 101,
+                "title": "Test film",
                 "catalog_version": 1,
                 "format_ids": [201, 202],
                 "formats": ["2D", "IMAX"],
@@ -457,6 +461,7 @@ def test_database_exclusion_rejection_fails_showtime_and_releases_room(cinema_st
             return [
                 {
                     "id": 101,
+                    "title": "Test film",
                     "catalog_version": 1,
                     "format_ids": [201],
                     "formats": ["2D"],
@@ -641,3 +646,239 @@ def test_bootstrap_retry_after_lost_open_ack_does_not_replay_older_close(cinema_
     finally:
         source.dispose()
         with cinema_store.begin() as conn: conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+
+
+def test_legacy_publication_with_catalog_binding_id_opens_and_installs_cleanly(cinema_store):
+    import json as py_json
+    from hashlib import sha256
+
+    seed(cinema_store)
+    with Session(cinema_store) as db:
+        show = db.get(Showtime, 1)
+        snap = service.snapshot(db, show, 1)
+        normalized_digest = snap.digest()
+        legacy_snapshot = {**snap.model_dump(mode="json"), "catalog_binding_id": "legacy-binding-1"}
+        legacy_digest = sha256(
+            py_json.dumps(legacy_snapshot, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+        ).hexdigest()
+        assert service.may_open(legacy_snapshot) is True
+        db.add(
+            Publication(
+                showtime_id=1,
+                sales_version=1,
+                snapshot=legacy_snapshot,
+                digest=legacy_digest,
+                acknowledged=True,
+            )
+        )
+        show.sales_version = 1
+        db.commit()
+        op_id = service.create_operation(db, "OPEN", {}, 1, 1, 91)
+
+    open_requests = []
+    import_requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = py_json.loads(request.content.decode()) if request.content else {}
+        if request.url.path == "/internal/v1/sales/1/close":
+            return httpx.Response(200, json={"epoch": body["epoch"], "is_open": False})
+        if request.url.path == "/internal/v1/sales/1/open":
+            open_requests.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "sales_version": body["sales_version"],
+                    "is_open": True,
+                    "digest": body["digest"],
+                    "epoch": body["epoch"],
+                },
+            )
+        if request.url.path == "/internal/v1/sales/1/import":
+            import_requests.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "showtime_id": 1,
+                    "acknowledged": True,
+                    "digest": body["digest"],
+                    "sales_version": 1,
+                    "epoch": body["epoch"],
+                },
+            )
+        return httpx.Response(404)
+
+    settings = Settings(service_key="k" * 32)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        clients = Clients(settings, http)
+        service.execute(cinema_store, op_id, clients)
+        clients.install(legacy_snapshot, 5)
+
+    assert len(open_requests) == 1
+    assert open_requests[0]["digest"] == legacy_digest
+    assert len(import_requests) == 1
+    assert "catalog_binding_id" not in import_requests[0]["snapshot"]
+    assert import_requests[0]["digest"] == normalized_digest
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase) == ("DONE", "DONE")
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert db.get(Showtime, 1).sales_state == "OPEN"
+
+
+@pytest.mark.parametrize("cinema_store", ["cinema_005"], indirect=True)
+def test_cinema_006_migration_closes_legacy_finalize_and_compensating_operations(cinema_store):
+    with cinema_store.begin() as conn:
+        conn.execute(text("INSERT INTO theaters (id, name, address, city) VALUES (1, 'Cinema', 'Test', 'Test')"))
+        conn.execute(
+            text(
+                "INSERT INTO cinema_rooms (id, theater_id, name, capacity, status, operation_id) "
+                "VALUES (1, 1, 'Room 1', 10, 'ACTIVE', 'op-finalize'), "
+                "(2, 1, 'Room 2', 10, 'ACTIVE', 'op-compensate')"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO cinema_operations "
+                "(id, room_id, kind, target_id, payload, progress, phase, status, message, actor_id, retry_count, next_retry_at, created_at, updated_at) "
+                "VALUES "
+                "('op-finalize', 1, 'SHOW_CREATE', 1, '{}', '{\"rooms\":[1]}', 'CATALOG_FINALIZE', 'RETRY', 'Finalizing', 91, 2, now(), now(), now()), "
+                "('op-compensate', 2, 'SHOW_CREATE', 2, '{}', '{\"rooms\":[2],\"failure\":\"Catalog failure\"}', 'COMPENSATING', 'NEEDS_ATTENTION', 'Compensating', 91, 3, now(), now(), now())"
+            )
+        )
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    with Session(cinema_store) as db:
+        finalize_op = db.get(Operation, "op-finalize")
+        assert (finalize_op.phase, finalize_op.status, finalize_op.retry_count, finalize_op.next_retry_at) == (
+            "DONE",
+            "DONE",
+            0,
+            None,
+        )
+        assert finalize_op.message == "Đã hoàn tất và xác nhận cấu hình bán vé"
+        compensate_op = db.get(Operation, "op-compensate")
+        assert (compensate_op.status, compensate_op.message, compensate_op.retry_count, compensate_op.next_retry_at) == (
+            "FAILED",
+            "Catalog failure",
+            0,
+            None,
+        )
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert db.get(CinemaRoom, 2).operation_id is None
+
+
+@pytest.mark.parametrize(
+    "bad_film",
+    [
+        {
+            "id": 101,
+            "title": "",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 0,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": "2D",
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": "",
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": "bad-date",
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": 120,
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": "120",
+        },
+        {
+            "id": 101,
+            "title": "Film",
+            "catalog_version": 1,
+            "format_ids": [201],
+            "formats": ["2D"],
+            "release_date": (date.today() + timedelta(days=1)).isoformat(),
+            "end_date": (date.today() + timedelta(days=30)).isoformat(),
+            "duration_minutes": True,
+        },
+    ],
+    ids=[
+        "empty_title",
+        "zero_catalog_version",
+        "missing_catalog_version",
+        "non_list_format_ids",
+        "empty_release_date",
+        "bad_release_date",
+        "string_duration_minutes",
+        "bool_duration_minutes",
+    ],
+)
+def test_malformed_catalog_batch_payload_defers_to_retry(cinema_store, bad_film):
+    seed(cinema_store)
+
+    class MalformedPeer(Peer):
+        def catalog(self, *args, **kwargs):
+            return [dict(bad_film)]
+
+    with Session(cinema_store) as db:
+        body = dict(
+            film_id=101,
+            format_id=201,
+            room_id=1,
+            show_date=(date.today() + timedelta(days=6)).isoformat(),
+            start_time="18:00",
+            end_time="20:00",
+        )
+        op_id = service.create_operation(db, "SHOW_CREATE", body, 1, None, 91)
+    service.execute(cinema_store, op_id, MalformedPeer())
+    with Session(cinema_store) as db:
+        op = db.get(Operation, op_id)
+        assert (op.status, op.phase, op.retry_count) == ("RETRY", "APPLYING", 1)
+        assert db.get(CinemaRoom, 1).operation_id == op_id
