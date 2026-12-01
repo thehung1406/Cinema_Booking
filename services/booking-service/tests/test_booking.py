@@ -274,6 +274,7 @@ def test_showtime_facts_apply_start_time_before_limit(booking_store):
 
 @pytest.mark.parametrize("booking_store", ["booking_006"], indirect=True)
 def test_upgrade_booking_006_to_007_merges_booking_details_and_preserves_reporting(booking_store):
+    import json
     from datetime import datetime, timezone
     from pathlib import Path
     from alembic import command
@@ -293,12 +294,28 @@ def test_upgrade_booking_006_to_007_merges_booking_details_and_preserves_reporti
         seats=[dict(id=i, seat_name=f'A{i}', seat_type_id=501, seat_type='Standard',
                     price=f'{70000 + i * 5000}.00', status='ACTIVE') for i in range(1, 6)],
     )
-    with Session(booking_store) as db:
-        sales.close(db, 1, 1)
-        sales.install(db, pub, pub.digest(), 2)
-        sales.open_sales(db, 1, 1, pub.digest(), 3)
 
     with booking_store.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO booking_sales_configurations(
+                showtime_id, sales_version, digest, film_id, room_id, theater_id,
+                show_date, start_time, end_time, status, snapshot, imported_at
+            ) VALUES (
+                1, 1, :digest, 101, 301, 401,
+                :show_date, :start_time, :end_time, 'ACTIVE', CAST(:snapshot AS jsonb), :stamp
+            )
+        """), {
+            "digest": pub.digest(),
+            "show_date": pub.show_date,
+            "start_time": pub.start_time,
+            "end_time": pub.end_time,
+            "snapshot": json.dumps(pub.model_dump(mode="json")),
+            "stamp": stamp,
+        })
+        conn.execute(text("""
+            INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
+            VALUES (1, 1, 3, 'OPEN', true)
+        """))
         for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status"):
             conn.execute(text(f"ALTER TABLE {tbl} DISABLE TRIGGER USER"))
         conn.execute(text("""
