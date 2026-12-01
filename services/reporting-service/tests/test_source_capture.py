@@ -169,9 +169,9 @@ def test_capture_upgrade_preserves_checkpoint_and_seeds_untracked_import(booking
             ) VALUES (
                 1, 1, :digest, 2000001, 2000003, 2000004,
                 CURRENT_DATE + 5, TIME '18:00', TIME '20:00', 'ACTIVE',
-                '{"seats":[{"id":1,"status":"ACTIVE"}]}'::jsonb, CURRENT_TIMESTAMP
+                CAST(:snapshot AS jsonb), CURRENT_TIMESTAMP
             )
-        """), {"digest": "a" * 64})
+        """), {"digest": "a" * 64, "snapshot": '{"seats":[{"id":1,"status":"ACTIVE"}]}'})
         conn.execute(text("""
             INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
             VALUES (1, 1, 3, 'OPEN', true)
