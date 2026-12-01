@@ -6,11 +6,35 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class AdminInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
+
+class RoomTypeWrite(AdminInput):
+    code: str = Field(min_length=1, max_length=30)
+    name: str = Field(min_length=1, max_length=50)
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def normalize_code(cls, value):
+        return value.strip().upper() if isinstance(value, str) else value
+
+
+class RoomTypeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name: str
+
+
+class RoomTypePage(BaseModel):
+    items: list[RoomTypeRead]
+    total: int
+
+
 class RoomWrite(AdminInput):
     theater_id: int = Field(gt=0)
     name: str = Field(min_length=1, max_length=50)
     capacity: int = Field(gt=0, le=2000)
-    room_type: str | None = Field(default=None, max_length=50)
+    room_type_id: int = Field(gt=0, strict=True)
     status: Literal["ACTIVE", "MAINTENANCE"] = "ACTIVE"
 
 

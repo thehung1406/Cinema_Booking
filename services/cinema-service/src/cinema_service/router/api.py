@@ -10,17 +10,26 @@ from fastapi.responses import JSONResponse
 
 from pydantic import BaseModel, Field
 
-from sqlalchemy import case, select, func, text
+from sqlalchemy import case, select, func, or_, text
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from cinema_platform.auth import AuthError, require_service_caller
 
-from ..models import Theater, CinemaRoom, Seat, SeatType, Showtime, Operation
+from ..models import Theater, CinemaRoom, RoomType, Seat, SeatType, Showtime, Operation
 
-from ..schemas import OperationRead, RoomWrite, SeatWrite, PriceWrite, ShowtimeWrite
+from ..schemas import (
+    OperationRead,
+    RoomTypePage,
+    RoomTypeRead,
+    RoomTypeWrite,
+    RoomWrite,
+    SeatWrite,
+    PriceWrite,
+    ShowtimeWrite,
+)
 
 from ..public_schemas import (
     TheaterRead,
@@ -212,7 +221,11 @@ def create_router(app, engine, settings, logger):
         limit: int = Query(50, ge=1, le=200),
         db=Depends(database),
     ):
-        query = select(CinemaRoom).where(CinemaRoom.deleted_at.is_(None))
+        query = (
+            select(CinemaRoom)
+            .options(selectinload(CinemaRoom.room_type_item))
+            .where(CinemaRoom.deleted_at.is_(None))
+        )
         if theater_id is not None:
             query = query.where(CinemaRoom.theater_id == theater_id)
         return list(db.scalars(query.order_by(CinemaRoom.id).offset(skip).limit(limit)))
@@ -224,6 +237,7 @@ def create_router(app, engine, settings, logger):
         return list(
             db.scalars(
                 select(CinemaRoom)
+                .options(selectinload(CinemaRoom.room_type_item))
                 .where(
                     CinemaRoom.theater_id == theater_id, CinemaRoom.deleted_at.is_(None)
                 )
@@ -310,9 +324,14 @@ def create_router(app, engine, settings, logger):
                 service.data(r)
                 for r in db.scalars(
                     select(CinemaRoom)
+                    .options(selectinload(CinemaRoom.room_type_item))
                     .where(CinemaRoom.deleted_at.is_(None))
                     .order_by(CinemaRoom.name)
                 )
+            ],
+            room_types=[
+                service.data(item)
+                for item in db.scalars(select(RoomType).order_by(RoomType.name, RoomType.id))
             ],
         )
 
@@ -331,6 +350,74 @@ def create_router(app, engine, settings, logger):
         db.commit()
         return service.data(item)
 
+    @router.get("/admin/room-types", response_model=RoomTypePage)
+    def admin_room_types(
+        q: str = Query("", max_length=100),
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=200),
+        user=Depends(require("rooms.manage")),
+        db=Depends(database),
+    ):
+        query = select(RoomType)
+        if q := q.strip():
+            query = query.where(
+                or_(
+                    RoomType.code.icontains(q, autoescape=True),
+                    RoomType.name.icontains(q, autoescape=True),
+                )
+            )
+        return page(db, query.order_by(RoomType.id), offset, limit)
+
+    @router.post(
+        "/admin/room-types",
+        status_code=201,
+        response_model=RoomTypeRead,
+        responses={409: {"description": "Room type code already exists"}},
+        dependencies=[Depends(writes)],
+    )
+    def create_room_type(
+        body: RoomTypeWrite, user=Depends(require("rooms.manage")), db=Depends(database)
+    ):
+        item = RoomType(**body.model_dump())
+        service.save_room_type(db, item)
+        return item
+
+    @router.put(
+        "/admin/room-types/{room_type_id}",
+        response_model=RoomTypeRead,
+        responses={
+            404: {"description": "Room type not found"},
+            409: {"description": "Room type code already exists"},
+        },
+        dependencies=[Depends(writes)],
+    )
+    def update_room_type(
+        room_type_id: int,
+        body: RoomTypeWrite,
+        user=Depends(require("rooms.manage")),
+        db=Depends(database),
+    ):
+        item = service.get(db, RoomType, room_type_id, lock=True)
+        item.code = body.code
+        item.name = body.name
+        service.save_room_type(db, item)
+        return item
+
+    @router.delete(
+        "/admin/room-types/{room_type_id}",
+        status_code=204,
+        responses={
+            404: {"description": "Room type not found"},
+            409: {"description": "Room type is in use"},
+        },
+        dependencies=[Depends(writes)],
+    )
+    def delete_room_type(
+        room_type_id: int, user=Depends(require("rooms.manage")), db=Depends(database)
+    ):
+        service.delete_room_type(db, room_type_id)
+        db.commit()
+
     @router.get("/admin/rooms")
     def admin_rooms(
         q: str = Query("", max_length=100),
@@ -340,7 +427,11 @@ def create_router(app, engine, settings, logger):
         user=Depends(require("rooms.manage")),
         db=Depends(database),
     ):
-        query = select(CinemaRoom).where(CinemaRoom.deleted_at.is_(None))
+        query = (
+            select(CinemaRoom)
+            .options(selectinload(CinemaRoom.room_type_item))
+            .where(CinemaRoom.deleted_at.is_(None))
+        )
         if q:
             query = query.where(CinemaRoom.name.icontains(q, autoescape=True))
         if theater_id:
@@ -352,7 +443,10 @@ def create_router(app, engine, settings, logger):
         body: RoomWrite, user=Depends(require("rooms.manage")), db=Depends(database)
     ):
         service.get(db, Theater, body.theater_id, lock=True)
-        item = CinemaRoom(**body.model_dump())
+        room_type = service.get(db, RoomType, body.room_type_id, lock=True)
+        item = CinemaRoom(
+            **body.model_dump(exclude={"room_type_id"}), room_type_item=room_type
+        )
         db.add(item)
         db.commit()
         return service.data(item)

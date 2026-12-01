@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Film, Armchair, CalendarDays, Tags, Users, BookOpen, ChartColumn, Shield, ArrowLeft, LogOut, MessageSquare } from "lucide-react";
+import { Film, Armchair, Layers, CalendarDays, Tags, Users, BookOpen, ChartColumn, Shield, ArrowLeft, LogOut, MessageSquare } from "lucide-react";
 import api from "../../config/api";
 import { AUTH_SESSION_CHANGED_EVENT, clearSession, getAccessToken } from "../../services/authStorage";
 import "./admin.css";
@@ -10,6 +10,7 @@ const navGroups = { films: "Nội dung & vận hành", employees: "Tài khoản 
 const sections = [
   ["films", "Phim", "films.manage", <Film size={19} aria-hidden="true" />],
   ["rooms", "Phòng chiếu & ghế", "rooms.manage", <Armchair size={19} aria-hidden="true" />],
+  ["room-types", "Loại phòng chiếu", "rooms.manage", <Layers size={19} aria-hidden="true" />],
   ["showtimes", "Lịch chiếu", "showtimes.manage", <CalendarDays size={19} aria-hidden="true" />],
   ["prices", "Giá vé", "seat_types.manage", <Tags size={19} aria-hidden="true" />],
   ["reviews", "Nhận xét người dùng", "reviews.moderate", <MessageSquare size={19} aria-hidden="true" />],

@@ -12,10 +12,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError,DBAPIError
-from cinema_service.models import Theater,CinemaRoom,SeatType,Seat,Showtime,Publication,Operation
+from cinema_service.models import Theater,CinemaRoom,RoomType,SeatType,Seat,Showtime,Publication,Operation
 from cinema_service import service
 from cinema_service.clients import Clients,RemoteFailure
 from cinema_service.config import Settings
+from cinema_service.contracts import SalesSnapshot
 from cinema_service.main import create_app
 from cinema_service.worker import due_operation_ids
 
@@ -23,7 +24,8 @@ from cinema_service.worker import due_operation_ids
 def seed(engine):
     with Session(engine) as db:
         db.add(Theater(id=1,name="Test cinema",address="Test",city="Test")); db.flush()
-        db.add(CinemaRoom(id=1,theater_id=1,name="Room",capacity=1,status="ACTIVE")); db.flush()
+        room_type_id = db.scalar(select(RoomType.id).where(RoomType.code == "2D"))
+        db.add(CinemaRoom(theater_id=1,name="Room",capacity=1,room_type_id=room_type_id,status="ACTIVE")); db.flush()
         db.add(SeatType(id=1,room_id=1,name="Standard",base_price=75000)); db.flush()
         db.add(Seat(room_id=1,seat_type_id=1,seat_name="A1",status="ACTIVE"))
         db.add(Showtime(film_id=101,format_id=201,room_id=1,show_date=date.today()+timedelta(days=5),
@@ -262,6 +264,185 @@ def test_api_auth_accepted_state_and_open_validation(cinema_store):
         assert client.post('/internal/v1/reporting/snapshots',headers=ai_headers).status_code==403
 
 
+@pytest.fixture
+def cinema_admin_client(cinema_store):
+    identity = {
+        "user_id": 91,
+        "role": "ADMIN",
+        "permissions": ["rooms.manage"],
+        "is_active": True,
+    }
+    settings = Settings(writes_enabled=True)
+    app = create_app(
+        settings,
+        engine=cinema_store,
+        auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=identity)),
+    )
+    with TestClient(app, headers={"Authorization": "Bearer test"}) as client:
+        yield client, identity, settings
+
+
+def test_room_type_permissions_and_write_guard(cinema_admin_client):
+    client, identity, settings = cinema_admin_client
+    path = "/admin/room-types"
+    body = {"code": "VIP", "name": "VIP"}
+    mutations = [
+        ("POST", path, body),
+        ("PUT", f"{path}/1", body),
+        ("DELETE", f"{path}/1", None),
+    ]
+    for method, url, payload in [("GET", path, None), *mutations]:
+        assert client.request(method, url, json=payload, headers={"Authorization": ""}).status_code == 401
+    identity["permissions"] = ["seat_types.manage"]
+    for method, url, payload in [("GET", path, None), *mutations]:
+        assert client.request(method, url, json=payload).status_code == 403
+    identity["permissions"] = ["rooms.manage"]
+    settings.writes_enabled = False
+    assert client.get(path).status_code == 200
+    for method, url, payload in mutations:
+        assert client.request(method, url, json=payload).status_code == 503
+
+
+def test_room_type_crud_search_and_validation(cinema_admin_client):
+    client, _, _ = cinema_admin_client
+    path = "/admin/room-types"
+    response = client.post(path, json={"code": " vip ", "name": " Premium Screen "})
+    assert response.status_code == 201
+    item = response.json()
+    assert item == {"id": item["id"], "code": "VIP", "name": "Premium Screen"}
+    item_path = f"{path}/{item['id']}"
+    assert client.get(path, params={"q": " vIp "}).json() == {"items": [item], "total": 1}
+    assert client.get(path, params={"q": "premium", "offset": 1, "limit": 1}).json() == {
+        "items": [],
+        "total": 1,
+    }
+    duplicate = client.post(path, json={"code": "vip", "name": "Duplicate"})
+    assert duplicate.status_code == 409
+    assert duplicate.json() == {"detail": "Mã loại phòng đã tồn tại"}
+    assert client.put(item_path, json={"code": "imax", "name": "Duplicate"}).status_code == 409
+    for payload in [
+        {"code": "", "name": "Valid"},
+        {"code": "  ", "name": "Valid"},
+        {"code": "VALID", "name": "  "},
+        {"code": "VALID", "name": "X" * 51},
+        {"code": "ß" * 16, "name": "Valid"},
+        {"code": "X" * 31, "name": "Valid"},
+    ]:
+        assert client.post(path, json=payload).status_code == 422
+    updated = {"id": item["id"], "code": "SCREENX", "name": "Immersive"}
+    response = client.put(item_path, json={"code": " screenX ", "name": " Immersive "})
+    assert response.status_code == 200 and response.json() == updated
+    assert updated in client.get("/admin/catalog").json()["room_types"]
+    response = client.delete(item_path)
+    assert response.status_code == 204 and response.content == b""
+    assert client.put(item_path, json={"code": "SCREENX", "name": "Immersive"}).status_code == 404
+    assert client.delete(item_path).status_code == 404
+    assert client.get(path, params={"q": "immersive"}).json() == {"items": [], "total": 0}
+
+
+def test_room_type_code_conflict_under_concurrent_create(cinema_admin_client, cinema_store):
+    client, _, _ = cinema_admin_client
+    barrier = Barrier(2)
+
+    def create(code):
+        barrier.wait(timeout=10)
+        return client.post("/admin/room-types", json={"code": code, "name": "Premium"})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(reply.status_code for reply in pool.map(create, ("VIP", " vip "))) == [201, 409]
+    with pytest.raises(IntegrityError):
+        with cinema_store.begin() as conn:
+            conn.execute(text("INSERT INTO room_types (code, name) VALUES ('vip', 'Duplicate')"))
+
+
+def test_room_types_for_room_writes_and_publications(cinema_store, cinema_admin_client):
+    seed(cinema_store)
+    client, _, _ = cinema_admin_client
+    with Session(cinema_store) as db:
+        old = service.snapshot(db, db.get(Showtime, 1), 1).model_dump(mode="json")
+        old["room"]["room_type"] = None
+        old_digest = SalesSnapshot.model_validate(old).digest()
+        db.add(Publication(showtime_id=1, sales_version=1, digest=old_digest, snapshot=old))
+        db.get(Showtime, 1).sales_version = 1
+        db.commit()
+
+    type_response = client.post("/admin/room-types", json={"code": "vip", "name": "VIP"})
+    assert type_response.status_code == 201
+    room_type_id = type_response.json()["id"]
+    type_path = f"/admin/room-types/{room_type_id}"
+    path = "/admin/rooms"
+    body = {"theater_id": 1, "name": "Upgraded room", "capacity": 10}
+    for method, url in [("POST", path), ("PUT", f"{path}/1")]:
+        for invalid in [{}, {"room_type_id": 0}, {"room_type_id": True}, {"room_type_id": "abc"}]:
+            assert client.request(method, url, json={**body, **invalid}).status_code == 422
+        assert client.request(method, url, json={**body, "room_type_id": 9999}).status_code == 404
+
+    body["room_type_id"] = room_type_id
+    with Session(cinema_store) as db:
+        assert db.scalars(select(Operation)).all() == []
+        previous_type_id = db.get(CinemaRoom, 1).room_type_id
+    response = client.put(f"{path}/1", json=body)
+    assert response.status_code == 202
+    operation_id = response.json()["operation_id"]
+    assert client.delete(type_path).status_code == 409
+    with Session(cinema_store) as db:
+        assert db.get(CinemaRoom, 1).room_type_id == previous_type_id
+        assert db.get(Operation, operation_id).payload["room_type_id"] == room_type_id
+
+    peer = Peer()
+    service.execute(cinema_store, operation_id, peer)
+    operation = client.get(f"/admin/cinema-operations/{operation_id}").json()
+    assert operation["status"] == "DONE"
+    assert operation["result"]["room_type_id"] == room_type_id
+    assert operation["result"]["room_type"] == "VIP"
+    assert client.get("/cinema-rooms/1").json()["room_type"] == "VIP"
+    assert client.get("/cinema-rooms/").json()[0]["room_type"] == "VIP"
+    assert client.get("/cinema-rooms/theater/1").json()[0]["room_type"] == "VIP"
+    assert client.get(path).json()["items"][0]["room_type_id"] == room_type_id
+    assert client.get("/admin/catalog").json()["rooms"][0]["room_type"] == "VIP"
+    with Session(cinema_store) as db:
+        previous_pub = db.get(Publication, (1, 1))
+        current_pub = db.get(Publication, (1, 2))
+        assert (previous_pub.snapshot, previous_pub.digest) == (old, old_digest)
+        assert current_pub.snapshot["room"]["room_type"] == "VIP"
+        assert "room_type_id" not in current_pub.snapshot["room"]
+        assert current_pub.acknowledged
+
+    assert client.delete(type_path).status_code == 409
+    response = client.post(path, json={**body, "name": "Additional room"})
+    assert response.status_code == 201
+    room = response.json()
+    assert (room["room_type_id"], room["room_type"]) == (room_type_id, "VIP")
+    with Session(cinema_store) as db:
+        db.get(CinemaRoom, 1).room_type_id = previous_type_id
+        db.get(CinemaRoom, room["id"]).deleted_at = datetime.now(timezone.utc)
+        db.commit()
+    assert client.delete(type_path).status_code == 409
+
+
+def test_room_type_delete_serializes_with_room_update(cinema_store, cinema_admin_client):
+    seed(cinema_store)
+    client, _, _ = cinema_admin_client
+    room_type_id = client.post("/admin/room-types", json={"code": "vip", "name": "VIP"}).json()["id"]
+    barrier = Barrier(2)
+
+    def submit():
+        barrier.wait(timeout=10)
+        return client.put(
+            "/admin/rooms/1",
+            json={"theater_id": 1, "name": "Room", "capacity": 1, "room_type_id": room_type_id},
+        ).status_code
+
+    def delete():
+        barrier.wait(timeout=10)
+        return client.delete(f"/admin/room-types/{room_type_id}").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        submission = pool.submit(submit)
+        deletion = pool.submit(delete)
+        assert (submission.result(), deletion.result()) in {(202, 409), (404, 204)}
+
+
 @pytest.mark.parametrize("reply",[{"acknowledged":True},{"acknowledged":False},{"acknowledged":True,"epoch":2,"digest":"bad","sales_version":1}])
 def test_missing_or_incorrect_ack_never_passes(cinema_store,reply):
     seed(cinema_store)
@@ -279,10 +460,35 @@ def test_database_publication_immutability_and_intra_room_type(cinema_store):
     with pytest.raises(DBAPIError):
         with cinema_store.begin() as conn: conn.execute(text("UPDATE sales_publications SET digest='changed'"))
     with Session(cinema_store) as db:
-        db.add(CinemaRoom(id=2,theater_id=1,name="Other",capacity=10,status="ACTIVE")); db.commit()
+        db.add(CinemaRoom(id=2,theater_id=1,name="Other",capacity=10,room_type_id=db.get(CinemaRoom,1).room_type_id,status="ACTIVE")); db.commit()
     with pytest.raises(IntegrityError):
         with Session(cinema_store) as db:
             db.add(Seat(room_id=2,seat_type_id=1,seat_name="B1",status="ACTIVE")); db.commit()
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "target_id"),
+    [
+        ("SEAT_CREATE", {"seat_name": "A2", "seat_type_id": 2}, None),
+        ("SEAT_UPDATE", {"seat_name": "A1", "seat_type_id": 2}, 1),
+        ("PRICE_UPDATE", {"room_id": 1, "name": "VIP", "base_price": "90000"}, 2),
+    ],
+)
+def test_create_operation_rejects_foreign_room_seat_type(cinema_store, kind, payload, target_id):
+    seed(cinema_store)
+    with Session(cinema_store) as db:
+        room = db.get(CinemaRoom, 1)
+        room.capacity = 2
+        db.add(CinemaRoom(id=2,theater_id=1,name="Other",capacity=10,room_type_id=room.room_type_id,status="ACTIVE"))
+        db.flush()
+        db.add(SeatType(id=2, room_id=2, name="Standard", base_price=75000))
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            service.create_operation(db, kind, payload, 1, target_id, 91)
+        assert error.value.status_code == 400
+        assert db.scalars(select(Operation)).all() == []
+        assert db.get(CinemaRoom, 1).operation_id is None
+        assert db.get(CinemaRoom, 2).operation_id is None
 
 
 def test_terminal_bind_rejection_seals_operation_then_releases_reservation(cinema_store):

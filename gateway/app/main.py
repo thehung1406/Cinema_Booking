@@ -73,7 +73,8 @@ def create_app(settings: GatewaySettings | None = None, *, transport=None) -> Fa
     @app.api_route("/api", methods=METHODS)
     @app.api_route("/api/{path:path}", methods=METHODS)
     async def forward(request: Request):
-        if request.method == "GET" and request.url.path == "/api/admin/catalog" and "catalog" in settings.enabled_domains:
+        if (request.method == "GET" and request.url.path.rstrip("/") == "/api/admin/catalog"
+                and {"catalog", "cinema"}.intersection(settings.enabled_domains)):
             from .aggregation import admin_catalog
             return await admin_catalog(request, settings)
         return await proxy_request(request, settings)

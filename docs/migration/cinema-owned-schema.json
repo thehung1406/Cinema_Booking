@@ -1,5 +1,14 @@
 [
   {
+    "table": "room_types",
+    "columns": [
+      "id",
+      "code",
+      "name"
+    ],
+    "foreign_keys": []
+  },
+  {
     "table": "theaters",
     "columns": [
       "id",
@@ -21,12 +30,13 @@
       "theater_id",
       "name",
       "capacity",
-      "room_type",
+      "room_type_id",
       "status",
       "deleted_at",
       "operation_id"
     ],
     "foreign_keys": [
+      "room_type_id -> room_types.id",
       "theater_id -> theaters.id"
     ]
   },

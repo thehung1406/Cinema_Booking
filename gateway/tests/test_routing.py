@@ -13,6 +13,7 @@ from gateway.app.routing import owner
     ("/films/positive-trending", "review"), ("/films/1/reviews/mine", "review"),
     ("/films/1/sentiment-summary", "review"), ("/films/1", "catalog"),
     ("/admin/cinema-operations/abc", "cinema"), ("/admin/theaters", "cinema"),
+    ("/admin/room-types", "cinema"), ("/admin/room-types/1/", "cinema"), ("/admin/room-types-old", "legacy"),
     ("/admin/showtimes/1/sales/close", "cinema"), ("/admin/rooms/1/seats", "cinema"), ("/seats/showtime/1", "booking"),
     ("/payment/vnpay-ipn", "payment"), ("/admin/documents/1", "ai"),
     ("/admin/payment-reconciliation", "payment"), ("/admin/payment-reconciliation/case/retry", "payment"),
@@ -34,6 +35,26 @@ def test_configured_domain_switch_does_not_switch_unenabled_domains():
         assert client.get("/api/films/1/reviews").json()["host"] == "reviews:8001"
         assert client.get("/api/films/1").json()["host"] == "legacy:8000"
         assert client.get("/api/admin/catalog").json()["host"] == "legacy:8000"
+
+
+@pytest.mark.parametrize("cinema_enabled,host", [(False, "legacy"), (True, "cinema")])
+def test_room_type_collection_and_item_follow_cinema_cutover(cinema_enabled, host):
+    upstream = FastAPI()
+
+    @upstream.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
+    def echo(request: Request):
+        return {"host": request.url.hostname, "path": request.url.path}
+
+    settings = GatewaySettings(
+        _env_file=None, monolith_url="http://legacy", upstreams={"cinema": "http://cinema"},
+        enabled_domains=["cinema"] if cinema_enabled else [],
+    )
+    with TestClient(create_app(settings, transport=httpx.ASGITransport(app=upstream))) as client:
+        for method, path in [
+            ("GET", "/admin/room-types"), ("POST", "/admin/room-types"),
+            ("PUT", "/admin/room-types/1"), ("DELETE", "/admin/room-types/1"),
+        ]:
+            assert client.request(method, "/api" + path).json() == {"host": host, "path": path}
 
 
 def test_enabling_missing_or_unknown_target_fails_startup():
