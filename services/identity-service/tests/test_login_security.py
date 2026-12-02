@@ -132,12 +132,13 @@ def test_rate_limiter_namespaces_isolate_ip_and_user_buckets():
         too_many_message="pw-limit",
     )
 
-    for _ in range(3):
-        attempt = login_limiter.reserve("203.0.113.10", "1")
-        login_limiter.finish("203.0.113.10", "1", attempt, outcome="failure")
+    for i in range(3):
+        username = "1" if i == 0 else f"other-{i}"
+        attempt = login_limiter.reserve("203.0.113.10", username)
+        login_limiter.finish("203.0.113.10", username, attempt, outcome="failure")
 
     with pytest.raises(HTTPException) as blocked:
-        login_limiter.reserve("203.0.113.10", "1")
+        login_limiter.reserve("203.0.113.10", "brand-new")
     assert blocked.value.status_code == 429
 
     # Login failures do not block the password-change namespace for the same IP or key.
