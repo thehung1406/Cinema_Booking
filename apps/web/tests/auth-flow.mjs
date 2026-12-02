@@ -128,17 +128,23 @@ async function checkConcurrentPaymentRefresh() {
 async function checkProfileAndPasswordChange() {
   const accountPage = await browser.newPage();
   accountPage.on('pageerror', e => errors.push(e.message));
-  const initialToken = 'header.initial-token.signature';
-  const freshToken = 'header.rotated-token.signature';
+  const jwtToken = (sid, sub, jti) =>
+    `header.${Buffer.from(JSON.stringify({ sid, sub, jti })).toString('base64url')}.signature`;
+  const initialToken = jwtToken('sess-a', '7', '1');
+  const freshToken = jwtToken('sess-a2', '7', '2');
+  const accountBToken = jwtToken('sess-b', '8', '1');
   await accountPage.addInitScript(access_token => {
-    localStorage.setItem('userInfo', JSON.stringify({
-      id: 7, username: 'auth-test', full_name: 'Người kiểm thử',
-      email: 'auth-test@example.com', phone: '0900000000', role: 'USER', access_token,
-    }));
+    if (!localStorage.getItem('userInfo')) {
+      localStorage.setItem('userInfo', JSON.stringify({
+        id: 7, username: 'auth-test', full_name: 'Người kiểm thử',
+        email: 'auth-test@example.com', phone: '0900000000', role: 'USER', access_token,
+      }));
+    }
   }, initialToken);
 
   const passwordCalls = [];
   let accountRefreshes = 0;
+  let holdPasswordResponse = null;
   await accountPage.route('**/*', async route => {
     const request = route.request();
     if (!['fetch', 'xhr'].includes(request.resourceType())) return route.continue();
@@ -152,6 +158,7 @@ async function checkProfileAndPasswordChange() {
       assert.equal(request.method(), 'PUT');
       const payload = request.postDataJSON();
       passwordCalls.push(payload);
+      if (holdPasswordResponse) await holdPasswordResponse;
       if (payload.current_password !== 'Strong-test-password') {
         return route.fulfill({ status: 400, json: { detail: 'Mật khẩu hiện tại không chính xác' } });
       }
@@ -199,6 +206,28 @@ async function checkProfileAndPasswordChange() {
   assert.equal(passwordCalls.length, 2);
   assert.equal(await accountPage.evaluate(() => JSON.parse(localStorage.getItem('userInfo')).access_token), freshToken);
   await accountPage.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).waitFor();
+
+  // Cross-tab account switch mid-flight must never overwrite Account B's session with Account A's token.
+  await accountPage.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+  await accountPage.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('Strong-test-password');
+  await accountPage.getByLabel('Mật khẩu mới', { exact: true }).fill('New-password-123');
+  await accountPage.getByLabel('Xác nhận mật khẩu mới', { exact: true }).fill('New-password-123');
+  let releasePassword;
+  holdPasswordResponse = new Promise(resolve => { releasePassword = resolve; });
+  const pendingInFlight = accountPage.waitForRequest(req => req.url().includes('/user/password'));
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await pendingInFlight;
+  await accountPage.evaluate(tokenB => {
+    localStorage.setItem('userInfo', JSON.stringify({
+      id: 8, username: 'account-b', full_name: 'Tài khoản B',
+      email: 'b@example.com', role: 'USER', access_token: tokenB,
+    }));
+  }, accountBToken);
+  releasePassword();
+  await accountPage.getByRole('alert').filter({ hasText: 'Phiên đăng nhập đã thay đổi' }).waitFor();
+  const storedAfterRace = await accountPage.evaluate(() => JSON.parse(localStorage.getItem('userInfo')));
+  assert.equal(storedAfterRace.id, 8);
+  assert.equal(storedAfterRace.access_token, accountBToken);
   await accountPage.close();
 }
 

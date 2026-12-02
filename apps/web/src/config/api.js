@@ -35,7 +35,7 @@ const readSessionClaims = (token) => {
   return null;
 };
 
-const sameSession = (first, second) => {
+export const sameSession = (first, second) => {
   if (!first || !second) return false;
   if (first === second) return true;
   // These claims only select a retry credential. The server validates the JWT.
@@ -43,6 +43,87 @@ const sameSession = (first, second) => {
   const secondSession = readSessionClaims(second);
   return Boolean(firstSession && secondSession
     && firstSession.sid === secondSession.sid && firstSession.sub === secondSession.sub);
+};
+
+export const runSessionRotation = async (
+  requestWithToken,
+  {
+    client = api,
+    getToken = getAccessToken,
+    saveAccessToken = updateAccessToken,
+    clear = clearSession,
+    redirectToLogin = () => {
+      if (typeof window !== 'undefined') window.location.href = '/login';
+    },
+  } = {},
+) => {
+  const startingToken = getToken();
+  if (!startingToken) return { applied: false, sessionChanged: true };
+
+  return withAuthSessionLock(async (locked) => {
+    let activeToken = getToken();
+    if (!sameSession(startingToken, activeToken)) {
+      return { applied: false, sessionChanged: true };
+    }
+
+    let response;
+    try {
+      response = await requestWithToken(activeToken);
+    } catch (err) {
+      if (err?.response?.status !== 401) throw err;
+      if (!locked) {
+        if (getToken() === activeToken) {
+          clear();
+          redirectToLogin();
+        }
+        throw err;
+      }
+
+      let refreshed;
+      try {
+        const { data } = await client.post('/auth/refresh', null, { _skipAuthRefresh: true });
+        refreshed = data;
+      } catch (refreshError) {
+        if (getToken() === activeToken) {
+          clear();
+          redirectToLogin();
+        }
+        throw refreshError;
+      }
+
+      if (getToken() !== activeToken || !sameSession(startingToken, refreshed?.access_token)) {
+        return { applied: false, sessionChanged: true };
+      }
+      saveAccessToken(refreshed.access_token, refreshed.token_type);
+      activeToken = refreshed.access_token;
+
+      try {
+        response = await requestWithToken(activeToken);
+      } catch (retryErr) {
+        if (retryErr?.response?.status === 401 && getToken() === activeToken) {
+          clear();
+          redirectToLogin();
+        }
+        throw retryErr;
+      }
+    }
+
+    const latestToken = getToken();
+    if (!sameSession(startingToken, latestToken)) {
+      return { applied: false, sessionChanged: true, response };
+    }
+
+    const nextToken = response?.data?.access_token;
+    if (nextToken) {
+      const startClaims = readSessionClaims(startingToken);
+      const nextClaims = readSessionClaims(nextToken);
+      if (startClaims && (!nextClaims || nextClaims.sub !== startClaims.sub)) {
+        return { applied: false, sessionChanged: true, response };
+      }
+      saveAccessToken(nextToken, response.data.token_type);
+    }
+    return { applied: true, sessionChanged: false, response };
+  });
 };
 
 const bearerToken = (config) => {

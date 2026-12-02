@@ -109,6 +109,15 @@ def create_router(app, engine, settings, logger, cache=None):
         max_per_ip=settings.login_max_attempts_per_ip,
         logger=logger,
     )
+    password_limiter = LoginRateLimiter(
+        cache,
+        window_seconds=settings.login_rate_window_seconds,
+        max_per_user=settings.login_max_attempts_per_user,
+        max_per_ip=settings.login_max_attempts_per_ip,
+        namespace="password-change",
+        too_many_message="Quá nhiều lần đổi mật khẩu thất bại. Vui lòng thử lại sau.",
+        logger=logger,
+    )
 
     def database():
         with Session(engine) as db:
@@ -146,7 +155,10 @@ def create_router(app, engine, settings, logger, cache=None):
 
     def get_user(db, user_id):
         user = db.scalar(
-            select(User).where(User.id == user_id).with_for_update(of=User)
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(of=User)
+            .execution_options(populate_existing=True)
         )
         if user is None:
             raise HTTPException(404, "Không tìm thấy tài khoản")
@@ -279,7 +291,7 @@ def create_router(app, engine, settings, logger, cache=None):
                 .with_for_update(of=User)
                 .execution_options(populate_existing=True)
             )
-            if not locked or not locked.is_active:
+            if not locked or not locked.is_active or locked.password != candidate_hash:
                 outcome = "failure"
                 raise HTTPException(401, "Invalid username or password")
             access, refresh, max_age = tokens.login(db, settings, locked)
@@ -349,8 +361,8 @@ def create_router(app, engine, settings, logger, cache=None):
         # Release the read transaction before touching Redis or bcrypt.
         db.rollback()
         client_ip = extract_client_ip(request, require_valid_ip=False, fallback="unknown")
-        rate_key = f"password-change:{user_id}"
-        reservation = limiter.reserve(client_ip, rate_key)
+        rate_key = str(user_id)
+        reservation = password_limiter.reserve(client_ip, rate_key)
         outcome = "aborted"
         try:
             if not tokens.verify_password(body.current_password, candidate_hash):
@@ -391,7 +403,7 @@ def create_router(app, engine, settings, logger, cache=None):
             commit(db)
             outcome = "success"
         finally:
-            limiter.finish(client_ip, rate_key, reservation, outcome=outcome)
+            password_limiter.finish(client_ip, rate_key, reservation, outcome=outcome)
         set_refresh_cookie(response, settings, refresh, max_age)
         return {"access_token": access, "token_type": "bearer", "message": "Đổi mật khẩu thành công"}
 

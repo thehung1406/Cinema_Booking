@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Edit3, KeyRound, UserRound } from "lucide-react";
-import api from "../config/api";
+import api, {
+  runSessionRotation,
+  sameSession,
+  withAuthSessionLock,
+} from "../config/api";
 import {
   clearSession,
   getAccessToken,
@@ -75,13 +79,21 @@ export default function UserInfo() {
     setSaving(true);
     setError("");
     setSuccess("");
+    const startingToken = getAccessToken();
     try {
       const r = await api.put("/user/profile", {
         full_name: (form.full_name || "").trim(),
         email: (form.email || "").trim(),
         phone: (form.phone || "").trim() || null,
       });
-      const updated = updateCurrentUser(r.data);
+      const updated = await withAuthSessionLock(() => {
+        if (!sameSession(startingToken, getAccessToken())) return null;
+        return updateCurrentUser(r.data);
+      });
+      if (!updated) {
+        setError("Phiên đăng nhập đã thay đổi. Vui lòng tải lại trang.");
+        return;
+      }
       setUser(updated);
       setForm(updated);
       setEditing(false);
@@ -120,9 +132,18 @@ export default function UserInfo() {
     }
     setPasswordSaving(true);
     try {
-      const r = await api.put("/user/password", { current_password, new_password });
-      if (r.data?.access_token) {
-        updateAccessToken(r.data.access_token, r.data.token_type);
+      const result = await runSessionRotation(
+        (token) =>
+          api.put(
+            "/user/password",
+            { current_password, new_password },
+            { _skipAuthRefresh: true, headers: { Authorization: `Bearer ${token}` } },
+          ),
+        { saveAccessToken: updateAccessToken },
+      );
+      if (result.sessionChanged) {
+        setPasswordError("Phiên đăng nhập đã thay đổi. Vui lòng tải lại trang.");
+        return;
       }
       setPasswordForm(EMPTY_PASSWORD_FORM);
       setChangingPassword(false);

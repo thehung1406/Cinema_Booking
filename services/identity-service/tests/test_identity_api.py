@@ -757,3 +757,97 @@ def test_password_change_validation_wrong_current_rate_limit_and_deferred_lock(
     )
     assert raced.status_code == 403
 
+
+def test_login_rejects_stale_password_hash_when_password_changes_during_verify(
+    identity_client, identity_store, monkeypatch
+):
+    from identity_service import tokens
+
+    user = register(identity_client)
+    real_verify = tokens.passwords.verify
+
+    def change_password_during_verify(secret, hash_value):
+        ok = real_verify(secret, hash_value)
+        if ok:
+            with Session(identity_store) as side_db:
+                row = side_db.get(User, user["id"])
+                row.password = tokens.passwords.hash("Updated-test-password")
+                side_db.commit()
+        return ok
+
+    monkeypatch.setattr(tokens.passwords, "verify", change_password_during_verify)
+    resp = identity_client.post(
+        "/auth/login",
+        data={"username": "customer", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.75"},
+    )
+    assert resp.status_code == 401
+    with Session(identity_store) as db:
+        assert db.scalar(select(LoginSession).where(LoginSession.user_id == user["id"])) is None
+
+
+def test_failed_logins_do_not_exhaust_password_change_rate_limit(identity_client):
+    user = register(identity_client)
+    auth = bearer(login(identity_client))
+
+    for idx in range(20):
+        username = (
+            str(user["id"])
+            if idx < 5
+            else (f"password-change:{user['id']}" if idx < 10 else f"intruder-{idx}")
+        )
+        failed = identity_client.post(
+            "/auth/login",
+            data={"username": username, "password": "wrong-password"},
+            headers={"X-Real-IP": "203.0.113.80"},
+        )
+        assert failed.status_code == 401
+
+    assert (
+        identity_client.post(
+            "/auth/login",
+            data={"username": "customer", "password": "Strong-test-password"},
+            headers={"X-Real-IP": "203.0.113.80"},
+        ).status_code
+        == 429
+    )
+    ok = identity_client.put(
+        "/user/password",
+        headers={**auth, "X-Real-IP": "203.0.113.80"},
+        json={"current_password": "Strong-test-password", "new_password": "New-password-123"},
+    )
+    assert ok.status_code == 200
+
+
+def test_concurrent_profile_update_reloads_locked_row_with_populate_existing(
+    identity_client, identity_store, monkeypatch
+):
+    from identity_service import tokens
+
+    user = register(identity_client)
+    auth = bearer(login(identity_client))
+    real_validate = tokens.validate
+    mutated = False
+
+    def validate_and_side_edit(db, settings, token, kind="access", *, lock=False):
+        nonlocal mutated
+        result = real_validate(db, settings, token, kind, lock=lock)
+        if not mutated:
+            mutated = True
+            with Session(identity_store) as side_db:
+                row = side_db.get(User, user["id"])
+                row.full_name = "Concurrent Edit"
+                side_db.commit()
+        return result
+
+    monkeypatch.setattr(tokens, "validate", validate_and_side_edit)
+    resp = identity_client.put(
+        "/user/profile",
+        headers=auth,
+        json={"full_name": "Customer", "email": user["email"], "phone": None},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["full_name"] == "Customer"
+    with Session(identity_store) as db:
+        assert db.get(User, user["id"]).full_name == "Customer"
+

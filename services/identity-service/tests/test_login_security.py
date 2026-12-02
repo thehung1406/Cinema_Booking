@@ -118,3 +118,34 @@ def test_verify_password_always_executes_bcrypt_even_for_missing_oversized_or_co
     assert len(calls) >= 5
     dummy_calls = [h for _, h in calls if h == tokens.DUMMY_PASSWORD_HASH]
     assert len(dummy_calls) == 3
+
+
+def test_rate_limiter_namespaces_isolate_ip_and_user_buckets():
+    cache = FakeRedis()
+    login_limiter = LoginRateLimiter(cache, window_seconds=900, max_per_user=2, max_per_ip=3, namespace="login")
+    pw_limiter = LoginRateLimiter(
+        cache,
+        window_seconds=900,
+        max_per_user=2,
+        max_per_ip=3,
+        namespace="password-change",
+        too_many_message="pw-limit",
+    )
+
+    for _ in range(3):
+        attempt = login_limiter.reserve("203.0.113.10", "1")
+        login_limiter.finish("203.0.113.10", "1", attempt, outcome="failure")
+
+    with pytest.raises(HTTPException) as blocked:
+        login_limiter.reserve("203.0.113.10", "1")
+    assert blocked.value.status_code == 429
+
+    # Login failures do not block the password-change namespace for the same IP or key.
+    pw_attempt = pw_limiter.reserve("203.0.113.10", "1")
+    pw_limiter.finish("203.0.113.10", "1", pw_attempt, outcome="failure")
+    pw_attempt2 = pw_limiter.reserve("203.0.113.11", "1")
+    pw_limiter.finish("203.0.113.11", "1", pw_attempt2, outcome="failure")
+    with pytest.raises(HTTPException) as pw_blocked:
+        pw_limiter.reserve("203.0.113.12", "1")
+    assert pw_blocked.value.status_code == 429
+    assert pw_blocked.value.detail == "pw-limit"

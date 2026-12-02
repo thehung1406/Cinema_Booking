@@ -130,7 +130,7 @@ services:
       - ../broker/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
       - ../broker/.runtime/test-definitions.json:/etc/rabbitmq/definitions.json:ro
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      test: ["CMD", "gosu", "rabbitmq", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 3s
       timeout: 5s
       retries: 40
