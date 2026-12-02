@@ -10,6 +10,7 @@ from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from . import price_deadline
 from .clients import RemoteFailure
 from .contracts import SalesSnapshot
 from .models import CinemaRoom, RoomType, Seat, SeatType, Showtime, Theater, utcnow
@@ -371,6 +372,7 @@ def _configuration_session(engine, *, changing_room_type=False):
     suffix = "" if changing_room_type else "_shared"
     params = {"id": ROOM_TYPE_LOCK}
     with engine.connect() as connection, Session(bind=connection) as db:
+        price_deadline.limit_lock_wait(db)
         db.execute(text(f"SELECT pg_advisory_lock{suffix}(:id)"), params)
         try:
             yield db
@@ -383,6 +385,7 @@ def _configuration_session(engine, *, changing_room_type=False):
 
 def _lock_room_rows(db, room_ids):
     for room_id in room_ids:
+        price_deadline.limit_lock_wait(db)
         get(db, CinemaRoom, room_id, lock=True, allow_deleted=True)
 
 
@@ -393,6 +396,7 @@ def _room_locks(db, room_ids):
     acquired = []
     try:
         for room_id in room_ids:
+            price_deadline.limit_lock_wait(db)
             params = {"namespace": ROOM_LOCK_NAMESPACE, "id": room_id}
             db.execute(text("SELECT pg_advisory_lock(:namespace, :id)"), params)
             acquired.append(params)
@@ -407,28 +411,25 @@ def _room_locks(db, room_ids):
 
 
 def _close_shows(db, clients, shows, room_ids):
-    if not shows:
-        return
-    # Persist fencing tokens before sending them. A lost acknowledgement can
-    # otherwise make Cinema reuse the same epoch for a different action.
     for show in shows:
+        price_deadline.remaining()
+        # Persist this fencing token before sending it. Later shows keep their
+        # current sales state until their own Booking close is attempted.
         show.control_epoch += 1
         show.sales_state = "CLOSING"
-    db.commit()
-    _lock_room_rows(db, room_ids)
-    try:
-        for show in shows:
-            clients.close(show.id, show.control_epoch)
-            show.sales_state = "CLOSED"
-    finally:
         db.commit()
-    _lock_room_rows(db, room_ids)
+        _lock_room_rows(db, room_ids)
+        clients.close(show.id, show.control_epoch)
+        show.sales_state = "CLOSED"
+        db.commit()
+        _lock_room_rows(db, room_ids)
 
 
 def _check_booking_state(clients, shows, kind, target_id):
     state = None
     seat_edit = kind in {"SEAT_UPDATE", "SEAT_DELETE"}
     for show in shows:
+        price_deadline.remaining()
         state = clients.state(show.id, target_id if seat_edit else None)
         if state["is_open"] or (
             state["sales_version"] is not None and state["epoch"] != show.control_epoch
@@ -460,17 +461,20 @@ def _sales_snapshot(db, show):
 
 
 def _publish(db, clients, show, *, payload=None, digest=None, explicit_open=False):
+    price_deadline.remaining()
     payload = payload if payload is not None else _sales_snapshot(db, show)
     wire = payload.model_dump(mode="json")
     if explicit_open and not may_open(payload):
         raise HTTPException(409, "Suất không có cấu hình có thể mở bán")
     if not show.sales_acknowledged:
+        price_deadline.remaining()
         show.control_epoch += 1
         db.commit()
         clients.install(wire, show.control_epoch)
         show.sales_acknowledged = True
         db.commit()
     if may_open(payload):
+        price_deadline.remaining()
         show.control_epoch += 1
         show.sales_state = "PUBLISHING"
         db.commit()
@@ -485,8 +489,6 @@ def _publish(db, clients, show, *, payload=None, digest=None, explicit_open=Fals
 
 
 def _sales_action(db, clients, show, kind, state):
-    if kind == "CLOSE":
-        return data(show)
     if not show.sales_version:
         _new_versions([show])
         db.commit()
@@ -604,6 +606,8 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                 if kind != "PUBLISH" or show.deleted_at is None:
                     room_type = validate_local(db, kind, body, room_id, target_id)
                 _close_shows(db, clients, shows, room_ids)
+                if kind == "CLOSE":
+                    return data(show)
                 state = _check_booking_state(clients, shows, kind, target_id)
                 if kind in SALES_ACTIONS:
                     return _sales_action(db, clients, show, kind, state)
@@ -611,6 +615,7 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                 film_snapshot = None
                 if kind in {"SHOW_CREATE", "SHOW_UPDATE"}:
                     film_snapshot = _catalog_snapshot(clients, body)
+                price_deadline.remaining()
                 item = _apply_mutation(
                     db,
                     kind,
@@ -623,10 +628,16 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                 if kind == "SHOW_CREATE":
                     shows = [item]
                 _new_versions(shows)
+                price_deadline.remaining()
                 db.commit()
 
-                for show in shows:
-                    _publish(db, clients, show)
+                try:
+                    for show in shows:
+                        _publish(db, clients, show)
+                except price_deadline.Expired as exc:
+                    raise HTTPException(
+                        503, "Giá đã được lưu; cần Công bố các suất chưa hoàn tất"
+                    ) from exc
                 if kind == "PRICE_DELETE":
                     return {"message": "Đã xóa loại ghế"}
                 if kind.endswith("_DELETE"):

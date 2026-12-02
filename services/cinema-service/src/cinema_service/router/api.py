@@ -4,7 +4,8 @@ from datetime import date, datetime
 
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, Header, HTTPException, Query
+from anyio import fail_after
+from fastapi import Depends, Header, HTTPException, Query, Request
 
 from fastapi.responses import JSONResponse
 
@@ -40,7 +41,7 @@ from ..public_schemas import (
     SeatTypeUpdatePrice,
 )
 
-from .. import service
+from .. import price_deadline, service
 
 from fastapi import APIRouter
 
@@ -75,12 +76,19 @@ def create_router(app, engine, settings, logger):
     def allow(*callers: str):
         return Depends(require_service_caller(lambda: settings.caller_key_hashes, callers))
 
+    async def price_budget(request: Request):
+        with price_deadline.use(price_deadline.resolve(request.headers.get(price_deadline.HEADER))):
+            yield
+
     async def current(authorization: str = Header(default="")):
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() != "bearer" or not token:
             raise HTTPException(401, "Bearer token required")
         try:
-            return await app.state.auth.introspect(token)
+            with fail_after(price_deadline.remaining()):
+                return await app.state.auth.introspect(token)
+        except TimeoutError as exc:
+            raise HTTPException(503, "Hết thời gian xác thực Cinema") from exc
         except AuthError as exc:
             raise HTTPException(exc.status_code, "Không thể xác thực Cinema") from exc
 
@@ -615,7 +623,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/admin/prices",
-        dependencies=[Depends(writes)],
+        dependencies=[Depends(writes), Depends(price_budget)],
         responses=SALES_WRITE_RESPONSES,
     )
     def create_price(
@@ -626,7 +634,7 @@ def create_router(app, engine, settings, logger):
 
     @router.put(
         "/admin/prices/{price_id}",
-        dependencies=[Depends(writes)],
+        dependencies=[Depends(writes), Depends(price_budget)],
         responses=SALES_WRITE_RESPONSES,
     )
     def update_price(
@@ -638,7 +646,7 @@ def create_router(app, engine, settings, logger):
 
     @router.delete(
         "/admin/prices/{price_id}",
-        dependencies=[Depends(writes)],
+        dependencies=[Depends(writes), Depends(price_budget)],
         responses=SALES_WRITE_RESPONSES,
     )
     def delete_price(
@@ -648,7 +656,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/seat-types/",
-        dependencies=[Depends(writes)],
+        dependencies=[Depends(writes), Depends(price_budget)],
         responses=SALES_WRITE_RESPONSES,
     )
     def create_type(
@@ -659,7 +667,7 @@ def create_router(app, engine, settings, logger):
 
     @router.put(
         "/seat-types/{price_id}/price",
-        dependencies=[Depends(writes)],
+        dependencies=[Depends(writes), Depends(price_budget)],
         responses=SALES_WRITE_RESPONSES,
     )
     def price_update(
@@ -671,7 +679,7 @@ def create_router(app, engine, settings, logger):
 
     @router.delete(
         "/seat-types/{price_id}",
-        dependencies=[Depends(writes)],
+        dependencies=[Depends(writes), Depends(price_budget)],
         responses=SALES_WRITE_RESPONSES,
     )
     def type_delete(

@@ -23,7 +23,9 @@ from .clients import Clients
 from .router.api import create_router
 
 
-def create_app(settings=None, *, engine=None, auth_transport=None, read_transport=None):
+def create_app(
+    settings=None, *, engine=None, auth_transport=None, read_transport=None, price_transport=None
+):
     settings = settings or Settings()
     own_engine = engine is None
     engine = engine or create_engine(settings.database_url, pool_pre_ping=True)
@@ -33,12 +35,20 @@ def create_app(settings=None, *, engine=None, auth_transport=None, read_transpor
     async def lifespan(app):
         async with httpx.AsyncClient(
             trust_env=False, transport=auth_transport
-        ) as auth_http:
+        ) as auth_http, httpx.AsyncClient(
+            trust_env=False, transport=price_transport
+        ) as price_http:
             with httpx.Client(trust_env=False, transport=read_transport) as read_http:
                 app.state.auth = AuthClient(
                     auth_http, settings.identity_origin, settings.service_key
                 )
-                app.state.clients = Clients(settings, read_http)
+                app.state.clients = Clients(
+                    settings,
+                    read_http,
+                    price_http=(
+                        price_http if read_transport is None or price_transport is not None else None
+                    ),
+                )
                 yield
         if own_engine:
             engine.dispose()

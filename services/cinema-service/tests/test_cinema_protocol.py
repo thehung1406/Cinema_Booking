@@ -204,6 +204,30 @@ def cinema_admin_client(cinema_store):
         yield client, identity, settings
 
 
+@pytest.mark.parametrize("counter", ["holds", "pending"])
+def test_close_sales_succeeds_with_outstanding_booking_work(
+    cinema_store, cinema_admin_client, counter
+):
+    seed(cinema_store)
+    client, identity, _ = cinema_admin_client
+    identity["permissions"].append("showtimes.manage")
+    peer = client.app.state.clients
+    path = "/admin/showtimes/1/sales"
+    published = client.post(path + "/publish")
+    assert published.status_code == 200, published.json()
+    assert published.json()["sales_state"] == "OPEN"
+
+    setattr(peer, counter, 1)
+    peer.calls.clear()
+    response = client.post(path + "/close")
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["sales_state"] == "CLOSED"
+    assert peer.calls == ["close"]
+    assert not peer.is_open
+    assert getattr(peer, counter) == 1
+
+
 def test_room_type_permissions_and_write_guard(cinema_admin_client):
     client, identity, settings = cinema_admin_client
     path = "/admin/room-types"

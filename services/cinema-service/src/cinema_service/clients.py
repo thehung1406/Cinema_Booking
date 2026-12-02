@@ -1,6 +1,9 @@
 from re import fullmatch
 
 import httpx
+from anyio import fail_after, from_thread
+
+from . import price_deadline
 from .contracts import SalesSnapshot, normalize_snapshot
 
 
@@ -11,13 +14,27 @@ class RemoteFailure(Exception):
 
 
 class Clients:
-    def __init__(self, settings, http): self.settings, self.http = settings, http
+    def __init__(self, settings, http, *, price_http=None):
+        self.settings, self.http, self.price_http = settings, http, price_http
+
+    async def _price_request(self, method, url, options):
+        with fail_after(price_deadline.remaining()):
+            return await self.price_http.request(method, url, **options)
 
     def call(self, origin, method, path, **kwargs):
         if len(self.settings.service_key) < 32: raise RemoteFailure(503)
         try:
-            response = self.http.request(method, origin+path, headers={"X-Service-Key": self.settings.service_key},
-                timeout=5, follow_redirects=False, **kwargs)
+            budget = price_deadline.remaining()
+            options = dict(
+                headers={"X-Service-Key": self.settings.service_key},
+                timeout=5,
+                follow_redirects=False,
+                **kwargs,
+            )
+            if budget is not None and self.price_http is not None:
+                response = from_thread.run(self._price_request, method, origin + path, options)
+            else:
+                response = self.http.request(method, origin + path, **options)
             data = response.json()
             if response.status_code != 200:
                 message = data.get("detail") if isinstance(data, dict) else None
@@ -25,6 +42,8 @@ class Clients:
                     message = "Dịch vụ phụ thuộc từ chối thao tác"
                 raise RemoteFailure(response.status_code, message if isinstance(message,str) else "Dữ liệu không hợp lệ")
             return data
+        except TimeoutError as exc:
+            raise price_deadline.Expired() from exc
         except (httpx.RequestError, ValueError) as exc:
             raise RemoteFailure(503) from exc
 
