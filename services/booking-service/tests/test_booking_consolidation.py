@@ -144,6 +144,9 @@ def test_upgrade_preserves_historical_snapshots_and_payment_results(booking_stor
         assert [row.payload['data']['outcome'] for row in results] == ['CONFIRMED', 'REJECTED']
         assert all(row.status == 'PUBLISHED' for row in results)
         if legacy_outbox: assert results[0].payload==original_event
+        from cinema_platform.events import fingerprint
+        hashes = list(conn.execute(text("SELECT payload_sha256 FROM inbox_events WHERE consumer='booking.capture.v1'")).scalars())
+        assert hashes == [fingerprint({'amount': '75000.00', 'currency': 'VND'})] * 2
 
 
 @pytest.mark.parametrize('booking_store', ['booking_009'], indirect=True)

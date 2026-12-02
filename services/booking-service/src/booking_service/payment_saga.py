@@ -1,7 +1,7 @@
 from uuid import NAMESPACE_URL, uuid5
 from sqlalchemy import select, text
 from sqlmodel import select as model_select
-from cinema_platform.events import EventEnvelope
+from cinema_platform.events import EventEnvelope, InboxRecord, fingerprint
 from cinema_platform.outbox import enqueue
 from cinema_platform.consume import RetryableEventError, once
 from cinema_platform.payment_contracts import BookingResult, Captured
@@ -31,13 +31,17 @@ def receive(db, event):
         booking = BookingRepository.get_booking_by_id(db, data.booking_id, for_update=True)
         if booking is None:
             raise ValueError("Unknown booking for capture")
+        evidence_id = str(uuid5(NAMESPACE_URL, f'payment:{data.payment_id}:capture'))
+        checksum = fingerprint({'amount': format(data.amount, '.2f'), 'currency': data.currency})
+        evidence = db.get(InboxRecord, ('booking.capture.v1', evidence_id))
         old = payment_result(db, data.payment_id)
         if old:
             if any(old[k] != v for k,v in dict(booking_id=data.booking_id,
                     booking_version=data.booking_version, checkout_digest=data.checkout_digest).items()) or (
-                    old['outcome'] == 'CONFIRMED' and (booking.total_amount != data.amount or booking.currency != data.currency)):
+                    evidence is None or evidence.payload_sha256 != checksum):
                 raise ValueError('Payment ID reused')
             return
+        db.add(InboxRecord(consumer='booking.capture.v1', event_id=evidence_id, payload_sha256=checksum))
         checkout = require_checkout(db, booking)
         reason = ""
         if data.booking_version != checkout.booking_version or data.checkout_digest != checkout.digest:

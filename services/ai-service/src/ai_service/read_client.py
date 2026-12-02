@@ -110,7 +110,7 @@ class ReadSession:
         if name=='get_ticket_prices':
             if not context.get('showtime_id'): raise HTTPException(422,'Thiếu suất chiếu')
             show=self.sales(context['showtime_id'])
-            if not show.is_open or show.status!='ACTIVE': return []
+            if not show.accepts_new_booking: return []
             prices={seat.seat_type_id:seat for seat in show.seats if seat.status=='ACTIVE'}
             return [dict(id=f'price:{identifier}',title=seat.seat_type,
                 text=f'Suất {show.id}, ghế {seat.seat_type}: {seat.price:,.0f} VND.',

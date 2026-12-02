@@ -56,3 +56,20 @@ bị từ chối ghi đè. Giữ sequence high-water, manifest và backup riêng
 chỉ dùng adapter đọc nguồn legacy offline trước khi Booking drop bảng payment.
 
 Facade nội bộ `/internal/v1/booking-read/report` đã bỏ vì không còn caller runtime. Dùng `/admin/reports` và CSV của Reporting; capacity lịch sử không lấy từ danh sách suất tương lai. Copy offline giữ sequence high-water của cả nguồn và đích.
+
+
+### Legacy Payment importer credential
+
+Before running `python -m payment_service.migrate`, supply `PAYMENT_SOURCE_SERVICE_KEY`
+from the legacy Booking source's `booking` or `operator` caller. It is used only for
+that source's freeze-state read. `PAYMENT_SERVICE_KEY` remains the destination
+credential. For a Compose one-off, pass the source credential explicitly with
+`run --rm --no-deps -e PAYMENT_SOURCE_SERVICE_KEY payment-migrate python -m payment_service.migrate`.
+Never put either key in a manifest or command-line argument. Keep the
+source at `booking_009` until transfer/checksum and ownership handoff are complete.
+
+Booking retains a canonical amount/currency fingerprint under the stable payment
+ID in `inbox_events` (consumer `booking.capture.v1`), including imported receipts.
+Keep these records permanently alongside payment results. This lets Booking reject
+contradictory captures even after rejection, while preserving published event
+payloads and the internal result endpoint's existing response shape.

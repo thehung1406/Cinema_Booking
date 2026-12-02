@@ -147,3 +147,23 @@ def test_list_rechecks_filters_after_concurrent_schedule_edit(cinema_store,monke
             evening=change=='evening',start_after=time(17) if change=='after' else None,
             start_before=time(19) if change=='before' else None)
     assert page['items']==[]
+
+
+def test_candidate_ids_do_not_load_seat_maps(sales_client, cinema_store, monkeypatch):
+    from cinema_service import service
+    client, keys = sales_client
+    with Session(cinema_store) as db:
+        show = db.get(Showtime, 1)
+        show.sales_state = 'OPEN'
+        day = show.show_date
+        db.commit()
+    monkeypatch.setattr(service, 'read_sales', lambda *a, **k: pytest.fail('Candidate query loaded seats'))
+    from sqlalchemy import text
+    with cinema_store.begin() as conn:
+        conn.execute(text("""INSERT INTO showtimes(film_id,room_id,format_id,show_date,start_time,end_time,status,catalog_film_snapshot,sales_state)
+            SELECT s.film_id,s.room_id,s.format_id,s.show_date+g.i,s.start_time,s.end_time,s.status,s.catalog_film_snapshot,s.sales_state
+            FROM showtimes s CROSS JOIN generate_series(1,10200) AS g(i) WHERE s.id=1"""))
+    response = client.get('/internal/v1/sales/candidates', headers={'X-Service-Key': keys['booking']})
+    assert response.status_code == 200
+    assert response.json() == [101]
+    assert client.get('/internal/v1/sales/candidates', params={'show_date': (day-timedelta(days=1)).isoformat()}, headers={'X-Service-Key': keys['booking']}).json() == []

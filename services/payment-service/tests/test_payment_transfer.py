@@ -332,3 +332,23 @@ def test_transfer_preserves_mixed_status_and_outcome_rows(booking_store, payment
         assert p2.status == "PAID" and p2.fulfillment_outcome == "CONFIRMED" and p2.reconciliation_status is None
         assert p3.status == "PAID" and p3.fulfillment_outcome == "REJECTED"
         assert (p3.reconciliation_status, p3.reconciliation_reason) == ("OPEN", "LEGACY_RECONCILIATION_REQUIRED")
+
+
+def test_importer_uses_legacy_source_credential(monkeypatch, tmp_path):
+    import httpx
+    import sys
+    from payment_service import migrate
+    source_key = 'booking-source-' + 'x' * 32
+    monkeypatch.setenv('PAYMENT_SOURCE_SERVICE_KEY', source_key)
+    monkeypatch.setenv('PAYMENT_SOURCE_DATABASE_URL', 'sqlite://')
+    manifest = tmp_path / 'copy.json'
+    monkeypatch.setattr(sys, 'argv', ['migrate', '--manifest', str(manifest)])
+    factory = httpx.Client
+    def source(request):
+        if request.url.path == '/internal/v1/migration/state' and request.url.host != 'payment-service':
+            return httpx.Response(200 if request.headers['X-Service-Key'] == source_key else 403, json={'writes_enabled': False})
+        return httpx.Response(200, json={'writes_enabled': False})
+    monkeypatch.setattr(migrate.httpx, 'Client', lambda **kw: factory(transport=httpx.MockTransport(source), **kw))
+    monkeypatch.setattr(migrate, 'transfer', lambda *a, **kw: {'verified': kw['frozen']})
+    migrate.main()
+    assert json.loads(manifest.read_text()) == {'verified': True}

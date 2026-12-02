@@ -1,5 +1,6 @@
 """Versioned Cinema → Booking contract; no ORM or cross-store connections."""
-from datetime import date, time
+from datetime import date, time, datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -69,6 +70,12 @@ class _SalesFacts(BaseModel):
 
 class SalesRead(_SalesFacts):
     is_open: bool
+
+    @property
+    def accepts_new_booking(self):
+        now = datetime.now(ZoneInfo('Asia/Ho_Chi_Minh'))
+        return (self.is_open and self.status == 'ACTIVE'
+                and datetime.combine(self.show_date, self.start_time) > now.replace(tzinfo=None))
 
     @model_validator(mode="after")
     def canonical_seats(self):

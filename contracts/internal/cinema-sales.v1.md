@@ -11,7 +11,12 @@ Only callers `booking` and `ai` can read Cinema:
 - `GET /internal/v1/sales/{showtime_id}` returns [SalesRead](../cinema-sales/v1/read.schema.json), including `is_open`. Deleted shows return 404; closed or past shows remain readable by ID.
 - `GET /internal/v1/sales` lists future, active, open shows, ordered by date, start time and ID. Filters: `film_id`, `theater_id`, `show_date`, `evening`, `start_after`, `start_before`; pagination: `offset` (0–10000), `limit` (1–200). Response: `items`, `has_more`, `next_offset`.
 
-A read takes the shared room advisory lock in namespace 7811, the same namespace
+`GET /internal/v1/sales/candidates` returns sorted, distinct film IDs for future,
+active, open shows in active rooms. It accepts `theater_id`, `show_date` and
+`evening`, with the same caller allowlist. It does not load seat maps or use the
+showtime pagination limit; Booking forwards it to AI and Review.
+
+A configuration read takes the shared room advisory lock in namespace 7811, the same namespace
 used exclusively by Cinema edits. The response includes the showtime's Catalog
 film snapshot and current room/theater/seat/type/price facts. Each item is
 consistent; a page is not a transaction-wide snapshot. Prices are decimal strings.

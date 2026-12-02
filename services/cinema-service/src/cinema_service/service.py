@@ -582,8 +582,8 @@ def read_sales(db, showtime_id):
     return snapshot(db, show)
 
 
-def list_sales(db, *, film_id=None, theater_id=None, show_date=None, evening=False,
-               start_after=None, start_before=None, offset=0, limit=100):
+def future_sales_query(*, film_id=None, theater_id=None, show_date=None, evening=False,
+                       start_after=None, start_before=None):
     now = local_now()
     query = select(Showtime.id).join(CinemaRoom, CinemaRoom.id == Showtime.room_id).where(
         Showtime.deleted_at.is_(None), CinemaRoom.deleted_at.is_(None),
@@ -602,6 +602,18 @@ def list_sales(db, *, film_id=None, theater_id=None, show_date=None, evening=Fal
         query = query.where(Showtime.start_time >= start_after)
     if start_before is not None:
         query = query.where(Showtime.start_time <= start_before)
+    return query
+
+
+def candidate_films(db, *, theater_id=None, show_date=None, evening=False):
+    query = future_sales_query(theater_id=theater_id, show_date=show_date, evening=evening)
+    return list(db.scalars(query.with_only_columns(Showtime.film_id).distinct().order_by(Showtime.film_id)))
+
+
+def list_sales(db, *, film_id=None, theater_id=None, show_date=None, evening=False,
+               start_after=None, start_before=None, offset=0, limit=100):
+    query = future_sales_query(film_id=film_id, theater_id=theater_id, show_date=show_date,
+                               evening=evening, start_after=start_after, start_before=start_before)
     ids = list(db.scalars(query.order_by(Showtime.show_date, Showtime.start_time, Showtime.id)
                           .offset(offset).limit(limit + 1)))
     db.rollback()

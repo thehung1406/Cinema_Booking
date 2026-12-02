@@ -701,6 +701,11 @@ def create_router(app, engine, settings, logger):
                                   evening=evening, start_after=start_after, start_before=start_before,
                                   offset=offset, limit=limit)
 
+    @router.get("/internal/v1/sales/candidates", dependencies=[allow("booking", "ai")], include_in_schema=False)
+    def sales_candidates(theater_id: int | None = Query(None, gt=0), show_date: date | None = None,
+                         evening: bool = False, db=Depends(database)):
+        return service.candidate_films(db, theater_id=theater_id, show_date=show_date, evening=evening)
+
     @router.get("/internal/v1/sales/{showtime_id}", dependencies=[allow("booking", "ai")], include_in_schema=False)
     def sales_detail(showtime_id: int, db=Depends(database)):
         return service.read_sales(db, showtime_id).model_dump(mode="json")

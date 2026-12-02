@@ -32,7 +32,10 @@ def verified(body:Verification,db=Depends(get_session)):
 
 @router.get('/internal/v1/booking-read/candidates',dependencies=[allow('ai','review')])
 def candidates(theater_id:int|None=None,show_date:date|None=None,evening:bool=False,db=Depends(get_session)):
-    return sorted({item.film_id for item in sales.future_configs(theater_id=theater_id,show_date=show_date,evening=evening)})
+    result = sales._read('/candidates', theater_id=theater_id, show_date=show_date, evening=evening)
+    if not isinstance(result, list) or any(type(identifier) is not int or identifier <= 0 for identifier in result):
+        raise HTTPException(503, 'Danh sách phim Cinema không hợp lệ')
+    return sorted(set(result))
 
 class Context(BaseModel):
     film_id:int|None=Field(default=None,gt=0)

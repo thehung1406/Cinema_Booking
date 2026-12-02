@@ -238,3 +238,37 @@ def test_post_lua_validation_waits_for_capture_and_rechecks_hold(live,monkeypatc
             with pytest.raises(HTTPException) as exc: pending.result(timeout=5)
             assert exc.value.status_code==409
             assert reservations.count_live_holds(1)==0
+
+
+def test_initializer_runs_after_legacy_tables_are_removed(booking_store, monkeypatch):
+    from booking_service import initialize
+    from alembic.config import Config
+    from pathlib import Path
+    monkeypatch.setattr(initialize, 'Config', lambda _: Config(str(Path(__file__).resolve().parents[1] / 'alembic.ini')))
+    initialize.main()
+
+
+def test_rejected_capture_replay_must_match_original_amount(live):
+    from booking_service.payment_saga import receive
+    engine, _ = live
+    response, _ = create(engine)
+    with Session(engine) as db:
+        booking = db.get(Booking, response['bookingId'])
+        event = capture(booking.id, require_checkout(db, booking))
+        event = event.model_copy(update={'data': {**event.data, 'amount': '70000.00'}})
+        receive(db, event)
+        db.commit()
+        receive(db, event.model_copy(update={'event_id': uuid4()}))
+        db.commit()
+        changed = event.model_copy(update={'event_id': uuid4(), 'data': {**event.data, 'amount': '75000.00'}})
+        with pytest.raises(ValueError, match='Payment ID reused'):
+            receive(db, changed)
+
+
+def test_booking_tools_hide_started_showtimes(live, monkeypatch):
+    from booking_service import facts
+    engine, body = live
+    body['show_date'] = '2000-01-01'
+    for name in ('get_ticket_prices', 'get_seat_availability'):
+        with Session(engine) as db:
+            assert facts.tool(db, {'name': name, 'context': {'showtime_id': 1}}) == []

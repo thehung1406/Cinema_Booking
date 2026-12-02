@@ -114,8 +114,12 @@ def upgrade():
         seat = next(s for s in facts[ticket['booking_id']]['config']['snapshot']['seats'] if s['id'] == ticket['seat_id'])
         conn.execute(sa.text('UPDATE tickets SET seat_name=:name,seat_type=:type WHERE id=:id'),
                      dict(id=ticket['id'], name=seat['seat_name'], type=seat['seat_type']))
-    from cinema_platform.events import EventEnvelope, OutboxRecord
+    from cinema_platform.events import EventEnvelope, OutboxRecord, InboxRecord, fingerprint
     for receipt in receipts:
+        evidence_id = str(uuid5(NAMESPACE_URL, f"payment:{receipt['payment_id']}:capture"))
+        checksum = fingerprint({'amount': format(receipt['amount'], '.2f'), 'currency': 'VND'})
+        conn.execute(InboxRecord.__table__.insert().values(consumer='booking.capture.v1',
+            event_id=evidence_id, payload_sha256=checksum, processed_at=receipt['created_at']))
         event_id = str(uuid5(NAMESPACE_URL, f"payment:{receipt['payment_id']}:PaymentBookingResult.v1"))
         existing = conn.execute(sa.text('SELECT * FROM outbox_events WHERE event_id=:id'), dict(id=event_id)).mappings().one_or_none()
         if existing is not None:

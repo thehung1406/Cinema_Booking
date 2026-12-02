@@ -33,7 +33,7 @@ def tool(db,call,evening=False):
         return [dict(id=f'showtime:{s.id}',title=f'Suất {s.start_time:%H:%M}',text=f'{s.show_date:%d/%m/%Y}, {s.start_time:%H:%M}, định dạng {s.format}, mã suất {s.id}.',url=f'/seat-selection/{s.id}',kind='live') for s in shows]
     if name not in {'get_ticket_prices','get_seat_availability'} or not context.get('showtime_id'): raise HTTPException(422,'Công cụ không được phép hoặc thiếu tham số')
     show=configuration(db,context['showtime_id'])
-    if not show.is_open or show.status != 'ACTIVE': return []
+    if not show.accepts_new_booking: return []
     url=f'/seat-selection/{show.id}'
     if name=='get_ticket_prices':
         prices={s['seat_type_id']:s for s in show.snapshot['seats'] if s['status']=='ACTIVE'}
