@@ -17,7 +17,7 @@ def create_app(settings=None,*,engine=None,auth_transport=None):
             app.state.auth=AuthClient(http,settings.identity_origin,settings.service_key)
             yield
         if owned: engine.dispose()
-    app=FastAPI(title='Booking and legacy Payment',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app=FastAPI(title='Booking Service',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.state.engine=engine; app.state.settings=settings
     @app.middleware('http')
     async def context(request,call_next):
@@ -33,13 +33,13 @@ def create_app(settings=None,*,engine=None,auth_transport=None):
     def ready():
         from .reservations import RedisUnavailableError, ping_redis
         try:
-            with engine.connect() as conn: conn.execute(text('SELECT 1 FROM checkout_snapshots LIMIT 0'))
+            with engine.connect() as conn: conn.execute(text('SELECT checkout_digest FROM bookings LIMIT 0'))
             ping_redis()
         except (SQLAlchemyError, RedisUnavailableError):
             return JSONResponse(dict(status='not_ready',service='booking'),status_code=503)
         return dict(status='ready',service='booking')
-    from .router import booking,seat,payment,ticket,internal
-    for router in (booking.router,seat.router,payment.router,ticket.router): app.include_router(router,dependencies=[Depends(writes)])
+    from .router import booking,seat,ticket,internal
+    for router in (booking.router,seat.router,ticket.router): app.include_router(router,dependencies=[Depends(writes)])
     app.include_router(internal.router)
     from cinema_platform.reporting import source_router
     app.include_router(source_router(engine,lambda: settings.caller_key_hashes,'booking'))

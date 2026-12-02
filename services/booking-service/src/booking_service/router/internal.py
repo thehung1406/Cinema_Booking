@@ -2,7 +2,6 @@ from datetime import date
 from fastapi import APIRouter,Depends,HTTPException,Request
 from pydantic import BaseModel,Field
 from ..dependencies import allow,writes,get_session
-from ..schemas.sales import SalesCommand,ImportSales,OpenSales
 from .. import sales,facts
 from ..schemas.options import BookingOptions
 
@@ -17,28 +16,12 @@ def booking_options(body:BookingOptions,db=Depends(get_session)):
 @router.get('/internal/v1/migration/state',dependencies=[allow('booking','operator')])
 def migration(request:Request): return dict(writes_enabled=request.app.state.settings.writes_enabled)
 
-@router.post('/internal/v1/sales/{showtime_id}/close',dependencies=[allow('cinema'),Depends(writes)])
-def close(showtime_id:int,body:SalesCommand,db=Depends(get_session)): return sales.close(db,showtime_id,body.epoch)
-
-@router.post('/internal/v1/sales/{showtime_id}/import',dependencies=[allow('cinema'),Depends(writes)])
-def install(showtime_id:int,body:ImportSales,db=Depends(get_session)):
-    if showtime_id!=body.snapshot.showtime_id: raise HTTPException(409,'Sai suất công bố')
-    return sales.install(db,body.snapshot,body.digest,body.epoch)
-
-@router.post('/internal/v1/sales/{showtime_id}/open',dependencies=[allow('cinema'),Depends(writes)])
-def open_sales(showtime_id:int,body:OpenSales,db=Depends(get_session)): return sales.open_sales(db,showtime_id,body.sales_version,body.digest,body.epoch)
-
 @router.get('/internal/v1/sales/{showtime_id}/state',dependencies=[allow('cinema')])
 def state(showtime_id:int,seat_id:int|None=None,db=Depends(get_session)):
-    row=sales.current_config(db,showtime_id,lock=True,required=False)
-    result=dict(
-        epoch=row.epoch if row else 0,
-        is_open=row.is_open if row else False,
-        sales_version=row.sales_version if row else None,
-        digest=row.digest if row else None,
-        **sales.stats(db,showtime_id,seat_id=seat_id,config=row),
-    )
-    db.commit(); return result
+    sales.lock_showtime(db,showtime_id)
+    result=sales.stats(db,showtime_id,seat_id=seat_id)
+    db.commit()
+    return result
 
 @router.get('/internal/v1/booking-read/report',dependencies=[allow('reporting','operator')])
 def report(start_date:date,end_date:date,film_id:int|None=None,theater_id:int|None=None,db=Depends(get_session)):
@@ -54,10 +37,7 @@ def verified(body:Verification,db=Depends(get_session)):
 
 @router.get('/internal/v1/booking-read/candidates',dependencies=[allow('ai','review')])
 def candidates(theater_id:int|None=None,show_date:date|None=None,evening:bool=False,db=Depends(get_session)):
-    from ..models import SalesConfiguration as Config
-    query=sales.future_query(theater_id=theater_id,show_date=show_date,evening=evening).subquery()
-    from sqlalchemy import select
-    return list(db.scalars(select(query.c.film_id).distinct()))
+    return sorted({item.film_id for item in sales.future_configs(theater_id=theater_id,show_date=show_date,evening=evening)})
 
 class Context(BaseModel):
     film_id:int|None=Field(default=None,gt=0)
@@ -106,14 +86,9 @@ def legacy_email(body:Bridge,db=Depends(get_session)):
     db.commit(); return dict(migrated=True,sent=False)
 
 
-@router.get('/internal/v1/payment-ownership',dependencies=[allow('payment','operator')])
-def payment_ownership(db=Depends(get_session)):
-    from ..payment_ownership import owner
-    return dict(owner=owner(db))
-
 @router.get('/internal/v1/payment-results/{payment_id}',dependencies=[allow('payment')])
 def payment_result(payment_id:int,db=Depends(get_session)):
-    from ..models.payment_saga import PaymentReceipt
-    row=db.get(PaymentReceipt,payment_id)
-    if row is None: raise HTTPException(404,'Chưa có kết quả xác nhận')
-    return row.result
+    from ..payment_saga import payment_result as find_result
+    result=find_result(db,payment_id)
+    if result is None: raise HTTPException(404,'Chưa có kết quả xác nhận')
+    return result

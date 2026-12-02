@@ -35,10 +35,15 @@ class SalesTheater(BaseModel):
     city: str
 
 
-class SalesSnapshot(BaseModel):
+def normalize_snapshot(payload):
+    if isinstance(payload, dict) and "catalog_binding_id" in payload:
+        return {k: v for k, v in payload.items() if k != "catalog_binding_id"}
+    return payload
+
+
+class _SalesFacts(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: int = Field(gt=0)
-    sales_version: int = Field(gt=0)
     film_id: int = Field(gt=0)
     format_id: int = Field(gt=0)
     film: dict
@@ -68,16 +73,35 @@ class SalesSnapshot(BaseModel):
         return sha256(data.encode()).hexdigest()
 
 
-class SalesCommand(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    epoch: int = Field(gt=0)
-
-
-class ImportSales(SalesCommand):
-    snapshot: SalesSnapshot
-    digest: str = Field(pattern="^[a-f0-9]{64}$")
-
-
-class OpenSales(SalesCommand):
+class SalesSnapshot(_SalesFacts):
     sales_version: int = Field(gt=0)
-    digest: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+class SalesRead(_SalesFacts):
+    is_open: bool
+
+    @model_validator(mode="after")
+    def canonical_seats(self):
+        self.seats = sorted(self.seats, key=lambda seat: seat.id)
+        for seat in self.seats:
+            seat.price = seat.price.quantize(Decimal("0.01"))
+        return self
+
+    def digest(self):
+        data = json.dumps(self.model_dump(mode="json", exclude={"is_open"}),
+                          sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return sha256(data.encode()).hexdigest()
+
+
+    @property
+    def snapshot(self): return self.model_dump(mode="json")
+    @property
+    def id(self): return self.showtime_id
+    @property
+    def theater_id(self): return self.theater.id
+    @property
+    def room_id(self): return self.room.id
+    @property
+    def format(self): return self.film.get("format_name", "")
+    @property
+    def catalog_film_snapshot(self): return self.film

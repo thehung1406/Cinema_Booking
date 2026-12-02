@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     service_key:str=""
     caller_key_hashes:CallerKeyHashes=Field(default_factory=dict,repr=False)
     identity_origin:str="http://identity-service:8084"
+    cinema_origin:str="http://cinema-service:8086"
     catalog_origin:str="http://catalog-service:8085"
     payment_storage_owner:str="legacy"
     amqp_payment_consumer_url:str=""
@@ -22,7 +23,7 @@ class Settings(BaseSettings):
     amqp_public_url:str=""
     amqp_notification_url:str=""
     model_config=SettingsConfigDict(env_prefix="BOOKING_",extra="ignore",hide_input_in_errors=True)
-    @field_validator('identity_origin','catalog_origin')
+    @field_validator('identity_origin','catalog_origin','cinema_origin')
     @classmethod
     def origin(cls,value):
         url=httpx.URL(value)

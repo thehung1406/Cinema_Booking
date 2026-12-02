@@ -24,14 +24,14 @@ class RedisUnavailableError(RuntimeError):
 HOLD_SCRIPT = """
 local user_key = KEYS[1]
 local user_id = ARGV[1]
-local sales_version = ARGV[2]
+local configuration_digest = ARGV[2]
 local now_ms = tonumber(ARGV[3])
 local default_exp_ms = ARGV[4]
 local default_exp_iso = ARGV[5]
 local require_exact = ARGV[6]
 local prefix = ARGV[7]
 
-local existing_ver = redis.call('HGET', user_key, 'sales_version')
+local existing_ver = redis.call('HGET', user_key, 'configuration_digest')
 local existing_exp_ms = redis.call('HGET', user_key, 'expires_ms')
 local existing_exp_iso = redis.call('HGET', user_key, 'expires_iso')
 local existing_seats_str = redis.call('HGET', user_key, 'seats')
@@ -54,7 +54,7 @@ end
 local use_exp_ms = default_exp_ms
 local use_exp_iso = default_exp_iso
 if #live_seats > 0 then
-    if existing_ver ~= sales_version then
+    if existing_ver ~= configuration_digest then
         return {'ERR', 'VERSION_MISMATCH'}
     end
     if require_exact == '1' then
@@ -108,12 +108,12 @@ for i, n in ipairs(merged_nums) do
     merged_strs[i] = tostring(n)
 end
 
-local val = user_id .. '|' .. sales_version .. '|' .. use_exp_ms .. '|' .. use_exp_iso
+local val = user_id .. '|' .. configuration_digest .. '|' .. use_exp_ms .. '|' .. use_exp_iso
 local exp_num = tonumber(use_exp_ms)
 for i = 2, #KEYS do
     redis.call('SET', KEYS[i], val, 'PXAT', exp_num)
 end
-redis.call('HSET', user_key, 'expires_ms', use_exp_ms, 'expires_iso', use_exp_iso, 'sales_version', sales_version, 'seats', table.concat(merged_strs, ','))
+redis.call('HSET', user_key, 'expires_ms', use_exp_ms, 'expires_iso', use_exp_iso, 'configuration_digest', configuration_digest, 'seats', table.concat(merged_strs, ','))
 redis.call('PEXPIREAT', user_key, exp_num)
 return {'OK', use_exp_iso, use_exp_ms, table.concat(added, ',')}
 """
@@ -182,7 +182,7 @@ def _parse_hold(raw: str | None):
     if len(parts) != 4:
         return None
     owner, version, exp_ms, exp_iso = parts
-    return int(owner), int(version), int(exp_ms), datetime.fromisoformat(exp_iso)
+    return int(owner), version, int(exp_ms), datetime.fromisoformat(exp_iso)
 
 
 def _redis() -> redis.Redis:
@@ -221,15 +221,21 @@ def showtime_holds(show_id: int, seat_ids: list[int], *, stamp: datetime | None 
     return result
 
 
-def count_live_holds(show_id: int, seat_ids: list[int]) -> int:
-    return len(showtime_holds(show_id, seat_ids))
+def count_live_holds(show_id: int) -> int:
+    try:
+        keys = list(_redis().scan_iter(match=f"hold:{show_id}:*", count=200))
+        values = _redis().mget(keys) if keys else []
+        stamp = _to_ms(now())
+        return sum(1 for raw in values if (hold := _parse_hold(raw)) and hold[2] > stamp)
+    except redis.RedisError as exc:
+        raise RedisUnavailableError(_UNAVAILABLE) from exc
 
 
 def verify_user_holds(
     show_id: int,
     user_id: int,
     seat_ids: list[int],
-    sales_version: int,
+    configuration_digest: str | None,
     *,
     expected_expires_at: datetime | None = None,
     require_exact_set: bool = True,
@@ -255,7 +261,7 @@ def verify_user_holds(
         if not parsed:
             return None
         owner, ver, exp_ms, dt = parsed
-        if owner != user_id or ver != sales_version or exp_ms <= now_ms:
+        if owner != user_id or (configuration_digest is not None and ver != configuration_digest) or exp_ms <= now_ms:
             return None
         if expected_ms is not None and exp_ms != expected_ms:
             return None
@@ -371,7 +377,7 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
     keys = [_user_key(show_id, user_id), *(_seat_key(show_id, sid) for sid in ids)]
     args = [
         str(user_id),
-        str(config.sales_version),
+        config.digest(),
         str(now_ms),
         str(default_exp_ms),
         default_exp_dt.isoformat(),
@@ -401,10 +407,10 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
     added_ids = [int(s) for s in res[3].split(",") if s]
 
     # Re-check PG after Redis write in case a payment committed BOOKED or gate closed mid-flight.
-    db.expire_all()
+    db.rollback()
     try:
         fresh_cfg = configuration(db, show_id, require_open=True)
-        raced = fresh_cfg.sales_version != config.sales_version or bool(
+        raced = fresh_cfg.digest() != config.digest() or bool(
             db.scalars(
                 select(SeatStatus.seat_id).where(
                     SeatStatus.showtime_id == show_id,
@@ -453,8 +459,8 @@ def release(db, show_id, seat_ids, user_id, *, cancel_all=False, expected_expire
     return released
 
 
-def availability(db, show_id, user_id=None):
-    config = configuration(db, show_id)
+def availability(db, show_id, user_id=None, *, config=None):
+    config = config if config is not None else configuration(db, show_id)
     booked = set(
         db.scalars(
             select(SeatStatus.seat_id).where(
@@ -500,7 +506,7 @@ def availability(db, show_id, user_id=None):
     return result
 
 
-def book_seats_optimistic(db, show_id: int, seat_ids: list[int], sales_version: int) -> bool:
+def book_seats_optimistic(db, show_id: int, seat_ids: list[int]) -> bool:
     """Transition seats to BOOKED under optimistic version lock + UNIQUE(showtime_id, seat_id)."""
     stamp = now()
     try:
@@ -520,7 +526,7 @@ def book_seats_optimistic(db, show_id: int, seat_ids: list[int], sales_version: 
                             SeatStatus.status == "AVAILABLE",
                             SeatStatus.version == existing.version,
                         )
-                        .values(status="BOOKED", sales_version=sales_version, version=existing.version + 1, updated_at=stamp)
+                        .values(status="BOOKED", version=existing.version + 1, updated_at=stamp)
                     )
                     if res.rowcount != 1:
                         savepoint.rollback()
@@ -532,7 +538,6 @@ def book_seats_optimistic(db, show_id: int, seat_ids: list[int], sales_version: 
                             showtime_id=show_id,
                             seat_id=seat_id,
                             status="BOOKED",
-                            sales_version=sales_version,
                             version=1,
                             created_at=stamp,
                             updated_at=stamp,
@@ -543,3 +548,11 @@ def book_seats_optimistic(db, show_id: int, seat_ids: list[int], sales_version: 
         return True
     except IntegrityError:
         return False
+
+
+def release_booking(db, booking, _reservation_status=None):
+    from .checkout import deadline
+    from .models import Ticket
+    TicketService.cancel_pending(db, booking.id)
+    ids = list(db.exec(select(Ticket.seat_id).where(Ticket.booking_id == booking.id).order_by(Ticket.seat_id)))
+    schedule_release_after_commit(db, booking.showtime_id, ids, booking.user_id, deadline(booking))
