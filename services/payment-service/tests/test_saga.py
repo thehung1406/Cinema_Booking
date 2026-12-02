@@ -25,7 +25,7 @@ from booking_service.models.payment_saga import PaymentReceipt
 from test_booking import request
 from payment_service.config import Settings,settings
 from payment_service.main import create_app
-from payment_service.models import Payment,Checkout,ProviderResult,Fulfillment,Case,now
+from payment_service.models import Payment, now
 from payment_service import clients,service,reconcile
 
 BOOKING_KEY='isolated-booking-service-key-32-characters-test-only'
@@ -121,7 +121,10 @@ def test_signed_callback_orders_duplicates_and_lost_response(pair,first):
         assert len(list(db.scalars(select(PaymentReceipt))))==1
         assert len(list(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type=='BookingConfirmationEmailRequested.v1'))))==1
     with Session(pair.pay) as db:
-        assert len(list(db.scalars(select(ProviderResult))))==1 and db.scalar(select(Payment)).status=='PAID'
+        payment = db.scalar(select(Payment))
+        assert payment.status == 'PAID' and payment.transaction_ref == body['vnp_TransactionNo']
+        assert payment.fulfillment_outcome == 'CONFIRMED'
+        assert db.scalar(select(func.count()).select_from(Payment)) == 1
         assert len(list(db.scalars(select(OutboxRecord))))==1
 
 
@@ -132,16 +135,26 @@ def test_bad_signature_merchant_amount_and_callback_reordering(pair):
     assert pair.pc.post('/payment/vnpay-ipn',json=invalid).json()['RspCode']=='97'
     assert pair.pc.post('/payment/vnpay-return',json=signed(pair,url,vnp_TmnCode='other')).status_code==400
     assert pair.pc.get('/payment/vnpay-return',params=[*valid.items(),('vnp_Amount','1')]).status_code==400
-    with Session(pair.pay) as db: assert db.scalar(select(func.count()).select_from(ProviderResult))==0
+    with Session(pair.pay) as db: assert db.scalar(select(Payment)).status=='PENDING'
     wrong=signed(pair,url,vnp_Amount='15000001')
+    assert pair.pc.post('/payment/vnpay-ipn',json=wrong).json()['RspCode']=='04'
     assert pair.pc.post('/payment/vnpay-ipn',json=wrong).json()['RspCode']=='04'
     result=deliver(pair)
     assert result.data['reason']=='AMOUNT_MISMATCH'
     failed=signed(pair,url,vnp_ResponseCode='24',vnp_TransactionStatus='02')
     pair.pc.post('/payment/vnpay-return',json=failed)
     with Session(pair.pay) as db:
-        assert db.scalar(select(Payment)).status=='PAID'
-        assert db.scalar(select(Case).where(Case.reason=='AMOUNT_MISMATCH')).status=='OPEN'
+        payment = db.scalar(select(Payment))
+        assert payment.status=='PAID'
+        assert payment.reconciliation_status=='OPEN' and payment.reconciliation_reason=='AMOUNT_MISMATCH'
+        assert payment.reconciliation_detail['collected']=='150000.01'
+        assert payment.reconciliation_detail['other_reasons']==['BOOKING_REJECTED']
+    extra=signed(pair,url,vnp_Amount='15000000')
+    assert pair.pc.post('/payment/vnpay-ipn',json=extra).json()['RspCode']=='00'
+    with Session(pair.pay) as db:
+        payment = db.scalar(select(Payment))
+        assert payment.reconciliation_reason=='AMOUNT_MISMATCH'
+        assert 'ADDITIONAL_COLLECTION' in payment.reconciliation_detail['other_reasons']
     with Session(pair.book) as db:
         assert db.get(Booking,bid).payment_status=='PAID' and not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
     data=pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()
@@ -154,6 +167,8 @@ def test_auth_private_checkout_and_single_owner_fence(pair):
     assert pair.bc.get(f'/internal/v1/checkouts/{bid}').status_code==401
     assert pair.bc.get(f'/internal/v1/checkouts/{bid}',headers={'X-Service-Key':AI_KEY}).status_code==403
     assert pair.bc.get('/internal/v1/payment-results/1',headers={'X-Service-Key':AI_KEY}).status_code==403
+    assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()['fulfillment_status']=='AWAITING_PAYMENT'
+    with Session(pair.pay) as db: assert db.scalar(select(func.count()).select_from(Payment))==0
     pair.state['user_id']=2
     assert pair.pc.post('/payment/vnpay-url',headers=AUTH,json={'bookingId':bid}).status_code==403
     assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).status_code==403
@@ -176,8 +191,9 @@ def test_two_paid_attempts_never_duplicate_tickets_and_failure_is_not_booking_fa
     pair.pc.post('/payment/vnpay-return',json=signed(pair,first)); result=deliver(pair)
     assert result.data['reason']=='DUPLICATE_PAYMENT'
     with Session(pair.pay) as db:
-        assert len(list(db.scalars(select(Payment).where(Payment.status=='PAID'))))==2
-        assert db.scalar(select(Case).where(Case.reason=='DUPLICATE_PAYMENT'))
+        paid = list(db.scalars(select(Payment).where(Payment.status=='PAID').order_by(Payment.id)))
+        assert len(paid)==2
+        assert paid[0].reconciliation_reason=='DUPLICATE_PAYMENT' and paid[0].reconciliation_status=='OPEN'
     with Session(pair.book) as db:
         assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2 and db.get(Booking,bid).booking_status=='CONFIRMED'
         assert len(list(db.scalars(select(PaymentReceipt))))==2
@@ -196,7 +212,9 @@ def test_late_paid_cannot_take_seats_from_new_hold(pair,monkeypatch):
         assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
         assert list(db.scalars(select(SeatStatus)))==[]
         assert reservations.showtime_holds(1,[1,2])=={1:(2,1,new_exp),2:(2,1,new_exp)}
-    with Session(pair.pay) as db: assert db.scalar(select(Case).where(Case.reason=='BOOKING_REJECTED'))
+    with Session(pair.pay) as db:
+        payment = db.scalar(select(Payment))
+        assert payment.fulfillment_outcome=='REJECTED' and payment.reconciliation_reason=='BOOKING_REJECTED' and payment.reconciliation_status=='OPEN'
 
 def test_booking_transaction_rolls_back_tickets_inbox_and_outbox_then_recovers(pair,monkeypatch):
     bid=new_order(pair); capture(pair,bid); event=event_from(pair.pay,'PaymentCaptured.v1')
@@ -249,7 +267,7 @@ def test_reconciliation_list_and_retry_permissions(pair):
         row = db.scalars(select(OutboxRecord)).one()
         row.status, row.attempts, row.last_error = "BLOCKED", 5, "ConnectionError"
         event_id, available_at, payload = row.event_id, row.available_at, row.payload
-        case_id = service.open_case(db, 1, "EVENT_BLOCKED").id
+        case_id = str(service.open_case(db, 1, "EVENT_BLOCKED").id)
 
     list_path = "/admin/payment-reconciliation"
     retry_path = f"{list_path}/{case_id}/retry"
@@ -297,8 +315,8 @@ def test_reconciliation_retry_preserves_relay_claim(pair, expired, monkeypatch):
     with Session(pair.pay) as db, db.begin():
         row = db.scalar(select(OutboxRecord))
         row.status, row.attempts, row.lease_token, row.lease_until = "PUBLISHING", 1, token, expiry
-        service.open_case(db, 1, "PAID_UNCONFIRMED", detail={"auto_capture_retries": 1})
-        case_id = db.scalar(select(Case.id))
+        payment = service.open_case(db, 1, "PAID_UNCONFIRMED", detail={"auto_capture_retries": 1})
+        case_id = str(payment.id)
 
     assert reconcile.tick(pair.pay) == 1
     pair.state["permissions"] = ["payments.reconcile"]
@@ -312,9 +330,10 @@ def test_reconciliation_retry_preserves_relay_claim(pair, expired, monkeypatch):
         row = db.scalar(select(OutboxRecord))
         assert row.status == "PUBLISHING" and row.attempts == 1
         assert row.lease_token == token and row.lease_until == expiry
-        assert db.scalar(select(Payment)).status == "PAID"
+        payment = db.get(Payment, int(case_id))
+        assert payment.status == "PAID"
         assert db.scalar(select(ReplayAudit)).record_id == case_id
-        assert db.get(Case, case_id).detail["auto_capture_retries"] == 1
+        assert payment.reconciliation_detail["auto_capture_retries"] == 1
 
 
 def test_automatic_capture_retry_requires_current_old_publish_marker(pair, monkeypatch):
@@ -331,7 +350,7 @@ def test_automatic_capture_retry_requires_current_old_publish_marker(pair, monke
     with Session(pair.pay) as db, db.begin():
         row = db.get(OutboxRecord, event_id)
         assert row.status == "PUBLISHED" and row.attempts == 1
-        assert db.scalar(select(Case)).detail.get("auto_capture_retries", 0) == 0
+        assert (db.scalar(select(Payment)).reconciliation_detail or {}).get("auto_capture_retries", 0) == 0
         row.published_at = published_at
 
     retry_capture = reconcile.retry_capture
@@ -347,14 +366,14 @@ def test_automatic_capture_retry_requires_current_old_publish_marker(pair, monke
     with Session(pair.pay) as db, db.begin():
         row = db.get(OutboxRecord, event_id)
         assert row.status == "PUBLISHED" and row.published_at == clock
-        assert db.scalar(select(Case)).detail.get("auto_capture_retries", 0) == 0
+        assert (db.scalar(select(Payment)).reconciliation_detail or {}).get("auto_capture_retries", 0) == 0
         row.published_at = published_at
 
     assert reconcile.tick(pair.pay) == 1
     with Session(pair.pay) as db:
         row = db.get(OutboxRecord, event_id)
         assert row.status == "PENDING" and row.attempts == 0
-        assert db.scalar(select(Case)).detail["auto_capture_retries"] == 1
+        assert db.scalar(select(Payment)).reconciliation_detail["auto_capture_retries"] == 1
 
 
 def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
@@ -369,8 +388,8 @@ def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
 
     assert relay_one(pair.pay, publish)
     with Session(pair.pay) as db, db.begin():
-        case = service.open_case(db, 1, "PAID_UNCONFIRMED", detail={"note": "preserved"})
-        case_id = case.id
+        payment = service.open_case(db, 1, "PAID_UNCONFIRMED", detail={"note": "preserved"})
+        case_id = str(payment.id)
 
     for completed, delay in enumerate((30, 60, 120)):
         due = clock + timedelta(seconds=delay)
@@ -378,7 +397,7 @@ def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
         assert reconcile.tick(pair.pay) == 1
         with Session(pair.pay) as db:
             assert db.scalar(select(OutboxRecord)).status == "PUBLISHED"
-            assert db.get(Case, case_id).detail.get("auto_capture_retries", 0) == completed
+            assert db.get(Payment, int(case_id)).reconciliation_detail.get("auto_capture_retries", 0) == completed
 
         clock = due
         assert reconcile.tick(pair.pay) == 1
@@ -388,7 +407,7 @@ def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
         with Session(pair.pay) as db:
             row = db.scalar(select(OutboxRecord))
             assert row.status == "PENDING" and row.attempts == 0 and row.available_at == due
-            assert db.get(Case, case_id).detail == {"note": "preserved", "auto_capture_retries": completed + 1}
+            assert db.get(Payment, int(case_id)).reconciliation_detail == {"note": "preserved", "auto_capture_retries": completed + 1}
         assert relay_one(pair.pay, publish)
 
     clock += timedelta(minutes=10)
@@ -413,9 +432,9 @@ def test_automatic_capture_retry_backoff_and_exhaustion(pair, monkeypatch):
         payment_saga.receive(db, published[0])
     assert reconcile.tick(pair.pay) == 0
     with Session(pair.pay) as db:
-        case = db.get(Case, case_id)
-        assert case.status == "RESOLVED" and case.detail == {"note": "preserved", "auto_capture_retries": 3}
-        assert db.get(Fulfillment, 1).outcome == "CONFIRMED"
+        payment = db.get(Payment, int(case_id))
+        assert payment.reconciliation_status == "RESOLVED" and payment.reconciliation_detail == {"note": "preserved", "auto_capture_retries": 3}
+        assert payment.fulfillment_outcome == "CONFIRMED"
         assert db.scalar(select(ReplayAudit)).reason == reason
         assert db.scalar(select(OutboxRecord)).status == "PUBLISHED"
 
@@ -439,14 +458,23 @@ def test_concurrent_reconciliation_uses_one_capture_retry(pair, monkeypatch):
 
     with Session(pair.pay) as db:
         assert db.scalar(select(OutboxRecord)).status == "PENDING"
-        assert db.scalars(select(Case)).one().detail["auto_capture_retries"] == 1
+        assert db.scalars(select(Payment)).one().reconciliation_detail["auto_capture_retries"] == 1
 
 
 def test_provider_evidence_and_ledger_are_immutable(pair):
     bid=new_order(pair); capture(pair,bid)
-    for sql in ["UPDATE provider_results SET amount=1","DELETE FROM provider_results","UPDATE payment_checkouts SET amount=1","UPDATE payments SET status='FAILED'","UPDATE payments SET merchant_ref='rewrite'"]:
+    for sql in [
+        "UPDATE payments SET amount=1",
+        "UPDATE payments SET user_id=99",
+        f"UPDATE payments SET checkout_digest='{'b'*64}'",
+        "UPDATE payments SET status='FAILED'",
+        "UPDATE payments SET merchant_ref='rewrite'",
+        "DELETE FROM payments",
+    ]:
         with pytest.raises(DBAPIError):
             with pair.pay.begin() as conn: conn.execute(text(sql))
+    with pair.pay.begin() as conn:
+        conn.execute(text("UPDATE payments SET fulfillment_outcome='CONFIRMED', reconciliation_status='RESOLVED'"))
 
 
 def test_real_broker_commit_before_ack_and_transport_outage(pair):
@@ -497,7 +525,7 @@ def test_checkout_consumer_defers_outage_and_rejects_missing_checkout(pair, monk
         receive(db, created)
 
     with Session(pair.pay) as db:
-        assert db.get(Checkout, (booking_id, created.aggregate_version)) is None
+        assert db.scalar(select(func.count()).select_from(Payment)) == 0
         assert db.get(InboxRecord, ('payment.booking.v1', str(created.event_id))) is None
 
 
@@ -519,13 +547,15 @@ def test_reconciliation_detects_blocked_capture_without_downgrading_paid(pair,mo
     def unavailable(*args): raise ConnectionError()
     relay_one(pair.pay,unavailable,max_attempts=1)
     clock=now()+timedelta(seconds=31); monkeypatch.setattr(reconcile,'now',lambda:clock)
-    assert reconcile.tick(pair.pay)==2
+    assert reconcile.tick(pair.pay)==1
     with Session(pair.pay) as db:
-        assert set(db.scalars(select(Case.reason)))=={'EVENT_BLOCKED','PAID_UNCONFIRMED'}
-        assert all(case.detail.get('auto_capture_retries', 0) == 0 for case in db.scalars(select(Case)))
-        assert db.scalar(select(OutboxRecord)).status=='BLOCKED' and db.scalar(select(Payment)).status=='PAID'
+        payment = db.scalar(select(Payment))
+        assert payment.reconciliation_status=='OPEN' and payment.reconciliation_reason=='EVENT_BLOCKED'
+        assert 'PAID_UNCONFIRMED' in payment.reconciliation_detail['other_reasons']
+        assert payment.reconciliation_detail.get('auto_capture_retries', 0) == 0
+        assert db.scalar(select(OutboxRecord)).status=='BLOCKED' and payment.status=='PAID'
     deliver(pair)
-    with Session(pair.pay) as db: assert set(db.scalars(select(Case.status)))=={'RESOLVED'}
+    with Session(pair.pay) as db: assert set(db.scalars(select(Payment.reconciliation_status)))=={'RESOLVED'}
 
 
 def test_real_worker_processes_consume_only_owned_queues_and_dead_letter_poison(pair):
@@ -560,7 +590,7 @@ def test_real_worker_processes_consume_only_owned_queues_and_dead_letter_poison(
         deadline=time.monotonic()+15
         while time.monotonic()<deadline:
             with Session(pair.pay) as db:
-                if db.get(Fulfillment,1).outcome=='CONFIRMED': break
+                if db.get(Payment,1).fulfillment_outcome=='CONFIRMED': break
             time.sleep(.1)
         else: pytest.fail('Payment consumer did not record Booking acknowledgement')
     finally:

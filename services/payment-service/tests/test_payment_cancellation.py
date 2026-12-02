@@ -5,7 +5,7 @@ from booking_service import reservations
 from booking_service.models import Booking, SeatStatus, Ticket
 from booking_service.models.payment_saga import PaymentReceipt
 from cinema_platform.events import OutboxRecord
-from payment_service.models import Payment, ProviderResult
+from payment_service.models import Payment
 from test_saga import AUTH, deliver, new_order, pair, signed, start
 
 
@@ -49,8 +49,9 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
         payment = db.get(Payment, payment_id)
         assert payment.status == "PAID"
         assert payment.transaction_ref == callback["vnp_TransactionNo"]
-        evidence = db.scalars(select(ProviderResult).where(ProviderResult.payment_id == payment_id)).one()
-        assert evidence.success and evidence.transaction_ref == payment.transaction_ref
+        assert payment.fulfillment_outcome == "REJECTED"
+        assert payment.reconciliation_status == "OPEN"
+        assert payment.reconciliation_reason == "BOOKING_REJECTED"
 
     status = pair.pc.get(f"/payment/status/{booking_id}", headers=AUTH).json()
     assert status["provider_status"] == "PAID"

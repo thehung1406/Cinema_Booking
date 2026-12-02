@@ -20,7 +20,7 @@ from cinema_platform.events import OutboxRecord,EventEnvelope
 from cinema_platform.outbox import relay_one
 from cinema_platform.payment_contracts import CheckoutFact
 from payment_service.config import Settings
-from payment_service.models import Payment,ProviderResult
+from payment_service.models import Payment
 from payment_service.main import create_app
 from payment_service import clients,reconcile
 
@@ -62,7 +62,8 @@ def main():
                 row=db.scalar(select(OutboxRecord));event_id=row.event_id
                 assert row.status=='BLOCKED' and row.attempts==1
                 assert db.scalar(select(Payment)).status=='PAID'
-                assert db.scalar(select(func.count()).select_from(ProviderResult))==1
+                assert db.scalar(select(func.count()).select_from(Payment))==1
+                assert db.scalar(select(Payment)).transaction_ref==body['vnp_TransactionNo']
             print('Stopped broker: signed callbacks committed once; PAID and blocked outbox retained.',flush=True)
             Path('/tmp/outage-verified').touch();wait_marker('broker-restored')
             operator=connect(os.environ['TEST_AMQP_OPERATOR_PUBLIC']);channel=operator.channel()
