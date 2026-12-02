@@ -1,16 +1,32 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Edit3, UserRound } from "lucide-react";
+import { Edit3, KeyRound, UserRound } from "lucide-react";
 import api from "../config/api";
 import {
   clearSession,
   getAccessToken,
   getCurrentUser,
+  updateAccessToken,
   updateCurrentUser,
 } from "../services/authStorage";
 import { paymentState } from "../utils/formatters";
 import { Button, FormField, PageState } from "./ui/Primitives";
 import BookingSummary from "./ui/BookingSummary";
+
+const EMPTY_PASSWORD_FORM = {
+  current_password: "",
+  new_password: "",
+  confirm_password: "",
+};
+
+function apiError(err, fallback) {
+  const detail = err.response?.data?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length) {
+    return detail.map((item) => item?.msg).filter(Boolean).join("; ") || fallback;
+  }
+  return err.message || fallback;
+}
 
 export default function UserInfo() {
   const navigate = useNavigate();
@@ -20,6 +36,10 @@ export default function UserInfo() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordForm, setPasswordForm] = useState(EMPTY_PASSWORD_FORM);
+  const [passwordError, setPasswordError] = useState("");
   const [bookings, setBookings] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState("");
@@ -56,36 +76,61 @@ export default function UserInfo() {
     setError("");
     setSuccess("");
     try {
-      const payload = new FormData();
-      Object.keys(form).forEach((key) => {
-        if (
-          ![
-            "avatar",
-            "created_at",
-            "role",
-            "access_token",
-            "refresh_token",
-            "token_type",
-          ].includes(key)
-        )
-          payload.append(key, form[key] ?? "");
+      const r = await api.put("/user/profile", {
+        full_name: (form.full_name || "").trim(),
+        email: (form.email || "").trim(),
+        phone: (form.phone || "").trim() || null,
       });
-      const r = await api.put("/user/profile", payload);
-      if (!r.data.success)
-        throw new Error(r.data.message || "Cập nhật thông tin thất bại.");
-      const updated = updateCurrentUser(r.data.user);
+      const updated = updateCurrentUser(r.data);
       setUser(updated);
       setForm(updated);
       setEditing(false);
       setSuccess("Thông tin tài khoản đã được cập nhật.");
     } catch (err) {
-      setError(
-        typeof err.response?.data?.detail === "string"
-          ? err.response.data.detail
-          : err.message || "Không thể lưu thông tin. Vui lòng thử lại.",
-      );
+      setError(apiError(err, "Không thể lưu thông tin. Vui lòng thử lại."));
     } finally {
       setSaving(false);
+    }
+  }
+  async function changePassword(e) {
+    e.preventDefault();
+    if (passwordSaving) return;
+    setPasswordError("");
+    setSuccess("");
+    const { current_password, new_password, confirm_password } = passwordForm;
+    if (!current_password) {
+      setPasswordError("Vui lòng nhập mật khẩu hiện tại.");
+      return;
+    }
+    if (new_password !== confirm_password) {
+      setPasswordError("Mật khẩu xác nhận không khớp");
+      return;
+    }
+    if (Array.from(new_password).length < 8) {
+      setPasswordError("Mật khẩu phải có ít nhất 8 ký tự");
+      return;
+    }
+    if (new TextEncoder().encode(new_password).length > 72) {
+      setPasswordError("Mật khẩu không được vượt quá 72 byte UTF-8");
+      return;
+    }
+    if (new_password === current_password) {
+      setPasswordError("Mật khẩu mới phải khác mật khẩu hiện tại");
+      return;
+    }
+    setPasswordSaving(true);
+    try {
+      const r = await api.put("/user/password", { current_password, new_password });
+      if (r.data?.access_token) {
+        updateAccessToken(r.data.access_token, r.data.token_type);
+      }
+      setPasswordForm(EMPTY_PASSWORD_FORM);
+      setChangingPassword(false);
+      setSuccess("Đổi mật khẩu thành công. Các phiên đăng nhập khác đã được đăng xuất.");
+    } catch (err) {
+      setPasswordError(apiError(err, "Không thể đổi mật khẩu. Vui lòng thử lại."));
+    } finally {
+      setPasswordSaving(false);
     }
   }
   if (!user) return <PageState loading title="Đang tải tài khoản…" />;
@@ -210,6 +255,74 @@ export default function UserInfo() {
               </Button>
             </>
           )}
+          <div className="border-t border-gray-200 pt-5 mt-5">
+            {passwordError && (
+              <p
+                role="alert"
+                className="text-red-800 bg-red-50 p-3 rounded-lg text-sm mb-4"
+              >
+                {passwordError}
+              </p>
+            )}
+            {changingPassword ? (
+              <form
+                onSubmit={changePassword}
+                className="space-y-4"
+                aria-busy={passwordSaving}
+              >
+                {[
+                  ["current_password", "Mật khẩu hiện tại", "current-password", undefined],
+                  ["new_password", "Mật khẩu mới", "new-password", 8],
+                  ["confirm_password", "Xác nhận mật khẩu mới", "new-password", 8],
+                ].map(([name, label, autoComplete, minLength]) => (
+                  <FormField
+                    key={name}
+                    id={name}
+                    name={name}
+                    label={label}
+                    type="password"
+                    autoComplete={autoComplete}
+                    minLength={minLength}
+                    value={passwordForm[name]}
+                    onChange={(e) =>
+                      setPasswordForm((old) => ({ ...old, [name]: e.target.value }))
+                    }
+                    required
+                    disabled={passwordSaving}
+                  />
+                ))}
+                <div className="flex gap-3">
+                  <Button type="submit" busy={passwordSaving} className="flex-1">
+                    {passwordSaving ? "Đang lưu…" : "Lưu mật khẩu"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={passwordSaving}
+                    onClick={() => {
+                      setPasswordForm(EMPTY_PASSWORD_FORM);
+                      setChangingPassword(false);
+                      setPasswordError("");
+                    }}
+                  >
+                    Hủy
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <Button
+                variant="secondary"
+                className="w-full"
+                onClick={() => {
+                  setChangingPassword(true);
+                  setPasswordError("");
+                  setSuccess("");
+                }}
+              >
+                <KeyRound size={16} />
+                Đổi mật khẩu
+              </Button>
+            )}
+          </div>
         </section>
         <section className="min-w-0">
           <div className="section-heading">

@@ -273,9 +273,12 @@ await context.route("**/*", async (route) => {
                 : null,
             message: "",
           };
-  } else if (path === "/user/profile")
-    body = { success: true, user: { ...user, full_name: "Tên đã chỉnh sửa" } };
-  else if (path === "/auth/login")
+  } else if (path === "/user/profile") {
+    assert.equal(request.method(), "PUT");
+    const payload = request.postDataJSON();
+    assert.deepEqual(Object.keys(payload).sort(), ["email", "full_name", "phone"]);
+    body = { ...user, ...payload };
+  } else if (path === "/auth/login")
     body = { access_token: "test-only-token", token_type: "bearer" };
   else if (path === "/auth/me") body = user;
   else {

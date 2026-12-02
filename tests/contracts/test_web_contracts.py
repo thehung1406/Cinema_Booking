@@ -173,3 +173,15 @@ def test_api_config_does_not_fallback_to_localhost_in_production():
     assert "VITE_API_BASE_URL" in source
     assert "VITE_API_PROXY_PATH" in source
     assert "http://localhost:8000" not in source
+
+
+def test_user_info_uses_json_profile_and_password_endpoints():
+    source = (FRONTEND_ROOT / "components" / "UserInfor.jsx").read_text(
+        encoding="utf-8"
+    )
+
+    assert '"/user/profile"' in source
+    assert '"/user/password"' in source
+    assert "updateCurrentUser" in source
+    assert "updateAccessToken" in source
+    assert "new FormData" not in source
