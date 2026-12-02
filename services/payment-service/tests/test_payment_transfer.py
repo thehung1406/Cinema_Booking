@@ -142,17 +142,18 @@ def test_upgrade_payment_004_to_005_drops_reservation_id_and_preserves_data(paym
 @pytest.mark.parametrize("payment_store", ["payment_005"], indirect=True)
 def test_upgrade_payment_005_to_006_consolidates_into_payments_and_preserves_all_data(payment_store):
     stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
+    opened_21 = stamp + timedelta(days=2)
     future = stamp + timedelta(minutes=10)
     digest = "a" * 64
     with payment_store.begin() as conn:
-        for bid, uid in ((10, 7), (11, 8), (12, 9), (13, 10)):
+        for bid, uid in ((10, 7), (11, 8), (12, 9), (13, 10), (14, 11), (15, 12)):
             conn.execute(text("""
                 INSERT INTO payment_checkouts(
                     booking_id, booking_version, user_id, amount, currency,
                     deadline, digest, payment_method, booking_date, primary_payment_id
                 ) VALUES (
                     :bid, 1, :uid, 150000.00, 'VND',
-                    :future, :digest, 'VNPAY', :stamp, NULL
+                    :future, :digest, 'Online', :stamp, NULL
                 )
             """), {"bid": bid, "uid": uid, "future": future, "digest": digest, "stamp": stamp})
         conn.execute(text("""
@@ -162,30 +163,54 @@ def test_upgrade_payment_005_to_006_consolidates_into_payments_and_preserves_all
             ) VALUES
             (20, 10, 'VNPAY', 'VNPAY', 'mref-20', 'txn-20', 150000.00, 'VND', 'PAID', :stamp, :stamp, :stamp, 1),
             (21, 11, 'VNPAY', 'VNPAY', 'mref-21', 'txn-21', 150000.00, 'VND', 'PAID', :stamp, :stamp, :stamp, 1),
-            (22, 12, 'VNPAY', 'VNPAY', 'mref-22', NULL, 150000.00, 'VND', 'PENDING', NULL, :stamp, :stamp, 1)
+            (22, 12, 'VNPAY', 'VNPAY', 'mref-22', NULL, 150000.00, 'VND', 'PENDING', NULL, :stamp, :stamp, 1),
+            (23, 14, 'VNPAY', 'VNPAY', 'mref-23', 'txn-23', 150000.00, 'VND', 'PAID', :stamp, :stamp, :stamp, 1),
+            (24, 15, 'VNPAY', 'VNPAY', 'mref-24', NULL, 150000.00, 'VND', 'PAID', :stamp, :stamp, :stamp, 1)
         """), {"stamp": stamp})
         conn.execute(text("UPDATE payment_checkouts SET primary_payment_id = 20 WHERE booking_id = 10"))
         conn.execute(text("""
             INSERT INTO payment_fulfillments(payment_id, outcome, reason, updated_at) VALUES
             (20, 'CONFIRMED', 'TICKETS_ISSUED', :stamp),
-            (21, 'REJECTED', 'AMOUNT_MISMATCH', :stamp)
+            (21, 'REJECTED', 'AMOUNT_MISMATCH', :stamp),
+            (23, 'CONFIRMED', 'TICKETS_ISSUED', :stamp),
+            (24, 'REJECTED', 'PROVIDER_REFERENCE_CONFLICT', :stamp)
         """), {"stamp": stamp})
         conn.execute(text("""
             INSERT INTO provider_results(id, payment_id, amount, transaction_ref, response_code, transaction_status, success, origin, received_at) VALUES
             (:rid20, 20, 150000.00, 'txn-20', '00', '00', true, 'SIGNED_CALLBACK', :stamp),
-            (:rid21, 21, 150000.01, 'txn-21', '00', '00', true, 'SIGNED_CALLBACK', :stamp)
-        """), {"rid20": "r" * 64, "rid21": "s" * 64, "stamp": stamp})
+            (:rid21, 21, 150000.01, 'txn-21', '00', '00', true, 'SIGNED_CALLBACK', :stamp),
+            (:rid23a, 23, 150000.00, 'txn-23', '00', '00', true, 'SIGNED_CALLBACK', :stamp),
+            (:rid23b, 23, 150000.00, 'extra-1', '00', '00', true, 'SIGNED_CALLBACK', :stamp1),
+            (:rid23c, 23, 50000.00, 'extra-2', '00', '00', true, 'SIGNED_CALLBACK', :stamp2),
+            (:rid24, 24, 150000.00, 'txn-20', '00', '00', true, 'SIGNED_CALLBACK', :stamp)
+        """), {
+            "rid20": "r" * 64, "rid21": "s" * 64,
+            "rid23a": "t" * 64, "rid23b": "u" * 64, "rid23c": "v" * 64, "rid24": "w" * 64,
+            "stamp": stamp, "stamp1": stamp + timedelta(seconds=10), "stamp2": stamp + timedelta(seconds=20),
+        })
         conn.execute(text("""
             INSERT INTO payment_reconciliation(id, payment_id, reason, reference, status, detail, created_at, updated_at) VALUES
             ('case-20', 20, 'PAID_UNCONFIRMED', '', 'RESOLVED', CAST(:d20 AS json), :stamp, :stamp),
-            ('case-21-blk', 21, 'EVENT_BLOCKED', '', 'OPEN', CAST(:d21_blk AS json), :stamp, :stamp),
-            ('case-21-amt', 21, 'AMOUNT_MISMATCH', 'txn-21', 'OPEN', CAST(:d21_amt AS json), :stamp, :stamp)
+            ('case-21-blk', 21, 'EVENT_BLOCKED', '', 'OPEN', CAST(:d21_blk AS json), :opened_late, :opened_late),
+            ('case-21-amt', 21, 'AMOUNT_MISMATCH', 'txn-21', 'OPEN', CAST(:d21_amt AS json), :opened_21, :opened_21),
+            ('case-23-extra', 23, 'ADDITIONAL_COLLECTION', 'extra-2', 'OPEN', CAST(:d23 AS json), :stamp2, :stamp2),
+            ('case-24-conf', 24, 'PROVIDER_REFERENCE_CONFLICT', 'txn-20', 'OPEN', '{}', :stamp, :stamp),
+            ('case-24-extra', 24, 'ADDITIONAL_COLLECTION', 'extra-24', 'OPEN', CAST(:d24 AS json), :stamp, :stamp)
         """), {
             "d20": json.dumps({"note": "old", "auto_capture_retries": 2}),
             "d21_blk": json.dumps({"auto_capture_retries": 1}),
             "d21_amt": json.dumps({"expected": "150000.00", "collected": "150000.01"}),
+            "d23": json.dumps({"amount": "50000.00"}),
+            "d24": json.dumps({"amount": "150000.00"}),
             "stamp": stamp,
+            "stamp2": stamp + timedelta(seconds=20),
+            "opened_21": opened_21,
+            "opened_late": stamp + timedelta(days=3),
         })
+        conn.execute(text("""
+            INSERT INTO message_replay_audits(id, record_id, actor, reason, created_at)
+            VALUES ('audit-21', 'case-21-amt', 'user:1', 'old retry', :stamp)
+        """), {"stamp": stamp})
 
     command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
 
@@ -195,15 +220,17 @@ def test_upgrade_payment_005_to_006_consolidates_into_payments_and_preserves_all
 
     with Session(payment_store) as db:
         p20 = db.get(Payment, 20)
-        assert (p20.user_id, p20.checkout_digest, p20.deadline, p20.booking_date) == (7, digest, future, stamp)
+        assert (p20.user_id, p20.checkout_digest, p20.deadline, p20.booking_date, p20.payment_method) == (7, digest, future, stamp, "Online")
         assert (p20.fulfillment_outcome, p20.fulfillment_reason, p20.fulfillment_updated_at) == ("CONFIRMED", "TICKETS_ISSUED", stamp)
         assert (p20.reconciliation_status, p20.reconciliation_reason) == ("RESOLVED", "PAID_UNCONFIRMED")
         assert p20.reconciliation_detail == {"note": "old", "auto_capture_retries": 2}
+        assert p20.reconciliation_opened_at == stamp
 
         p21 = db.get(Payment, 21)
-        assert (p21.user_id, p21.checkout_digest) == (8, digest)
+        assert (p21.user_id, p21.checkout_digest, p21.payment_method) == (8, digest, "Online")
         assert (p21.fulfillment_outcome, p21.fulfillment_reason) == ("REJECTED", "AMOUNT_MISMATCH")
         assert (p21.reconciliation_status, p21.reconciliation_reason) == ("OPEN", "AMOUNT_MISMATCH")
+        assert p21.reconciliation_opened_at == opened_21
         assert p21.reconciliation_detail["expected"] == "150000.00"
         assert p21.reconciliation_detail["collected"] == "150000.01"
         assert p21.reconciliation_detail["auto_capture_retries"] == 1
@@ -211,8 +238,23 @@ def test_upgrade_payment_005_to_006_consolidates_into_payments_and_preserves_all
         assert "EVENT_BLOCKED" in p21.reconciliation_detail["other_reasons"]
 
         p22 = db.get(Payment, 22)
-        assert (p22.user_id, p22.checkout_digest) == (9, digest)
+        assert (p22.user_id, p22.checkout_digest, p22.payment_method) == (9, digest, "Online")
         assert p22.fulfillment_outcome is None and p22.reconciliation_status is None
+
+        p23 = db.get(Payment, 23)
+        assert p23.reconciliation_detail["extra_collections"] == [
+            {"txn": "extra-1", "amount": "150000.00"},
+            {"txn": "extra-2", "amount": "50000.00"},
+        ]
+
+        p24 = db.get(Payment, 24)
+        assert p24.reconciliation_detail["conflict_reference"] == "txn-20"
+        assert p24.reconciliation_detail["extra_collections"] == [
+            {"txn": "extra-24", "amount": "150000.00"},
+        ]
+
+        audit_rec = db.execute(text("SELECT record_id FROM message_replay_audits WHERE id='audit-21'")).scalar_one()
+        assert audit_rec == "21"
 
     for sql in (
         "UPDATE payments SET amount=1 WHERE id=20",

@@ -226,10 +226,11 @@ def create_router(app, engine, settings):
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=200),
     ):
+        opened_at = func.coalesce(Payment.reconciliation_opened_at, Payment.created_at)
         query = (
             select(Payment)
             .where(Payment.reconciliation_status == "OPEN")
-            .order_by(Payment.created_at, Payment.id)
+            .order_by(opened_at, Payment.id)
         )
         items = []
         for payment in db.scalars(query.offset(offset).limit(limit)):
@@ -243,7 +244,7 @@ def create_router(app, engine, settings):
                     "reference": detail.get("reference", ""),
                     "status": payment.reconciliation_status,
                     "detail": detail,
-                    "created_at": payment.created_at,
+                    "created_at": payment.reconciliation_opened_at or payment.created_at,
                     "updated_at": payment.updated_at,
                     "expected_amount": str(payment.amount),
                     "currency": payment.currency,

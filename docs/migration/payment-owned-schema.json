@@ -24,7 +24,8 @@
       "fulfillment_updated_at",
       "reconciliation_status",
       "reconciliation_reason",
-      "reconciliation_detail"
+      "reconciliation_detail",
+      "reconciliation_opened_at"
     ],
     "foreign_keys": []
   }

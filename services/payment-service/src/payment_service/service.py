@@ -2,7 +2,7 @@ from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from fastapi import HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import case, select, text
 from cinema_platform.consume import once
 from cinema_platform.events import EventEnvelope, OutboxRecord
 from cinema_platform.outbox import enqueue
@@ -65,8 +65,11 @@ def open_case(db, payment_id, reason, reference="", detail=None):
         prev_reason,
         prev_detail,
     ):
+        stamp = now()
+        if prev_status != "OPEN":
+            payment.reconciliation_opened_at = stamp
         payment.reconciliation_detail = merged
-        payment.updated_at = now()
+        payment.updated_at = stamp
     return payment
 
 
@@ -87,6 +90,7 @@ def attempt(db, fact, user_id):
             ("currency", fact.currency),
             ("deadline", fact.deadline),
             ("checkout_digest", fact.digest),
+            ("payment_method", fact.payment_method),
             ("booking_date", fact.booking_date),
         )
     ):
@@ -117,7 +121,7 @@ def attempt(db, fact, user_id):
             deadline=fact.deadline,
             booking_date=fact.booking_date,
             provider="VNPAY",
-            payment_method="VNPAY",
+            payment_method=fact.payment_method,
             merchant_ref=uuid4().hex,
             amount=fact.amount,
             currency=fact.currency,
@@ -164,7 +168,7 @@ def record(db, params):
         raw = str(params["vnp_Amount"])
         if not raw.isascii() or not raw.isdigit() or len(raw) > 14:
             raise ValueError()
-        amount = Decimal(int(raw)) / 100
+        amount = (Decimal(int(raw)) / 100).quantize(Decimal("0.01"))
         if amount <= 0:
             raise ValueError()
     except (KeyError, ValueError, InvalidOperation):
@@ -181,21 +185,21 @@ def record(db, params):
     if success:
         if payment.status == "PAID":
             detail = payment.reconciliation_detail or {}
-            if payment.transaction_ref == txn and not mismatch:
-                return payment, True, False
-            if payment.transaction_ref == txn and detail.get("collected") == str(amount):
-                return payment, True, True
+            primary_amount = Decimal(str(detail["collected"])) if "collected" in detail else payment.amount
+            if payment.transaction_ref == txn and amount == primary_amount:
+                return payment, True, mismatch
+            conflict_ref = detail.get("conflict_reference") or detail.get("reference")
             if (
                 payment.transaction_ref is None
                 and payment.fulfillment_reason == "PROVIDER_REFERENCE_CONFLICT"
-                and detail.get("reference") == txn
-                and ((not mismatch and "collected" not in detail) or detail.get("collected") == str(amount))
+                and conflict_ref == txn
+                and amount == primary_amount
             ):
                 return payment, True, mismatch
-            entry = {"txn": txn, "amount": str(amount)}
             extras = list(detail.get("extra_collections") or [])
-            if entry in extras:
+            if any(e.get("txn") == txn and Decimal(str(e.get("amount"))) == amount for e in extras):
                 return payment, True, mismatch
+            entry = {"txn": txn, "amount": str(amount)}
             open_case(
                 db,
                 payment.id,
@@ -222,9 +226,9 @@ def record(db, params):
             payment.fulfillment_outcome = "REJECTED"
             payment.fulfillment_reason = "PROVIDER_REFERENCE_CONFLICT"
             payment.fulfillment_updated_at = stamp
-            conflict_detail = (
-                {"expected": str(payment.amount), "collected": str(amount)} if mismatch else None
-            )
+            conflict_detail = {"conflict_reference": txn}
+            if mismatch:
+                conflict_detail.update(expected=str(payment.amount), collected=str(amount))
             open_case(db, payment.id, "PROVIDER_REFERENCE_CONFLICT", txn, conflict_detail)
         else:
             existing_paid = db.scalar(
@@ -232,9 +236,14 @@ def record(db, params):
                 .where(
                     Payment.booking_id == payment.booking_id,
                     Payment.status == "PAID",
+                    Payment.transaction_ref.is_not(None),
                     Payment.id != payment.id,
                 )
-                .order_by(Payment.id)
+                .order_by(
+                    case((Payment.fulfillment_outcome == "CONFIRMED", 0), else_=1),
+                    Payment.paid_at.asc(),
+                    Payment.id.asc(),
+                )
             )
             payment.status = "PAID"
             payment.transaction_ref = txn

@@ -101,6 +101,7 @@ def transfer(source, target, *, apply=False, frozen=False):
                 "reconciliation_status": None,
                 "reconciliation_reason": None,
                 "reconciliation_detail": None,
+                "reconciliation_opened_at": None,
             }
             if row["status"] == "PAID":
                 receipt = receipts[row["id"]]
@@ -114,6 +115,7 @@ def transfer(source, target, *, apply=False, frozen=False):
                         reconciliation_status="OPEN",
                         reconciliation_reason="LEGACY_RECONCILIATION_REQUIRED",
                         reconciliation_detail={},
+                        reconciliation_opened_at=row["updated_at"],
                     )
             merged_rows.append(merged)
 

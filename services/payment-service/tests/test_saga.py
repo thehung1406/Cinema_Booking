@@ -171,12 +171,14 @@ def test_auth_private_checkout_and_single_owner_fence(pair):
     assert pair.bc.get(f'/internal/v1/checkouts/{bid}').status_code==401
     assert pair.bc.get(f'/internal/v1/checkouts/{bid}',headers={'X-Service-Key':AI_KEY}).status_code==403
     assert pair.bc.get('/internal/v1/payment-results/1',headers={'X-Service-Key':AI_KEY}).status_code==403
-    assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()['fulfillment_status']=='AWAITING_PAYMENT'
+    before_status = pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()
+    assert before_status['fulfillment_status']=='AWAITING_PAYMENT' and before_status['payment_method']=='Online'
     with Session(pair.pay) as db: assert db.scalar(select(func.count()).select_from(Payment))==0
     pair.state['user_id']=2
     assert pair.pc.post('/payment/vnpay-url',headers=AUTH,json={'bookingId':bid}).status_code==403
     assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).status_code==403
     pair.state['user_id']=1; start(pair,bid)
+    assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()['payment_method']=='Online'
     pair.state['user_id']=2
     assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).status_code==403
     assert pair.pc.get('/admin/payment-reconciliation',headers=AUTH).status_code==403
@@ -660,13 +662,76 @@ def test_provider_reference_conflict_with_mismatch_deduplicates_retries(pair):
     first = capture(pair, b1)
     deliver(pair)
     b2 = new_order(pair, ids=(2,))
-    second = signed(pair, start(pair, b2), vnp_TransactionNo=first['vnp_TransactionNo'], vnp_Amount='7500001')
+    params2 = start(pair, b2)
+    second = signed(pair, params2, vnp_TransactionNo=first['vnp_TransactionNo'], vnp_Amount='7500001')
     assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '04'
+    assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '04'
+    extra = signed(pair, params2, vnp_Amount='7500000')
+    assert pair.pc.post('/payment/vnpay-ipn', json=extra).json()['RspCode'] == '00'
     assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '04'
     with Session(pair.pay) as db:
         p2 = db.scalars(select(Payment).where(Payment.booking_id == b2)).one()
         assert p2.fulfillment_outcome == 'REJECTED' and p2.fulfillment_reason == 'PROVIDER_REFERENCE_CONFLICT'
-        assert p2.reconciliation_status == 'OPEN' and p2.reconciliation_reason == 'PROVIDER_REFERENCE_CONFLICT'
+        assert p2.reconciliation_status == 'OPEN' and p2.reconciliation_reason == 'ADDITIONAL_COLLECTION'
+        assert p2.reconciliation_detail['conflict_reference'] == first['vnp_TransactionNo']
+        assert p2.reconciliation_detail['extra_collections'] == [{'txn': extra['vnp_TransactionNo'], 'amount': '75000.00'}]
+
+
+def test_same_txn_amount_change_after_mismatch_is_not_treated_as_duplicate(pair):
+    bid = new_order(pair)
+    url = start(pair, bid)
+    txn = uuid4().hex
+    first = signed(pair, url, vnp_TransactionNo=txn, vnp_Amount='15000001')
+    assert pair.pc.post('/payment/vnpay-ipn', json=first).json()['RspCode'] == '04'
+    second = signed(pair, url, vnp_TransactionNo=txn, vnp_Amount='15000000')
+    assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '00'
+    assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '02'
+    with Session(pair.pay) as db:
+        payment = db.scalar(select(Payment))
+        assert payment.reconciliation_reason == 'AMOUNT_MISMATCH'
+        assert 'ADDITIONAL_COLLECTION' in payment.reconciliation_detail['other_reasons']
+        assert payment.reconciliation_detail['extra_collections'] == [{'txn': txn, 'amount': '150000.00'}]
+
+
+def test_duplicate_payment_references_primary_when_attempts_succeed_out_of_order(pair):
+    bid = new_order(pair)
+    p1_params = start(pair, bid)
+    assert pair.pc.post('/payment/vnpay-return', json=signed(pair, p1_params, vnp_ResponseCode='24', vnp_TransactionStatus='02')).json()['provider_status'] == 'FAILED'
+    p2_params = start(pair, bid)
+    assert pair.pc.post('/payment/vnpay-return', json=signed(pair, p2_params, vnp_ResponseCode='24', vnp_TransactionStatus='02')).json()['provider_status'] == 'FAILED'
+    p3_params = start(pair, bid)
+    assert pair.pc.post('/payment/vnpay-ipn', json=signed(pair, p3_params)).json()['RspCode'] == '00'
+    deliver(pair)
+    assert pair.pc.post('/payment/vnpay-ipn', json=signed(pair, p1_params)).json()['RspCode'] == '00'
+    assert pair.pc.post('/payment/vnpay-ipn', json=signed(pair, p2_params)).json()['RspCode'] == '00'
+    with Session(pair.pay) as db:
+        payments = list(db.scalars(select(Payment).order_by(Payment.id)))
+        assert len(payments) == 3
+        assert payments[2].fulfillment_outcome == 'CONFIRMED'
+        assert payments[0].reconciliation_detail['reference'] == str(payments[2].id)
+        assert payments[1].reconciliation_detail['reference'] == str(payments[2].id)
+
+
+def test_reconciliation_list_orders_by_opened_at_not_payment_created_at(pair):
+    b1 = new_order(pair, ids=(1,))
+    capture(pair, b1)
+    deliver(pair)
+    b2 = new_order(pair, ids=(2,))
+    capture(pair, b2)
+    deliver(pair)
+    t_early = now() - timedelta(days=2)
+    t_late = now() - timedelta(hours=1)
+    with Session(pair.pay) as db, db.begin():
+        p1, p2 = list(db.scalars(select(Payment).order_by(Payment.id)))
+        service.open_case(db, p2.id, 'EVENT_BLOCKED')
+        service.open_case(db, p1.id, 'EVENT_BLOCKED')
+        p2.reconciliation_opened_at = t_early
+        p1.reconciliation_opened_at = t_late
+        id1, id2 = str(p1.id), str(p2.id)
+    pair.state['permissions'] = ['reports.view']
+    items = pair.pc.get('/admin/payment-reconciliation', headers=AUTH).json()['items']
+    assert [item['id'] for item in items] == [id2, id1]
+    assert items[0]['created_at'].startswith(t_early.date().isoformat())
 
 
 def test_reconciliation_tick_is_no_op_write_when_open_case_unchanged(pair, monkeypatch):

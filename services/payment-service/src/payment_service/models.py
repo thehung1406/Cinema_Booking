@@ -51,3 +51,4 @@ class Payment(Base):
     reconciliation_status: Mapped[str | None] = mapped_column(String(20), default=None, index=True)
     reconciliation_reason: Mapped[str | None] = mapped_column(String(100), default=None)
     reconciliation_detail: Mapped[dict | None] = mapped_column(JSON, default=None)
+    reconciliation_opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
