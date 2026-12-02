@@ -12,7 +12,7 @@ def owner(path: str) -> str:
     if path == "/films/positive-trending" or re.match(r"^/films/[^/]+/(reviews(?:/.*)?|sentiment-summary)$", path):
         return "review"
     for domain, prefixes in (
-        ("identity", ("/auth", "/access-control", "/admin/session", "/admin/employees")),
+        ("identity", ("/auth", "/user", "/access-control", "/admin/session", "/admin/employees")),
         ("review", ("/reviews",)),
         ("catalog", ("/films", "/food-items", "/admin/films", "/admin/food-items")),
         ("cinema", ("/theaters", "/cinema-rooms", "/showtimes", "/seat-types", "/admin/rooms", "/admin/room-types", "/admin/showtimes", "/admin/prices", "/admin/cinema-operations", "/admin/theaters")),
