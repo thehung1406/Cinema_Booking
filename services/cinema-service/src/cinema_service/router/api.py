@@ -751,9 +751,58 @@ def create_router(app, engine, settings, logger):
             if len(folded(t.name)) > 2 and folded(t.name) in folded(body.message)
         ]
 
-    from cinema_platform.reporting import source_router
+    @router.get("/internal/v1/reports/summary", dependencies=[allow("gateway", "operator")], include_in_schema=False)
+    def reports_summary(
+        start_date: date,
+        end_date: date,
+        film_id: int | None = Query(default=None, gt=0),
+        theater_id: int | None = Query(default=None, gt=0),
+        db=Depends(database),
+    ):
+        if end_date < start_date or (end_date - start_date).days > 366:
+            raise HTTPException(422, "Khoảng báo cáo không quá 367 ngày")
+        query = (
+            select(Showtime.id, Showtime.room_id, Showtime.film_id, CinemaRoom.theater_id)
+            .join(CinemaRoom, CinemaRoom.id == Showtime.room_id)
+            .join(Theater, Theater.id == CinemaRoom.theater_id)
+            .where(
+                Showtime.deleted_at.is_(None),
+                Showtime.status != "CANCELLED",
+                Showtime.show_date.between(start_date, end_date),
+                CinemaRoom.deleted_at.is_(None),
+                CinemaRoom.status == "ACTIVE",
+                Theater.deleted_at.is_(None),
+            )
+            .order_by(Showtime.id)
+        )
+        if film_id is not None:
+            query = query.where(Showtime.film_id == film_id)
+        if theater_id is not None:
+            query = query.where(CinemaRoom.theater_id == theater_id)
+        rows = db.execute(query).all()
+        room_ids = {row.room_id for row in rows}
+        room_active_seats: dict[str, list[int]] = {}
+        if room_ids:
+            seat_rows = db.execute(
+                select(Seat.room_id, Seat.id)
+                .where(Seat.room_id.in_(room_ids), Seat.status == "ACTIVE", Seat.deleted_at.is_(None))
+                .order_by(Seat.room_id, Seat.id)
+            ).all()
+            for r_id, s_id in seat_rows:
+                room_active_seats.setdefault(str(r_id), []).append(int(s_id))
+        return {
+            "seat_slots": sum(len(room_active_seats.get(str(row.room_id), ())) for row in rows),
+            "film_ids": sorted({int(row.film_id) for row in rows}),
+            "room_active_seats": room_active_seats,
+            "showtimes": [
+                {
+                    "showtime_id": int(row.id),
+                    "room_id": int(row.room_id),
+                    "film_id": int(row.film_id),
+                    "theater_id": int(row.theater_id),
+                }
+                for row in rows
+            ],
+        }
 
-    router.include_router(
-        source_router(engine, lambda: settings.caller_key_hashes, "cinema")
-    )
     return router

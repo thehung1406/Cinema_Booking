@@ -89,8 +89,7 @@ def test_expired_creation_replays_original_response_without_cinema(live,monkeypa
 def test_head_has_exactly_four_business_tables(live):
     from sqlalchemy import text
     tables=set(inspect(live[0]).get_table_names())
-    infrastructure={'alembic_version','outbox_events','inbox_events','message_replay_audits',
-        'report_dirty','report_source_facts','report_source_state','report_snapshots','report_snapshot_rows'}
+    infrastructure={'alembic_version','outbox_events','inbox_events','message_replay_audits'}
     assert tables-infrastructure == {'bookings','tickets','booking_food_items','seat_status'}
     with live[0].connect() as conn:
         definitions=conn.execute(text('''
@@ -100,7 +99,7 @@ def test_head_has_exactly_four_business_tables(live):
             UNION ALL SELECT definition FROM pg_views WHERE schemaname=current_schema()
         ''')).scalars().all()
     removed=('payments','checkout_snapshots','booking_payment_receipts','booking_idempotency',
-             'booking_sales_configurations','payment_ownership')
+             'booking_sales_configurations','payment_ownership','report_touch','reporting_export')
     assert not any(name in definition for definition in definitions for name in removed)
 
 

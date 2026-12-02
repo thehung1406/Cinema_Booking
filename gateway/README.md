@@ -1,6 +1,6 @@
 # Cinema Gateway
 
-Gateway giữ đường dẫn `/api` và chuyển đến owner đã tách. Root `compose.yml` bật đủ 8 miền HTTP (Notification xử lý email riêng), tắt `GATEWAY_LEGACY_ENABLED`, không fallback sang monolith. Identity quyết định auth; gateway không có DB/JWT signing/VNPay/SMTP credential. `/api/internal/...` luôn bị chặn.
+Gateway giữ đường dẫn `/api` và chuyển đến owner đã tách. Root `compose.yml` bật đủ 7 miền HTTP (Notification xử lý email riêng), tắt `GATEWAY_LEGACY_ENABLED`, không fallback sang monolith. Identity quyết định auth; gateway không có DB/JWT signing/VNPay/SMTP credential. `/api/internal/...` luôn bị chặn.
 
 Chạy runtime/bootstrap theo [runbook cuối](../docs/runbooks/final-runtime.md). Môi trường đã bootstrap:
 
@@ -13,7 +13,7 @@ python scripts/dev/audit_runtime.py
 - Liveness: http://127.0.0.1:8080/health/live
 - Readiness: http://127.0.0.1:8080/health/ready
 
-`GATEWAY_UPSTREAMS` là JSON map origin cố định; `GATEWAY_ENABLED_DOMAINS` gồm identity, catalog, cinema, booking, payment, review, ai, reporting. Root Compose yêu cầu readiness Identity/Booking/Payment/Reporting. AI là miền tùy chọn: outage gây lỗi request AI nhưng không hạ readiness lõi. Review rules đứng trước films tổng quát. `/admin/catalog` tổng hợp Catalog/Cinema cùng bearer, không trả partial success. Báo cáo JSON/CSV đi Reporting.
+`GATEWAY_UPSTREAMS` là JSON map origin cố định; `GATEWAY_ENABLED_DOMAINS` gồm identity, catalog, cinema, booking, payment, review, ai. Root Compose yêu cầu readiness Identity/Booking/Payment. AI là miền tùy chọn: outage gây lỗi request AI nhưng không hạ readiness lõi. Review rules đứng trước films tổng quát. `/admin/catalog` tổng hợp Catalog/Cinema cùng bearer, không trả partial success. `/admin/reports` và `/admin/reports.csv` kiểm tra quyền `reports.view` qua Identity bằng `GATEWAY_SERVICE_KEY` rồi tổng hợp đồng bộ từ Booking, Cinema, Catalog và Review (`#120`).
 
 Web dùng `VITE_API_BASE_URL=/api`; Nginx hoặc Vite proxy chuyển đến gateway. Sau chuyển owner không đổi proxy về Backend cũ để rollback; giữ writer fences, sửa theo runbook owner.
 

@@ -1,6 +1,8 @@
 # ADR 0011 — Reporting dùng projection sở hữu riêng
 
-Status: accepted, implemented M10.
+Status: superseded by [#120](https://github.com/thehung1406/Cinema_Booking/issues/120) (synchronous Gateway report aggregation across 8 microservices / 29 core entities).
+
+> **Lưu ý:** Thiết kế projection CQRS (`reporting-service`, `report_facts`, 5 tiến trình `*-report-source`) đã được thay thế ở `#120` bằng tổng hợp đồng bộ tại `gateway/app/aggregation.py` gọi trực tiếp `booking-service`, `cinema-service`, `catalog-service` và `review-service` để loại bỏ lớp kỹ thuật thừa và rút gọn hệ thống về 8 microservice / 29 bảng nghiệp vụ chính.
 
 Reporting cần doanh thu, occupancy và sentiment từ nhiều owner nhưng không được giữ credential DB của các miền đó. Các event nghiệp vụ ban đầu chưa đủ thông tin để dựng lại chính xác mọi phiên bản và deletion lịch sử.
 

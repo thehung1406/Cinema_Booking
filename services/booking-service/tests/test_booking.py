@@ -324,7 +324,6 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
     from pathlib import Path
     from alembic import command
     from alembic.config import Config
-    from cinema_platform import reporting
 
     stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
     used_at = datetime(2026, 11, 20, 12, 30, tzinfo=timezone.utc)
@@ -408,7 +407,6 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
         for tbl in ("reservations", "bookings", "tickets", "seat_status", "booking_payment_receipts"):
             conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
 
-    assert reporting.materialize(booking_store, "booking") > 0
     command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "booking_008")
 
     inspector = inspect(booking_store)
@@ -431,13 +429,6 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
     with booking_store.connect() as conn:
         receipt = conn.execute(text("SELECT result FROM booking_payment_receipts WHERE payment_id=1")).scalar_one()
         assert "reservation_id" not in receipt
-        assert not conn.execute(text("SELECT 1 FROM reporting_export WHERE kind='gate'")).all()
-        cfg_export = conn.execute(text("SELECT payload FROM reporting_export WHERE kind='config'")).scalar_one()
-        assert cfg_export["is_current"] is True
-
-    reporting.materialize(booking_store, "booking")
-    with booking_store.connect() as conn:
-        assert conn.execute(text("SELECT deleted FROM report_source_facts WHERE kind='gate' AND key='1'")).scalar_one() is True
 
 
 def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):

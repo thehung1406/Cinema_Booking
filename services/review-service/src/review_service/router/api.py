@@ -6,7 +6,7 @@ from fastapi import Depends, Header, HTTPException, Query, Response
 
 from fastapi.responses import JSONResponse
 
-from sqlalchemy import and_, func, text
+from sqlalchemy import and_, case, func, text
 
 from sqlmodel import Session, select
 
@@ -58,23 +58,27 @@ def report_sentiments(db, body):
     ]
     if body.film_ids is not None:
         conditions.append(Review.film_id.in_(body.film_ids))
-    total = db.exec(select(func.count(Review.id)).where(*conditions)).one()
-    rows = db.exec(
-        select(ReviewSentiment.label, func.count(Review.id))
-        .join(Review, Review.id == ReviewSentiment.review_id)
-        .where(
-            *conditions,
-            Review.content_version == ReviewSentiment.content_version,
-            ReviewSentiment.status == "succeeded",
-            ReviewSentiment.label.in_(["positive", "neutral", "negative"]),
+    valid_sentiment = and_(
+        Review.content_version == ReviewSentiment.content_version,
+        ReviewSentiment.status == "succeeded",
+    )
+    row = db.exec(
+        select(
+            func.count(Review.id),
+            func.count(case((and_(valid_sentiment, ReviewSentiment.label == "positive"), 1))),
+            func.count(case((and_(valid_sentiment, ReviewSentiment.label == "neutral"), 1))),
+            func.count(case((and_(valid_sentiment, ReviewSentiment.label == "negative"), 1))),
         )
-        .group_by(ReviewSentiment.label)
-    ).all()
-    result = dict(positive=0, neutral=0, negative=0)
-    result.update(dict(rows))
-    analyzed = sum(result.values())
+        .select_from(Review)
+        .outerjoin(ReviewSentiment, Review.id == ReviewSentiment.review_id)
+        .where(*conditions)
+    ).one()
+    total, positive, neutral, negative = (int(value or 0) for value in row)
+    analyzed = positive + neutral + negative
     return {
-        **result,
+        "positive": positive,
+        "neutral": neutral,
+        "negative": negative,
         "total": total,
         "pending": total - analyzed,
         "coverage": round(100 * analyzed / total, 2) if total else 0,
@@ -415,15 +419,10 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/report-sentiments",
-        dependencies=[allow("reporting", "operator")],
+        dependencies=[allow("gateway", "operator")],
         include_in_schema=False,
     )
     def report(body: ReportInput, db=Depends(db_session)):
         return report_sentiments(db, body)
 
-    from cinema_platform.reporting import source_router
-
-    router.include_router(
-        source_router(engine, lambda: settings.caller_key_hashes, "review")
-    )
     return router

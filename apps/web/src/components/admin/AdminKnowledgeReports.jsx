@@ -229,7 +229,6 @@ export function ReportsPage() {
       {report.loading && <p role="status">Đang tổng hợp báo cáo…</p>}
       {data && <p className="text-xs text-gray-500">Phạm vi: {formatDate(data.filters.start_date)} – {formatDate(data.filters.end_date)} · Tổng hợp lúc {formatTime(data.as_of)} {formatDate(data.as_of)} (Việt Nam)</p>}
     </section>
-    {data?.watermarks && <details className="admin-panel"><summary>Thời điểm cập nhật từng nguồn</summary><ul>{Object.entries(data.watermarks).map(([name, value]) => <li key={name}>{({ booking: "Đơn và vé", payment: "Thanh toán", catalog: "Phim", cinema: "Lịch chiếu", review: "Đánh giá" })[name] || name}: {value.verified_at ? `${formatTime(value.verified_at)} ${formatDate(value.verified_at)}` : "Đang xác minh đồng bộ"}</li>)}</ul></details>}
     {data && <>
       <div className="admin-stats">
         <div className="admin-stat"><span>Doanh thu hợp lệ</span><strong>{formatCurrency(data.revenue)}</strong><small>{data.booking_count} đơn đã xác nhận</small></div>

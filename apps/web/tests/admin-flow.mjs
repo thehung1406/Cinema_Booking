@@ -108,10 +108,7 @@ await page.route("**/*", async (route) => {
   if (path === "/admin/reports.csv") return route.fulfill({ status: 200, contentType: "text/csv; charset=utf-8", body: "film_id,title,revenue_vnd\n1,Hành trình điện ảnh,150000\n" });
   if (path === "/admin/reports") return respond({ revenue: "150000", booking_count: 2, ticket_count: 2, occupied_seats: 2, seat_slots: 20, occupancy: 10,
     sentiments: { positive: 3, neutral: 1, negative: 1, total: 6, pending: 1, coverage: 83.33 }, by_film: [{ film_id: 1, title: reportTitle, revenue: "150000", bookings: 2, tickets: 2 }],
-    filters: Object.fromEntries(url.searchParams), as_of: new Date().toISOString(), stale: reportStale,
-    watermarks: Object.fromEntries(["booking", "payment", "catalog", "cinema", "review"].map((source) => [source, {
-      verified_at: reportStale && source === "payment" ? null : new Date().toISOString(),
-    }])) });
+    filters: Object.fromEntries(url.searchParams), as_of: new Date().toISOString(), stale: reportStale });
   const entities = { films, rooms, prices, employees, documents, showtimes: shows };
   const salesMatch = path.match(/^\/admin\/showtimes\/(\d+)\/sales\/(open|close|publish)$/);
   if (salesMatch && method === "POST") {
@@ -387,15 +384,11 @@ try {
   await page.getByRole("cell", { name: "Phim #1", exact: true }).waitFor();
   const staleNotice = page.getByRole("status").filter({ hasText: "Dữ liệu đang chờ đồng bộ" });
   await staleNotice.waitFor();
-  await page.getByText("Thời điểm cập nhật từng nguồn", { exact: true }).click();
-  await page.getByText("Thanh toán: Đang xác minh đồng bộ", { exact: true }).waitFor();
-  assert.equal(await page.locator("details li").count(), 5);
   reportStale = false;
   reportTitle = films[0].title;
   await page.getByRole("button", { name: "Xem báo cáo", exact: true }).click();
   await staleNotice.waitFor({ state: "hidden" });
   await page.getByRole("cell", { name: reportTitle, exact: true }).waitFor();
-  assert.equal(await page.getByText("Thanh toán: Đang xác minh đồng bộ", { exact: true }).count(), 0);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Xuất CSV" }).click();
   assert.match((await download).suggestedFilename(), /^bao-cao-.*\.csv$/);

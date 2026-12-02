@@ -92,35 +92,6 @@ def main():
             marker("ai-restored")
             assert http.get("/api/ai/conversations").status_code == 200
             Path("/tmp/ai-recovered").touch()
-            marker("broker-down")
-            deadline = time.monotonic() + 85
-            stale = False
-            while time.monotonic() < deadline:
-                response = http.get(path)
-                response.raise_for_status()
-                data = response.json()
-                assert business(data) == business(baseline)
-                assert http.get("/health/ready").status_code == 200
-                if data["stale"]:
-                    stale = True
-                    break
-                time.sleep(2)
-            assert stale, "Broker outage must be visible in report freshness"
-            result["broker_outage_preserves_projection_and_exposes_staleness"] = True
-            Path("/tmp/broker-checked").touch()
-            marker("broker-restored")
-            deadline = time.monotonic() + 100
-            while time.monotonic() < deadline:
-                response = http.get(path)
-                response.raise_for_status()
-                data = response.json()
-                assert business(data) == business(baseline)
-                if not data["stale"]:
-                    break
-                time.sleep(2)
-            else:
-                raise AssertionError("Source checkpoints did not recover")
-            result["broker_recovery_verified_all_sources"] = True
         Path("/workspace/tmp/m10-outage-result.json").write_text(
             json.dumps(result, indent=2) + "\n"
         )

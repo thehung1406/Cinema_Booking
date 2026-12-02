@@ -8,13 +8,14 @@ services:
     depends_on: {}
     environment:
       GATEWAY_ENABLED_DOMAINS: '["ai", "review", "identity", "catalog", "cinema",
-        "booking", "payment", "reporting"]'
+        "booking", "payment"]'
       GATEWAY_UPSTREAMS: '{"ai": "http://ai-service:8082", "review": "http://review-service:8083",
         "identity": "http://identity-service:8084", "catalog": "http://catalog-service:8085",
         "cinema": "http://cinema-service:8086", "booking": "http://booking-service:8087",
-        "payment": "http://payment-service:8088", "reporting": "http://reporting-service:8089"}'
-      GATEWAY_REQUIRED_DOMAINS: '["identity","booking","payment","reporting"]'
+        "payment": "http://payment-service:8088"}'
+      GATEWAY_REQUIRED_DOMAINS: '["identity","booking","payment"]'
       GATEWAY_LEGACY_ENABLED: 'false'
+      GATEWAY_SERVICE_KEY: ${GATEWAY_SERVICE_KEY}
       FORWARDED_ALLOW_IPS: ${WEB_PROXY_IPV4:-172.31.248.2}
     healthcheck:
       interval: 10s
@@ -319,7 +320,7 @@ services:
       BOOKING_REDIS_URL: ${BOOKING_REDIS_URL:-redis://booking-redis:6379/0}
       BOOKING_IDENTITY_ORIGIN: http://identity-service:8084
       BOOKING_SERVICE_KEY: ${BOOKING_SERVICE_KEY}
-      BOOKING_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      BOOKING_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","gateway":"${GATEWAY_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       BOOKING_WRITES_ENABLED: ${BOOKING_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s
@@ -417,7 +418,7 @@ services:
       CATALOG_IDENTITY_ORIGIN: http://identity-service:8084
       CATALOG_QUOTE_SECONDS: ${CATALOG_QUOTE_SECONDS:-120}
       CATALOG_SERVICE_KEY: ${CATALOG_SERVICE_KEY}
-      CATALOG_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      CATALOG_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","gateway":"${GATEWAY_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       CATALOG_WRITES_ENABLED: ${CATALOG_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s
@@ -496,7 +497,7 @@ services:
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
       CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
       CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
-      CINEMA_CALLER_KEY_HASHES: '{"booking":"${BOOKING_SERVICE_KEY_SHA256}","ai":"${AI_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      CINEMA_CALLER_KEY_HASHES: '{"booking":"${BOOKING_SERVICE_KEY_SHA256}","ai":"${AI_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","gateway":"${GATEWAY_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s
@@ -596,7 +597,7 @@ services:
       IDENTITY_REFRESH_COOKIE_SECURE: ${IDENTITY_REFRESH_COOKIE_SECURE:-true}
       IDENTITY_REFRESH_DAYS: ${IDENTITY_REFRESH_DAYS:-7}
       IDENTITY_SERVICE_KEY: ${IDENTITY_SERVICE_KEY}
-      IDENTITY_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","identity":"${IDENTITY_SERVICE_KEY_SHA256}","notification":"${NOTIFICATION_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      IDENTITY_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","identity":"${IDENTITY_SERVICE_KEY_SHA256}","notification":"${NOTIFICATION_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","gateway":"${GATEWAY_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       IDENTITY_SIGNING_KEYS: ${IDENTITY_SIGNING_KEYS}
       IDENTITY_WRITES_ENABLED: ${IDENTITY_WRITES_ENABLED:-false}
     healthcheck:
@@ -827,7 +828,7 @@ services:
       PAYMENT_HASH_SECRET: ${PAYMENT_HASH_SECRET:-}
       PAYMENT_IDENTITY_ORIGIN: http://identity-service:8084
       PAYMENT_SERVICE_KEY: ${PAYMENT_SERVICE_KEY}
-      PAYMENT_CALLER_KEY_HASHES: '{"payment":"${PAYMENT_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      PAYMENT_CALLER_KEY_HASHES: '{"payment":"${PAYMENT_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       PAYMENT_TMN_CODE: ${PAYMENT_TMN_CODE:-}
       PAYMENT_VNPAY_URL: ${PAYMENT_VNPAY_URL:-https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
       PAYMENT_WRITES_ENABLED: ${PAYMENT_WRITES_ENABLED:-false}
@@ -966,7 +967,7 @@ services:
       REVIEW_SENTIMENT_REVIEW_THRESHOLD: ${REVIEW_SENTIMENT_REVIEW_THRESHOLD:-0.65}
       REVIEW_SENTIMENT_WINDOW_DAYS: ${REVIEW_SENTIMENT_WINDOW_DAYS:-30}
       REVIEW_SERVICE_KEY: ${REVIEW_SERVICE_KEY}
-      REVIEW_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      REVIEW_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","gateway":"${GATEWAY_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       REVIEW_WRITES_ENABLED: ${REVIEW_WRITES_ENABLED:-false}
       REVIEW_DIRECT_READS_ENABLED: 'true'
     healthcheck:
@@ -1017,208 +1018,6 @@ services:
       type: bind
     image: cinema-review-worker:local
     restart: 'no'
-  reporting-db:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_USER: reporting_owner
-      POSTGRES_PASSWORD: ${REPORTING_DB_PASSWORD:?Run prepare_messaging.py}
-      POSTGRES_DB: cinema_reporting
-    volumes:
-    - reportingdata:/var/lib/postgresql/data
-    networks:
-    - backend
-    healthcheck:
-      test:
-      - CMD-SHELL
-      - pg_isready -U reporting_owner -d cinema_reporting
-      interval: 3s
-      timeout: 3s
-      retries: 20
-    restart: 'no'
-  reporting-migrate:
-    build: &id001
-      context: .
-      dockerfile: services/reporting-service/Dockerfile
-    image: cinema-reporting:local
-    environment: &id002
-      REPORTING_DATABASE_URL: postgresql+psycopg2://reporting_owner:${REPORTING_DB_PASSWORD}@reporting-db:5432/cinema_reporting
-      REPORTING_IDENTITY_ORIGIN: http://identity-service:8084
-      REPORTING_SERVICE_KEY: ${REPORTING_SERVICE_KEY}
-      REPORTING_WRITES_ENABLED: ${REPORTING_WRITES_ENABLED:-false}
-    command:
-    - alembic
-    - upgrade
-    - head
-    depends_on:
-      reporting-db:
-        condition: service_healthy
-    networks:
-    - backend
-  reporting-service:
-    build: *id001
-    image: cinema-reporting:local
-    environment: *id002
-    ports:
-    - 127.0.0.1:8089:8089
-    depends_on:
-      reporting-migrate:
-        condition: service_completed_successfully
-    networks:
-    - backend
-    healthcheck:
-      test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8089/health/ready',timeout=5)
-      interval: 10s
-      timeout: 8s
-      retries: 5
-    restart: 'no'
-  reporting-worker:
-    build: *id001
-    image: cinema-reporting:local
-    environment:
-      REPORTING_DATABASE_URL: postgresql+psycopg2://reporting_owner:${REPORTING_DB_PASSWORD}@reporting-db:5432/cinema_reporting
-      REPORTING_IDENTITY_ORIGIN: http://identity-service:8084
-      REPORTING_SERVICE_KEY: ${REPORTING_SERVICE_KEY}
-      REPORTING_WRITES_ENABLED: ${REPORTING_WRITES_ENABLED:-false}
-      REPORTING_AMQP_URL: amqp://reporting-consumer:${BROKER_REPORTING_PASSWORD}@rabbitmq:5672/%2Fcinema-public
-    command:
-    - python
-    - -m
-    - reporting_service.worker
-    depends_on:
-      reporting-service:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-    - backend
-    restart: 'no'
-  reporting-bootstrap:
-    build: *id001
-    image: cinema-reporting:local
-    profiles:
-    - migration
-    environment: *id002
-    command:
-    - python
-    - -m
-    - reporting_service.bootstrap
-    networks:
-    - backend
-  booking-report-source:
-    build:
-      context: .
-      dockerfile: services/booking-service/Dockerfile
-    image: cinema-booking:local
-    environment:
-      REPORT_SOURCE_DATABASE_URL: postgresql+psycopg2://booking_owner:${BOOKING_DB_PASSWORD}@booking-db:5432/cinema_booking
-      REPORT_SOURCE_AMQP_URL: amqp://reporting-publisher-booking:${BROKER_REPORTING_BOOKING_PASSWORD}@rabbitmq:5672/%2Fcinema-public
-    command:
-    - python
-    - -m
-    - cinema_platform.reporting
-    - --source
-    - booking
-    depends_on:
-      booking-service:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-    - backend
-    restart: 'no'
-  payment-report-source:
-    build:
-      context: .
-      dockerfile: services/payment-service/Dockerfile
-    image: cinema-payment:local
-    environment:
-      REPORT_SOURCE_DATABASE_URL: postgresql+psycopg2://payment_owner:${PAYMENT_DB_PASSWORD}@payment-db:5432/cinema_payment
-      REPORT_SOURCE_AMQP_URL: amqp://reporting-publisher-payment:${BROKER_REPORTING_PAYMENT_PASSWORD}@rabbitmq:5672/%2Fcinema-public
-    command:
-    - python
-    - -m
-    - cinema_platform.reporting
-    - --source
-    - payment
-    depends_on:
-      payment-service:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-    - backend
-    restart: 'no'
-  catalog-report-source:
-    build:
-      context: .
-      dockerfile: services/catalog-service/Dockerfile
-    image: cinema-catalog:local
-    environment:
-      REPORT_SOURCE_DATABASE_URL: postgresql+psycopg2://catalog_owner:${CATALOG_DB_PASSWORD}@catalog-db:5432/cinema_catalog
-      REPORT_SOURCE_AMQP_URL: amqp://reporting-publisher-catalog:${BROKER_REPORTING_CATALOG_PASSWORD}@rabbitmq:5672/%2Fcinema-public
-    command:
-    - python
-    - -m
-    - cinema_platform.reporting
-    - --source
-    - catalog
-    depends_on:
-      catalog-service:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-    - backend
-    restart: 'no'
-  cinema-report-source:
-    build:
-      context: .
-      dockerfile: services/cinema-service/Dockerfile
-    image: cinema-cinema:local
-    environment:
-      REPORT_SOURCE_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
-      REPORT_SOURCE_AMQP_URL: amqp://reporting-publisher-cinema:${BROKER_REPORTING_CINEMA_PASSWORD}@rabbitmq:5672/%2Fcinema-public
-    command:
-    - python
-    - -m
-    - cinema_platform.reporting
-    - --source
-    - cinema
-    depends_on:
-      cinema-service:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-    - backend
-    restart: 'no'
-  review-report-source:
-    build:
-      context: .
-      dockerfile: services/review-service/Dockerfile
-      target: api
-    image: cinema-review:local
-    environment:
-      REPORT_SOURCE_DATABASE_URL: postgresql+psycopg2://review_owner:${REVIEW_DB_PASSWORD}@review-db:5432/cinema_review
-      REPORT_SOURCE_AMQP_URL: amqp://reporting-publisher-review:${BROKER_REPORTING_REVIEW_PASSWORD}@rabbitmq:5672/%2Fcinema-public
-    command:
-    - python
-    - -m
-    - cinema_platform.reporting
-    - --source
-    - review
-    depends_on:
-      review-service:
-        condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
-    networks:
-    - backend
-    restart: 'no'
   web:
     build:
       context: .
@@ -1252,4 +1051,3 @@ volumes:
   paymentdata:
   rabbitdata:
   reviewdata:
-  reportingdata:

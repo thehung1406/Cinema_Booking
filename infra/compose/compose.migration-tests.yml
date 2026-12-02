@@ -14,18 +14,6 @@ services:
     depends_on:
       review-db-test:
         condition: service_healthy
-  reporting-db-test:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_USER: reporting_owner_test
-      POSTGRES_PASSWORD: reporting-test-only
-      POSTGRES_DB: cinema_reporting_test
-    tmpfs: [/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U reporting_owner_test -d cinema_reporting_test"]
-      interval: 2s
-      timeout: 3s
-      retries: 20
   payment-db-test:
     image: postgres:15-alpine
     environment:
@@ -198,15 +186,12 @@ services:
       AI_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       REVIEW_DATABASE_URL: postgresql+psycopg2://review_test:review-test-only@review-db-test:5432/cinema_review_test
       REVIEW_SERVICE_KEY: isolated-review-service-key-32-characters-test-only
-      REVIEW_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
+      REVIEW_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","gateway":"76e23a0f52cbc861524b446c8dd9b6d8db0395fe74545c0aa7dbf0ed2f53602e","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       REVIEW_AMQP_PUBLIC_URL: amqp://review-publisher:isolated-review-publisher-test-only@rabbitmq-test:5672/%2Fcinema-public
-      REPORTING_DATABASE_URL: postgresql+psycopg2://reporting_owner_test:reporting-test-only@reporting-db-test:5432/cinema_reporting_test
-      REPORTING_SERVICE_KEY: isolated-reporting-service-key-32-characters-test-only
-      REPORTING_AMQP_URL: amqp://reporting-consumer:isolated-reporting-consumer-test-only@rabbitmq-test:5672/%2Fcinema-public
-      TEST_AMQP_REPORTING_BOOKING: amqp://reporting-publisher-booking:isolated-reporting-booking-test-only@rabbitmq-test:5672/%2Fcinema-public
+      GATEWAY_SERVICE_KEY: isolated-gateway-service-key-32-characters-test-only
       PAYMENT_DATABASE_URL: postgresql+psycopg2://payment_owner_test:payment-test-only@payment-db-test:5432/cinema_payment_test
       PAYMENT_SERVICE_KEY: isolated-payment-service-key-32-characters-test-only
-      PAYMENT_CALLER_KEY_HASHES: '{"payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
+      PAYMENT_CALLER_KEY_HASHES: '{"payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       PAYMENT_TMN_CODE: isolated-test-merchant
       PAYMENT_HASH_SECRET: isolated-test-payment-key
       PAYMENT_AMQP_PUBLIC_URL: amqp://payment-saga:isolated-payment-test-only@rabbitmq-test:5672/%2Fcinema-public
@@ -216,17 +201,17 @@ services:
       BOOKING_CINEMA_ORIGIN: http://cinema-service:8086
       BOOKING_REDIS_URL: redis://redis-test:6379/0
       BOOKING_SERVICE_KEY: isolated-booking-service-key-32-characters-test-only
-      BOOKING_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
+      BOOKING_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","gateway":"76e23a0f52cbc861524b446c8dd9b6d8db0395fe74545c0aa7dbf0ed2f53602e","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner_test:cinema-test-only@cinema-db-test:5432/cinema_cinema_test
       CINEMA_SERVICE_KEY: isolated-cinema-service-key-32-characters-test-only
-      CINEMA_CALLER_KEY_HASHES: '{"booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
+      CINEMA_CALLER_KEY_HASHES: '{"booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","gateway":"76e23a0f52cbc861524b446c8dd9b6d8db0395fe74545c0aa7dbf0ed2f53602e","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       CATALOG_DATABASE_URL: postgresql+psycopg2://catalog_test:catalog-test-only@catalog-db-test:5432/cinema_catalog_test
       CATALOG_SERVICE_KEY: isolated-catalog-service-key-32-characters-test-only
-      CATALOG_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
+      CATALOG_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","gateway":"76e23a0f52cbc861524b446c8dd9b6d8db0395fe74545c0aa7dbf0ed2f53602e","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_test:identity-test-only@identity-db-test:5432/cinema_identity_test
       IDENTITY_REDIS_URL: redis://identity-redis-test:6379/0
       IDENTITY_SERVICE_KEY: isolated-identity-service-key-32-characters-test-only
-      IDENTITY_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","identity":"8431669ce9f7f2e468b50d039328b73b2ecb39127ee08c05801c948e19a3c102","notification":"23087bd0d41510a4ac07fada8e182d632e3106213b58cc1854b6700536b11e19","payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","reporting":"b256c702111d74ef282e17d57c35c006a0e7637c9b9ad9ac9525f6e18bc1a337","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
+      IDENTITY_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","catalog":"56f83e873a6826c0e72a53d0fae522bad59914c956c247278f863b9dadf11dcc","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","identity":"8431669ce9f7f2e468b50d039328b73b2ecb39127ee08c05801c948e19a3c102","notification":"23087bd0d41510a4ac07fada8e182d632e3106213b58cc1854b6700536b11e19","payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","gateway":"76e23a0f52cbc861524b446c8dd9b6d8db0395fe74545c0aa7dbf0ed2f53602e","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       IDENTITY_CURRENT_KID: test-key
       IDENTITY_SIGNING_KEYS: '{"test-key":"isolated-signing-key-32-characters-test-only"}'
     depends_on:
@@ -240,8 +225,6 @@ services:
         condition: service_healthy
       mailpit-test:
         condition: service_started
-      reporting-db-test:
-        condition: service_healthy
       payment-db-test:
         condition: service_healthy
       booking-db-test:
@@ -272,6 +255,5 @@ services:
         cd /workspace/services/cinema-service && alembic upgrade head &&
         cd /workspace/services/booking-service && alembic upgrade head &&
         cd /workspace/services/payment-service && alembic upgrade head &&
-        cd /workspace/services/reporting-service && alembic upgrade head &&
         cd /workspace && python scripts/migration/export_baseline.py &&
         python scripts/migration/run_checks.py

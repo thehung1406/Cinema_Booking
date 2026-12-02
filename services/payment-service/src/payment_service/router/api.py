@@ -297,9 +297,4 @@ def create_router(app, engine, settings):
             message="Đã ghi nhận yêu cầu đối soát; kiểm tra kết quả xác nhận trước khi xử lý tiền",
         )
 
-    from cinema_platform.reporting import source_router
-
-    router.include_router(
-        source_router(engine, lambda: settings.caller_key_hashes, "payment")
-    )
     return router

@@ -73,10 +73,15 @@ def create_app(settings: GatewaySettings | None = None, *, transport=None) -> Fa
     @app.api_route("/api", methods=METHODS)
     @app.api_route("/api/{path:path}", methods=METHODS)
     async def forward(request: Request):
-        if (request.method == "GET" and request.url.path.rstrip("/") == "/api/admin/catalog"
+        path = request.url.path.rstrip("/")
+        if (request.method == "GET" and path == "/api/admin/catalog"
                 and {"catalog", "cinema"}.intersection(settings.enabled_domains)):
             from .aggregation import admin_catalog
             return await admin_catalog(request, settings)
+        if (request.method == "GET" and path in {"/api/admin/reports", "/api/admin/reports.csv"}
+                and (not settings.legacy_enabled or {"identity", "booking", "cinema", "catalog", "review"}.issubset(settings.enabled_domains))):
+            from .aggregation import admin_reports
+            return await admin_reports(request, settings, csv_export=path.endswith(".csv"))
         return await proxy_request(request, settings)
 
     return app

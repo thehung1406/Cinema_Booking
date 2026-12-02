@@ -2,13 +2,15 @@
 
 import re
 
-DOMAINS = {"identity", "catalog", "cinema", "booking", "payment", "review", "ai", "reporting"}
+DOMAINS = {"identity", "catalog", "cinema", "booking", "payment", "review", "ai"}
 
 
 def owner(path: str) -> str:
     path = path.rstrip("/") or "/"
     if path == "/admin/catalog":
         return "legacy"  # GET is composed when Catalog or Cinema is enabled.
+    if path in {"/admin/reports", "/admin/reports.csv"}:
+        return "legacy"  # GET is composed in gateway/app/aggregation.py.
     if path == "/films/positive-trending" or re.match(r"^/films/[^/]+/(reviews(?:/.*)?|sentiment-summary)$", path):
         return "review"
     for domain, prefixes in (
@@ -19,7 +21,6 @@ def owner(path: str) -> str:
         ("booking", ("/seats", "/bookings", "/tickets")),
         ("payment", ("/payment", "/admin/payment-reconciliation")),
         ("ai", ("/ai", "/admin/documents", "/admin/knowledge")),
-        ("reporting", ("/admin/reports", "/admin/reports.csv")),
     ):
         if any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes):
             return domain

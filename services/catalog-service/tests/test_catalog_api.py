@@ -38,6 +38,9 @@ def test_public_films_menu_search_and_authorization(catalog_client, catalog_sett
     cinema_facts = client.post("/internal/v1/films/batch", headers=caller_headers("cinema"), json={"ids": [1]})
     assert cinema_facts.status_code == 200
     assert cinema_facts.json()[0]["catalog_version"] == 1
+    gw_facts = client.post("/internal/v1/films/batch", headers=caller_headers("gateway"), json={"ids": [1], "include_retired": True})
+    assert gw_facts.status_code == 200
+    assert gw_facts.json()[0]["title"] == "Catalog Film"
     assert client.post("/internal/v1/schedule-bindings", headers=caller_headers("cinema"), json={}).status_code == 404
     assert client.get("/internal/v1/food-quotes/123", headers=caller_headers("booking")).status_code == 404
     assert client.post("/internal/v1/food-quotes", headers=caller_headers("ai"), json={"selections": []}).status_code == 403

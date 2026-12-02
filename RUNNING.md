@@ -12,7 +12,7 @@ python scripts/dev/prepare_messaging.py
 docker compose --env-file .env.microservices -f compose.yml build
 ```
 
-**Lần chạy đầu:** Làm theo thứ tự trong [runbook khởi tạo mới](docs/runbooks/final-runtime.md#khởi-tạo-mới) để migrate các database, bootstrap Reporting và bật quyền ghi. Chỉ bật Reporting consumer sau khi bootstrap hoàn tất.
+**Lần chạy đầu:** Làm theo thứ tự trong [runbook khởi tạo mới](docs/runbooks/final-runtime.md#khởi-tạo-mới) để migrate các database, tạo tài khoản quản trị đầu tiên và bật quyền ghi.
 
 **Môi trường đã chuyển đổi hoặc bootstrap xong:** Khởi động và kiểm tra runtime.
 
@@ -27,7 +27,7 @@ python scripts/dev/audit_runtime.py
 | http://127.0.0.1:8080/api | API qua gateway |
 | http://127.0.0.1:8080/health/ready | Readiness các service lõi |
 | http://127.0.0.1:8025 | Mailpit cho email local |
-| 127.0.0.1:8081–8089 | Notification, AI, Review, Identity, Catalog, Cinema, Booking, Payment, Reporting |
+| 127.0.0.1:8081–8088 | Notification, AI, Review, Identity, Catalog, Cinema, Booking, Payment |
 
 Database mới không có tài khoản, phim hay ghế mẫu. Tạo dữ liệu qua quy trình quản trị của service phụ trách. Với môi trường chuyển đổi còn giữ archive, tránh `--remove-orphans` và `down -v` để giữ các tài nguyên cũ.
 
@@ -59,9 +59,7 @@ npm run lint
 npm run build
 ```
 
-Benchmark M10 chạy riêng để CI ổn định giữa các máy. Chạy `python -m pytest services/reporting-service/tests/benchmark_m10.py -q -s` trong test runner đã cài các service và cấu hình database cùng broker test. Xem tải, ngưỡng và bằng chứng trong [báo cáo M10](docs/migration/reporting-phase.md).
-
-VNPay thật, SMTP production và mô hình đã đánh giá cần cấu hình theo môi trường triển khai. M10 không phát sinh giao dịch tiền thật, tự huấn luyện hoặc tự đưa mô hình vào vận hành. Khi tắt mô hình cảm xúc, Review để đánh giá ở trạng thái chưa có kết quả phân tích tương ứng.
+VNPay thật, SMTP production và mô hình đã đánh giá cần cấu hình theo môi trường triển khai. Khi tắt mô hình cảm xúc, Review để đánh giá ở trạng thái chưa có kết quả phân tích tương ứng.
 
 ## Vận hành và lịch sử chuyển đổi
 

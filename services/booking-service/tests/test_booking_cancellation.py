@@ -13,7 +13,6 @@ from booking_service.main import create_app
 from booking_service.models import Booking, SeatStatus, Ticket
 from booking_support import run_during_expiry
 from cinema_platform.events import OutboxRecord
-from cinema_platform.reporting import materialize
 from test_booking import ready, request
 
 
@@ -25,30 +24,22 @@ def pending_order(ready):
         return order["bookingId"]
 
 
-def booking_fact(engine, booking_id):
-    materialize(engine, "booking")
-    with engine.connect() as conn:
-        return conn.execute(
-            text(
-                "SELECT version, deleted, payload FROM report_source_facts "
-                "WHERE kind='booking' AND key=:key"
-            ),
-            {"key": str(booking_id)},
-        ).mappings().one()
-
-
 @pytest.mark.parametrize("payment_status", ["CANCELLED", "FAILED"])
 def test_staff_cancellation_releases_holds_and_updates_reporting(
     ready, pending_order, payment_status
 ):
     booking_id = pending_order
-    before = booking_fact(ready, booking_id)
-    assert before["payload"]["booking_status"] == "PENDING"
     assert reservations.count_live_holds(1) == 2
 
     principal = dict(user_id=2, role="USER", is_active=True, permissions=[])
+    from cinema_platform.auth import hash_service_key
+    gw_key = "isolated-gateway-service-key-32-characters-test-only"
     app = create_app(
-        Settings(service_key="isolated-internal-service-key-32-characters-test-only", writes_enabled=True),
+        Settings(
+            service_key="isolated-internal-service-key-32-characters-test-only",
+            caller_key_hashes={"gateway": hash_service_key(gw_key)},
+            writes_enabled=True,
+        ),
         engine=ready,
         auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=principal)),
     )
@@ -78,6 +69,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
 
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
+        show_date = booking.show_date
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", payment_status)
         assert reservations.count_live_holds(1) == 0
         assert db.scalar(select(SeatStatus)) is None
@@ -88,15 +80,14 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
         )
         assert list(db.scalars(booking_events)) == ["CheckoutCreated.v1"]
 
-    after = booking_fact(ready, booking_id)
-    assert after["version"] == before["version"] + 1
-    assert not after["deleted"]
-    assert after["payload"]["booking_status"] == "CANCELLED"
-    assert after["payload"]["payment_status"] == payment_status
-    assert after["payload"]["accepted_payment_id"] is None
-    assert after["payload"]["seats"] and not any(
-        seat["valid_ticket"] for seat in after["payload"]["seats"]
-    )
+    with TestClient(app) as client:
+        summary = client.get(
+            "/internal/v1/reports/summary",
+            params={"start_date": show_date.isoformat(), "end_date": show_date.isoformat()},
+            headers={"X-Service-Key": gw_key},
+        )
+        assert summary.status_code == 200
+        assert summary.json() == {"by_film": [], "occupied_seats_by_showtime": {}}
 
 
 @pytest.mark.parametrize("expires", [True, False], ids=["expiry-wins", "no-expiry"])
