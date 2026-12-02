@@ -29,16 +29,14 @@ from payment_service import clients,service,reconcile
 
 BOOKING_KEY='isolated-booking-service-key-32-characters-test-only'
 PAYMENT_KEY='isolated-payment-service-key-32-characters-test-only'
-REPORTING_KEY='isolated-reporting-service-key-32-characters-test-only'
 AI_KEY='isolated-ai-service-key-32-characters-test-only'
-KEY=REPORTING_KEY
 AUTH={'Authorization':'Bearer isolated-token'}
 
 @pytest.fixture
 def pair(ready,payment_store,monkeypatch):
     state=dict(user_id=1,role='USER',is_active=True,permissions=[])
-    booking_hashes={'ai':hash_service_key(AI_KEY),'booking':hash_service_key(BOOKING_KEY),'payment':hash_service_key(PAYMENT_KEY),'reporting':hash_service_key(REPORTING_KEY)}
-    payment_hashes={'payment':hash_service_key(PAYMENT_KEY),'reporting':hash_service_key(REPORTING_KEY)}
+    booking_hashes={'ai':hash_service_key(AI_KEY),'booking':hash_service_key(BOOKING_KEY),'payment':hash_service_key(PAYMENT_KEY)}
+    payment_hashes={'payment':hash_service_key(PAYMENT_KEY)}
     ba=booking_app(BookingSettings(service_key=BOOKING_KEY,caller_key_hashes=booking_hashes,writes_enabled=True),engine=ready,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
     cfg=Settings(service_key=PAYMENT_KEY,caller_key_hashes=payment_hashes,writes_enabled=True,tmn_code='isolated-test-merchant',hash_secret='isolated-test-payment-key')
     pa=create_app(cfg,engine=payment_store,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
@@ -754,9 +752,7 @@ def test_reconciliation_tick_is_no_op_write_when_open_case_unchanged(pair, monke
     assert reconcile.tick(pair.pay) == 1
     with Session(pair.pay) as db:
         before = db.scalar(select(Payment)).updated_at
-        dirty_before = db.execute(text("SELECT count(*) FROM report_dirty")).scalar_one()
     clock = clock + timedelta(seconds=35)
     assert reconcile.tick(pair.pay) == 1
     with Session(pair.pay) as db:
         assert db.scalar(select(Payment)).updated_at == before
-        assert db.execute(text("SELECT count(*) FROM report_dirty")).scalar_one() == dirty_before

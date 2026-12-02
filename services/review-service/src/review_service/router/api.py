@@ -415,15 +415,10 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/report-sentiments",
-        dependencies=[allow("reporting", "operator")],
+        dependencies=[allow("gateway", "operator")],
         include_in_schema=False,
     )
     def report(body: ReportInput, db=Depends(db_session)):
         return report_sentiments(db, body)
 
-    from cinema_platform.reporting import source_router
-
-    router.include_router(
-        source_router(engine, lambda: settings.caller_key_hashes, "review")
-    )
     return router

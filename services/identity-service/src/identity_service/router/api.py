@@ -210,7 +210,7 @@ def create_router(app, engine, settings, logger, cache=None):
                 "notification",
                 "payment",
                 "review",
-                "reporting",
+                "gateway",
                 "operator",
             )
         ],

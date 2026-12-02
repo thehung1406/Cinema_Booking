@@ -201,7 +201,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/internal/v1/films/batch",
-        dependencies=[allow("ai", "review", "cinema")],
+        dependencies=[allow("ai", "review", "cinema", "gateway")],
         include_in_schema=False,
     )
     def batch(body: FilmIds, db=Depends(database)):
@@ -261,9 +261,4 @@ def create_router(app, engine, settings, logger):
     def quote(body: QuoteRequest, db=Depends(database)):
         return service.quote_data(service.quote(db, body.selections, settings))
 
-    from cinema_platform.reporting import source_router
-
-    router.include_router(
-        source_router(engine, lambda: settings.caller_key_hashes, "catalog")
-    )
     return router

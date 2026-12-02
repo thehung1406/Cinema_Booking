@@ -101,7 +101,7 @@ def test_analysis_ranking_window_and_reporting_semantics(review_store, review_se
         assert client.get("/films/positive-trending").json()[0]["film_id"] == 1
         assert client.get("/films/positive-trending?theater_id=999").json() == []
         import os
-        reporting_headers = {"X-Service-Key": os.environ["REPORTING_SERVICE_KEY"]}
+        gateway_headers = {"X-Service-Key": os.environ["GATEWAY_SERVICE_KEY"]}
         ai_headers = {"X-Service-Key": os.environ["AI_SERVICE_KEY"]}
         # Reporting date filters use Vietnam calendar days, including after local
         # midnight while UTC is still on the preceding day.
@@ -111,16 +111,16 @@ def test_analysis_ranking_window_and_reporting_semantics(review_store, review_se
         assert client.post("/internal/v1/report-sentiments", json=body).status_code == 401
         assert client.post("/internal/v1/report-sentiments", json=body, headers=ai_headers).status_code == 403
         assert client.get("/internal/v1/positive-films", headers=ai_headers).status_code == 200
-        report = client.post("/internal/v1/report-sentiments", json=body, headers=reporting_headers).json()
+        report = client.post("/internal/v1/report-sentiments", json=body, headers=gateway_headers).json()
         assert report == {"positive": 1, "neutral": 0, "negative": 0, "total": 1, "pending": 0, "coverage": 100}
-        assert client.post("/internal/v1/report-sentiments", json=body | {"film_ids": []}, headers=reporting_headers).json()["total"] == 0
+        assert client.post("/internal/v1/report-sentiments", json=body | {"film_ids": []}, headers=gateway_headers).json()["total"] == 0
         with Session(review_store) as db:
             review = db.get(Review, rid)
             review.updated_at = utcnow()-timedelta(days=40)
             db.commit()
         assert client.get("/films/1/sentiment-summary").json()["total"] == 0
         assert client.get("/films/1/sentiment-summary?window_days=60").json()["total"] == 1
-        assert client.post("/internal/v1/report-sentiments", json=body, headers=reporting_headers).json()["total"] == 0
+        assert client.post("/internal/v1/report-sentiments", json=body, headers=gateway_headers).json()["total"] == 0
 
 
 @pytest.mark.parametrize("outage", ["read", "auth"])
