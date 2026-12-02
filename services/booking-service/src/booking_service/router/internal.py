@@ -1,6 +1,7 @@
 from datetime import date
-from fastapi import APIRouter,Depends,HTTPException,Request
+from fastapi import APIRouter,Depends,HTTPException,Query,Request
 from pydantic import BaseModel,Field
+from sqlalchemy import text
 from ..dependencies import allow,writes,get_session
 from .. import sales,facts
 from ..schemas.options import BookingOptions
@@ -90,3 +91,88 @@ def payment_result(payment_id:int,db=Depends(get_session)):
     result=find_result(db,payment_id)
     if result is None: raise HTTPException(404,'Chưa có kết quả xác nhận')
     return result
+
+
+@router.get('/internal/v1/reports/summary',dependencies=[allow('gateway','operator')])
+def reports_summary(
+    start_date:date,
+    end_date:date,
+    film_id:int|None=Query(default=None,gt=0),
+    theater_id:int|None=Query(default=None,gt=0),
+    db=Depends(get_session),
+):
+    if end_date<start_date or (end_date-start_date).days>366:
+        raise HTTPException(422,'Khoảng báo cáo không quá 367 ngày')
+    params={'start_date':start_date,'end_date':end_date}
+    predicates=[]
+    if film_id is not None:
+        predicates.append('AND b.film_id = :film_id')
+        params['film_id']=film_id
+    if theater_id is not None:
+        predicates.append('AND b.theater_id = :theater_id')
+        params['theater_id']=theater_id
+    extra=' '.join(predicates)
+    film_rows=db.execute(text(f"""
+        WITH eligible AS (
+            SELECT b.id, b.film_id, b.total_amount,
+                   CASE WHEN json_typeof(b.catalog_film_snapshot->'title') = 'string'
+                        THEN NULLIF(btrim(b.catalog_film_snapshot->>'title', E' \\t\\n\\r'), '')
+                   END AS film_title
+            FROM bookings b
+            WHERE b.booking_status = 'CONFIRMED'
+              AND b.payment_status = 'PAID'
+              AND b.accepted_payment_id IS NOT NULL
+              AND b.currency = 'VND'
+              AND b.show_date BETWEEN :start_date AND :end_date
+              {extra}
+        ),
+        booking_agg AS (
+            SELECT film_id,
+                   SUM(total_amount) AS revenue,
+                   COUNT(*) AS bookings,
+                   (ARRAY_AGG(film_title ORDER BY id DESC) FILTER (WHERE film_title IS NOT NULL))[1] AS fallback_title
+            FROM eligible
+            GROUP BY film_id
+        ),
+        ticket_agg AS (
+            SELECT e.film_id, COUNT(t.id) AS tickets
+            FROM eligible e
+            JOIN tickets t ON t.booking_id = e.id AND t.status IN ('ISSUED', 'USED')
+            GROUP BY e.film_id
+        )
+        SELECT ba.film_id, ba.revenue, ba.bookings, COALESCE(ta.tickets, 0) AS tickets, ba.fallback_title
+        FROM booking_agg ba
+        LEFT JOIN ticket_agg ta ON ta.film_id = ba.film_id
+        ORDER BY ba.film_id
+    """),params).mappings().all()
+    seat_rows=db.execute(text(f"""
+        SELECT DISTINCT b.showtime_id, t.seat_id
+        FROM bookings b
+        JOIN tickets t ON t.booking_id = b.id
+        JOIN seat_status s ON s.showtime_id = b.showtime_id AND s.seat_id = t.seat_id
+        WHERE b.booking_status = 'CONFIRMED'
+          AND b.payment_status = 'PAID'
+          AND b.accepted_payment_id IS NOT NULL
+          AND b.currency = 'VND'
+          AND b.show_date BETWEEN :start_date AND :end_date
+          {extra}
+          AND t.status IN ('ISSUED', 'USED')
+          AND s.status = 'BOOKED'
+        ORDER BY b.showtime_id, t.seat_id
+    """),params).all()
+    occupied:dict[str,list[int]]={}
+    for showtime_id,seat_id in seat_rows:
+        occupied.setdefault(str(showtime_id),[]).append(int(seat_id))
+    return {
+        'by_film':[
+            {
+                'film_id':int(row['film_id']),
+                'revenue':str(row['revenue']),
+                'bookings':int(row['bookings']),
+                'tickets':int(row['tickets']),
+                'fallback_title':row['fallback_title'],
+            }
+            for row in film_rows
+        ],
+        'occupied_seats_by_showtime':occupied,
+    }

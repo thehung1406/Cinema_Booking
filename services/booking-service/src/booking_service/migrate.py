@@ -13,7 +13,6 @@ from sqlalchemy.engine import make_url
 from .config import Settings
 from .models import Model
 from cinema_platform.events import MessagingBase
-from cinema_platform.reporting_v2 import seed_missing_keys
 
 TABLE_MAP={**Model.metadata.tables,**MessagingBase.metadata.tables}
 TABLES=('bookings','tickets','booking_food_items','seat_status','outbox_events','inbox_events','message_replay_audits')
@@ -78,7 +77,6 @@ def transfer(source,target,*,apply=False,frozen=False):
                     target_high=dst.execute(sequence,{'name':name}).scalar_one_or_none() or 0
                     maximum=max(high,target_high,max((row['id'] for row in rows[name]),default=0))
                     dst.execute(text("SELECT setval(pg_get_serial_sequence(:name,'id'),:value,:called)"),{'name':name,'value':max(1,maximum),'called':maximum>0})
-                seed_missing_keys(dst)
     return dict(verified=True,copied=not same,tables=before)
 
 
