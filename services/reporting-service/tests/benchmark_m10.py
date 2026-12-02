@@ -23,7 +23,7 @@ from reporting_service.main import create_app
 from booking_service import reservations, bookings, sales
 from booking_service.schemas.sales import SalesSnapshot
 from booking_service.schemas.booking import BookingCreateRequest
-from payment_service.models import Fulfillment
+from payment_service.models import Payment
 from test_saga import signed, start
 
 
@@ -126,9 +126,9 @@ def test_local_report_contention_and_broker_confirmation_baseline(
                 relay_one(pair.book, bp, event_types=["PaymentBookingResult.v1"])
                 with Session(pair.pay) as db:
                     row = db.scalar(
-                        select(Fulfillment).order_by(Fulfillment.payment_id.desc())
+                        select(Payment).order_by(Payment.id.desc())
                     )
-                    if row and row.outcome == "CONFIRMED":
+                    if row and row.fulfillment_outcome == "CONFIRMED":
                         break
                 sleep(0.02)
             else:
