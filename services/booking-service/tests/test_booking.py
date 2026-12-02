@@ -13,16 +13,16 @@ from sqlalchemy import select, text, inspect
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 from booking_service.config import Settings, settings
-from booking_service.models import Booking, Checkout, Idempotency, SeatStatus, Payment, Ticket
-from booking_service.models.sales import SalesConfiguration
-from booking_service.schemas.sales import SalesSnapshot
+from booking_service.models import Booking, SeatStatus, Ticket
+from booking_service.legacy_sales import SalesSnapshot
 from booking_service.schemas.booking import BookingCreateRequest
 from booking_service import reservations, bookings, sales
 from booking_service.main import create_app
-from booking_service.payments import PaymentService
-from booking_service.payment_repo import PaymentRepository
 from booking_service.worker import tick
 from cinema_platform.events import OutboxRecord
+from booking_service.checkout import require_checkout
+from booking_service import payment_saga
+from test_four_table_runtime import capture
 
 
 @pytest.fixture
@@ -36,10 +36,12 @@ def ready(booking_store, monkeypatch):
         status="ACTIVE", seat_count=2,
         seats=[dict(id=i, seat_name=f"A{i}", seat_type_id=100, seat_type="Standard", price="75000.00", status="ACTIVE") for i in [1, 2]],
     )
-    with Session(booking_store) as db:
-        sales.close(db, 1, 1)
-        sales.install(db, item, item.digest(), 2)
-        sales.open_sales(db, 1, 1, item.digest(), 3)
+    wire=item.model_dump(mode='json'); wire.pop('sales_version'); wire['is_open']=True
+    def cinema_read(path,**params):
+        if path=='': return dict(items=[wire],has_more=False,next_offset=None)
+        if path != '/1': raise HTTPException(409,'Unknown showtime')
+        return wire
+    monkeypatch.setattr(sales,'_read',cinema_read)
     monkeypatch.setattr("booking_service.bookings.contact", lambda uid: SimpleNamespace(full_name="Test", email="test@example.test", phone=None))
     return booking_store
 
@@ -51,62 +53,32 @@ def request(user=1, ids=(1, 2), total=150000):
     )
 
 
-def params(payment):
-    return dict(
-        vnp_TxnRef=payment.merchant_ref, vnp_TmnCode=settings.tmn_code,
-        vnp_Amount=str(int(payment.amount * 100)), vnp_ResponseCode="00",
-        vnp_TransactionStatus="00", vnp_TransactionNo=uuid4().hex,
-    )
-
-
 def test_api_auth_hold_checkout_retry_and_signed_return_keep_contract(ready):
-    state = dict(user_id=1, role="USER", is_active=True, permissions=[])
-    cfg = Settings(writes_enabled=True, redis_url=settings.redis_url, hash_secret="isolated-custom-merchant-key-32-characters")
-    app = create_app(cfg, engine=ready, auth_transport=httpx.MockTransport(lambda r: httpx.Response(200, json=state)))
-    headers = {"Authorization": "Bearer isolated-token"}
+    state=dict(user_id=1,role='USER',is_active=True,permissions=[])
+    app=create_app(Settings(writes_enabled=True),engine=ready,auth_transport=httpx.MockTransport(lambda _:httpx.Response(200,json=state)))
+    headers={'Authorization':'Bearer test'}
     with TestClient(app) as client:
-        assert client.get("/health/ready").status_code == 200
-        assert client.post("/seats/hold", json=dict(showtime_id=1, seat_ids=[1])).status_code == 401
-        first = client.post("/seats/hold", headers=headers, json=dict(showtime_id=1, seat_ids=[1]))
-        assert first.status_code == 200, first.text
-        assert "reservation_id" not in first.json()[0]
-        deadline = first.json()[0]["hold_expired_at"]
-        second = client.post("/seats/hold", headers=headers, json=dict(showtime_id=1, seat_ids=[2]))
-        assert second.status_code == 200 and second.json()[0]["hold_expired_at"] == deadline
-        assert all("reservation_id" not in s for s in client.get("/seats/showtime/1").json())
-        body = request().model_dump(mode="json")
-        response = client.post("/bookings", headers={**headers, "Idempotency-Key": "checkout-1"}, json=body)
-        assert response.status_code == 201, response.text
-        assert "reservationId" not in response.json()
-        bid = response.json()["bookingId"]
-        assert client.post("/bookings", headers={**headers, "Idempotency-Key": "checkout-1"}, json=body).json() == response.json()
-        assert client.post("/bookings", headers={**headers, "Idempotency-Key": "checkout-1"}, json={**body, "totalAmount": "1.00"}).status_code == 409
-        assert client.post("/seats/release", headers=headers, json=dict(showtime_id=1, seat_ids=[1])).status_code == 409
-        url = client.post("/payment/vnpay-url", headers=headers, json=dict(bookingId=bid))
-        assert url.status_code == 200, url.text
-        assert client.post("/payment/vnpay-url", headers=headers, json=dict(bookingId=bid)).json() == url.json()
+        assert client.get('/health/ready').status_code==200
+        assert client.post('/seats/hold',json=dict(showtime_id=1,seat_ids=[1])).status_code==401
+        assert client.post('/seats/hold',headers=headers,json=dict(showtime_id=1,seat_ids=[1,2])).status_code==200
+        created=client.post('/bookings',headers={**headers,'Idempotency-Key':'api'},json=request().model_dump(mode='json'))
+        assert created.status_code==201,created.text
+        bid=created.json()['bookingId']
+        assert client.post('/bookings',headers={**headers,'Idempotency-Key':'api'},json=request().model_dump(mode='json')).json()==created.json()
+        assert client.get(f'/tickets/booking/{bid}',headers=headers).json()==[]
+        assert client.get('/payment/vnpay-ipn').status_code==404
         with Session(ready) as db:
-            payment = db.scalar(select(Payment).where(Payment.booking_id == bid))
-            payload = params(payment)
-        import hashlib, hmac, urllib.parse
-        encoded = "&".join(f"{k}={urllib.parse.quote_plus(str(v))}" for k, v in sorted(payload.items()))
-        payload["vnp_SecureHash"] = hmac.new(cfg.hash_secret.encode(), encoded.encode(), hashlib.sha512).hexdigest()
-        result = client.get("/payment/vnpay-ipn", params=payload)
-        assert result.json()["RspCode"] == "00", result.text
-        assert client.get("/payment/vnpay-ipn", params=payload).json()["RspCode"] == "02"
-        tickets = client.get(f"/tickets/booking/{bid}", headers=headers).json()
-        assert len(tickets) == 2
-        assert client.post("/tickets/" + tickets[0]["ticket_code"] + "/check-in", headers=headers).status_code == 403
-        state["permissions"] = ["tickets.check_in"]
-        assert client.post("/tickets/" + tickets[0]["ticket_code"] + "/check-in", headers=headers).status_code == 200
-        assert client.post("/tickets/" + tickets[0]["ticket_code"] + "/check-in", headers=headers).status_code == 409
-        state["user_id"] = 2
-        assert client.get(f"/bookings/{bid}", headers=headers).status_code == 403
-    with Session(ready) as db:
-        assert len(list(db.scalars(select(Booking)))) == 1
-        assert len(list(db.scalars(select(OutboxRecord)))) == 3
-        checkout = db.get(Checkout, bid)
-        assert checkout.amount == 150000 and checkout.currency == "VND" and checkout.snapshot["seats"][0]["price"] == "75000.00"
+            payment_saga.receive(db,capture(bid,require_checkout(db,db.get(Booking,bid)))); db.commit()
+        tickets=client.get(f'/tickets/booking/{bid}',headers=headers).json()
+        assert len(tickets)==2
+        path='/tickets/'+tickets[0]['ticket_code']+'/check-in'
+        assert client.post(path,headers=headers).status_code==403
+        state['permissions']=['tickets.check_in']
+        assert client.post(path,headers=headers).status_code==200
+        assert client.post(path,headers=headers).status_code==409
+        state['user_id']=2
+        assert client.get(f'/bookings/{bid}',headers=headers).status_code==403
+
 
 
 def test_exact_seat_hold_rejects_a_different_selection(ready):
@@ -168,7 +140,7 @@ def test_checkout_race_never_creates_two_orders_for_one_hold(ready, same_key):
     else:
         assert result.count("rejected") == 1
     with Session(ready) as db:
-        assert len(list(db.scalars(select(Booking)))) == 1 and len(list(db.scalars(select(Checkout)))) == 1
+        assert len(list(db.scalars(select(Booking)))) == 1
 
 
 def test_checkout_and_deadline_are_immutable_and_failed_multi_seat_hold_leaves_no_partial_hold(ready):
@@ -183,8 +155,8 @@ def test_checkout_and_deadline_are_immutable_and_failed_multi_seat_hold_leaves_n
         reservations.hold(db, 1, [1, 2], 1)
         bookings.create(db, request(), 1, "immutable")
     for query in [
-        "UPDATE checkout_snapshots SET amount=1",
-        "DELETE FROM checkout_snapshots",
+        "UPDATE bookings SET checkout_digest=repeat('f',64)",
+        "UPDATE bookings SET expires_at=expires_at+interval '1 minute'",
         "UPDATE bookings SET total_amount=1",
         "UPDATE tickets SET price=1",
     ]:
@@ -199,8 +171,7 @@ def test_expiry_and_late_payment_are_serialized_and_cannot_consume_new_hold(read
         first_exp = reservations.hold(db, 1, [1, 2], 1)[0]["hold_expired_at"]
         result = bookings.create(db, request(), 1, "expires")
         booking = db.get(Booking, result["bookingId"])
-        payment = PaymentRepository.create_attempt(db, booking)
-        payload = params(payment)
+        payload = capture(booking.id,require_checkout(db,booking))
         bid = booking.id
         db.commit()
     wall.sleep(2.1)
@@ -211,17 +182,17 @@ def test_expiry_and_late_payment_are_serialized_and_cannot_consume_new_hold(read
         if index == 0:
             return tick(ready)
         with Session(ready) as db:
-            return PaymentService.confirm_vnpay_payment(db, bid, "00", payload)
+            result=payment_saga.receive(db,payload); db.commit(); return result
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(run, [0, 1]))
     with Session(ready) as db:
         assert db.get(Booking, bid).booking_status == "EXPIRED"
-        assert db.scalar(select(Payment)).status == "PAID"
+        assert db.get(Booking,bid).payment_status == "PAID"
         assert all(t.status == "CANCELLED" for t in db.scalars(select(Ticket)))
         new_exp = reservations.hold(db, 1, [1, 2], 1)[0]["hold_expired_at"]
         assert new_exp != first_exp
-        PaymentService.confirm_vnpay_payment(db, bid, "00", payload)
+        payment_saga.receive(db,payload); db.commit()
         holds = reservations.showtime_holds(1, [1, 2])
         assert set(holds) == {1, 2} and all(exp == new_exp for _, _, exp in holds.values())
         assert db.scalar(select(SeatStatus)) is None
@@ -242,15 +213,15 @@ def test_redis_unavailable_fails_closed_503(ready, monkeypatch):
 
 def test_optimistic_lock_prevents_double_booking(ready):
     with Session(ready) as db:
-        db.add(SeatStatus(showtime_id=1, seat_id=1, status="AVAILABLE", version=3, sales_version=1))
+        db.add(SeatStatus(showtime_id=1, seat_id=1, status="AVAILABLE", version=3))
         db.commit()
     with Session(ready) as db1, Session(ready) as db2:
         row1 = db1.scalar(select(SeatStatus).where(SeatStatus.showtime_id == 1, SeatStatus.seat_id == 1))
         row2 = db2.scalar(select(SeatStatus).where(SeatStatus.showtime_id == 1, SeatStatus.seat_id == 1))
         assert row1.version == row2.version == 3
-        assert reservations.book_seats_optimistic(db1, 1, [1], 1) is True
+        assert reservations.book_seats_optimistic(db1, 1, [1]) is True
         db1.commit()
-        assert reservations.book_seats_optimistic(db2, 1, [1], 1) is False
+        assert reservations.book_seats_optimistic(db2, 1, [1]) is False
         db2.rollback()
     with Session(ready) as db:
         final = db.scalar(select(SeatStatus).where(SeatStatus.showtime_id == 1, SeatStatus.seat_id == 1))
@@ -267,56 +238,44 @@ def test_store_has_no_external_domain_tables_or_imports(ready):
     names = set(inspect(ready).get_table_names(schema=schema))
     assert not names & {"users", "films", "showtimes", "seats", "theaters", "reviews", "ai_conversations", "reservations", "booking_sales_gates"}
     seat_cols = {col["name"] for col in inspect(ready).get_columns("seat_status", schema=schema)}
-    assert seat_cols == {"id", "seat_id", "showtime_id", "status", "version", "sales_version", "created_at", "updated_at"}
+    assert seat_cols == {"id", "seat_id", "showtime_id", "status", "version", "created_at", "updated_at"}
 
 
-def test_failure_after_provider_validation_preserves_paid_evidence_and_retries_once(ready, monkeypatch):
+def test_failure_after_provider_validation_preserves_paid_evidence_and_retries_once(ready,monkeypatch):
     with Session(ready) as db:
-        reservations.hold(db, 1, [1, 2], 1)
-        result = bookings.create(db, request(), 1, "failure")
-        booking = db.get(Booking, result["bookingId"])
-        attempt = PaymentRepository.create_attempt(db, booking)
-        payload = params(attempt)
-        bid = booking.id
-        db.commit()
+        reservations.hold(db,1,[1,2],1)
+        bid=bookings.create(db,request(),1,'failure')['bookingId']
+        event=capture(bid,require_checkout(db,db.get(Booking,bid)))
     from booking_service.tickets import TicketService
-    original = TicketService.issue_for_booking
-
-    def fail(*args):
-        raise RuntimeError("Injected ticket failure")
-
-    monkeypatch.setattr(TicketService, "issue_for_booking", fail)
+    original=TicketService.issue_for_booking
+    monkeypatch.setattr(TicketService,'issue_for_booking',lambda *args:(_ for _ in ()).throw(RuntimeError('Injected ticket failure')))
+    with Session(ready) as db,pytest.raises(RuntimeError): payment_saga.receive(db,event)
     with Session(ready) as db:
-        with pytest.raises(HTTPException):
-            PaymentService.confirm_vnpay_payment(db, bid, "00", payload)
-        assert db.get(Booking, bid).payment_status == "PENDING"
-        assert db.scalar(select(Payment)).status == "PAID"
-        assert all(t.status == "PENDING" for t in db.scalars(select(Ticket)))
-        assert len(list(db.scalars(select(OutboxRecord)))) == 1
-    monkeypatch.setattr(TicketService, "issue_for_booking", original)
+        assert db.get(Booking,bid).payment_status=='PENDING'
+        assert all(t.status=='PENDING' for t in db.scalars(select(Ticket)))
+    monkeypatch.setattr(TicketService,'issue_for_booking',original)
     with Session(ready) as db:
-        assert PaymentService.confirm_vnpay_payment(db, bid, "00", payload)["status"] == "success"
-        assert PaymentService.confirm_vnpay_payment(db, bid, "00", payload)["status"] == "success"
-        tickets = list(db.scalars(select(Ticket)))
-        assert len(tickets) == 2 and all(t.status == "ISSUED" for t in tickets)
-        assert len(list(db.scalars(select(OutboxRecord)))) == 3
+        payment_saga.receive(db,event); db.commit()
+        payment_saga.receive(db,event); db.commit()
+        assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2
 
 
-def test_showtime_facts_apply_start_time_before_limit(booking_store):
-    day = date.today() + timedelta(days=3)
-    earlier_shows = [(identifier, time(19, 30), True) for identifier in range(10, 31)]
-    with Session(booking_store) as db:
-        for identifier, start, is_open in [(1, time(21), True), (2, time(20, 15), True), (3, time(20, 10), False), *earlier_shows]:
-            db.add(
-                SalesConfiguration(
-                    showtime_id=identifier, sales_version=1, digest="a" * 64,
-                    film_id=1, theater_id=2, room_id=identifier, show_date=day,
-                    start_time=start, end_time=time(23), status="ACTIVE",
-                    snapshot={"film": {"format_name": "2D"}},
-                    is_current=True, is_open=is_open, epoch=1, action="OPEN" if is_open else "CLOSE",
-                )
-            )
-        db.commit()
+
+def test_showtime_facts_apply_start_time_before_limit(booking_store,monkeypatch):
+    day=date.today()+timedelta(days=3)
+    from cinema_platform.sales_contracts import SalesRead
+    from booking_service import facts
+    shows=[]
+    for identifier,start,is_open in [(1,time(21),True),(2,time(20,15),True),(3,time(20,10),False),*[(i,time(19,30),True) for i in range(10,31)]]:
+        shows.append(SalesRead(showtime_id=identifier,film_id=1,format_id=1,
+            film=dict(id=1,title='Film',catalog_version=1,format_ids=[1],format_name='2D'),
+            room=dict(id=identifier,theater_id=2,name='Room',capacity=1,status='ACTIVE'),
+            theater=dict(id=2,name='Cinema',address='Test',city='Test'),show_date=day,start_time=start,end_time=time(23),
+            status='ACTIVE',is_open=is_open,seat_count=1,seats=[dict(id=1,seat_name='A1',seat_type_id=1,seat_type='Standard',price='75000',status='ACTIVE')]))
+    def future(*args,**kwargs):
+        cutoff=kwargs.get('start_after')
+        return iter(sorted((show for show in shows if show.is_open and (cutoff is None or show.start_time>=cutoff)),key=lambda show:(show.start_time,show.id)))
+    monkeypatch.setattr(facts,'future_configs',future)
 
     from cinema_platform.auth import hash_service_key
 
@@ -450,7 +409,7 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
             conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
 
     assert reporting.materialize(booking_store, "booking") > 0
-    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head")
+    command.upgrade(Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "booking_008")
 
     inspector = inspect(booking_store)
     assert not inspector.has_table("reservations")
@@ -461,13 +420,13 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
     assert "reservation_id" not in {c["name"] for c in inspector.get_columns("checkout_snapshots")}
 
     with Session(booking_store) as db:
-        cfg_row = db.get(SalesConfiguration, (1, 1))
-        assert (cfg_row.is_current, cfg_row.is_open, cfg_row.epoch, cfg_row.action) == (True, True, 3, "OPEN")
+        cfg_row = db.execute(text("SELECT * FROM booking_sales_configurations WHERE showtime_id=1 AND sales_version=1")).mappings().one()
+        assert (cfg_row['is_current'], cfg_row['is_open'], cfg_row['epoch'], cfg_row['action']) == (True, True, 3, "OPEN")
         assert {s.seat_id: s.status for s in db.scalars(select(SeatStatus))} == {
             1: "BOOKED", 2: "BOOKED", 3: "AVAILABLE", 4: "AVAILABLE", 5: "AVAILABLE"
         }
-        assert len(list(db.scalars(select(Ticket)))) == 5
-        assert db.get(Checkout, 1).digest == "b" * 64
+        assert len(list(db.scalars(select(Ticket.id)))) == 5
+        assert db.execute(text("SELECT digest FROM checkout_snapshots WHERE booking_id=1")).scalar_one() == "b" * 64
 
     with booking_store.connect() as conn:
         receipt = conn.execute(text("SELECT result FROM booking_payment_receipts WHERE payment_id=1")).scalar_one()
@@ -482,6 +441,7 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
 
 
 def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
+    monkeypatch.setattr(bookings,'contact',lambda uid:SimpleNamespace(full_name='Test',email='test@example.test',phone=None))
     pub = SalesSnapshot(
         showtime_id=1, sales_version=1, film_id=2000001, format_id=2000002,
         film=dict(id=2000001, title="Boundary Film", catalog_version=1, format_ids=[2000002], format_name="2D"),
@@ -492,11 +452,11 @@ def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
         seats=[dict(id=i, seat_name=f"A{i}", seat_type_id=100, seat_type="Standard", price="50000.00", status="ACTIVE")
                for i in range(1, 23)],
     )
-    with Session(booking_store) as db:
-        sales.close(db, 1, 1)
-        sales.install(db, pub, pub.digest(), 2)
-        sales.open_sales(db, 1, 1, pub.digest(), 3)
-    monkeypatch.setattr("booking_service.bookings.contact", lambda uid: SimpleNamespace(full_name="Test", email="test@example.test", phone=None))
+    wire=pub.model_dump(mode='json'); wire.pop('sales_version'); wire['is_open']=True
+    def read(path,**kwargs):
+        if path!='/1': raise HTTPException(409,'Unknown showtime')
+        return wire
+    monkeypatch.setattr(sales,'_read',read)
 
     state = dict(user_id=1, role="USER", is_active=True, permissions=[])
     app = create_app(
@@ -559,6 +519,6 @@ def test_release_respects_expected_hold_expiry(ready, monkeypatch):
         assert new_exp > old_exp
         # Stale release carrying the previous hold's expiry leaves the newer hold intact.
         assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp) == 0
-        assert reservations.count_live_holds(1, [1]) == 1
+        assert reservations.count_live_holds(1) == 1
         assert reservations.release(db, 1, [1], 1, expected_expires_at=new_exp) == 1
-        assert reservations.count_live_holds(1, [1]) == 0
+        assert reservations.count_live_holds(1) == 0

@@ -13,7 +13,7 @@ def booking_options(body:BookingOptions,db=Depends(get_session)):
     from ..options import discover
     return discover(db,body)
 
-@router.get('/internal/v1/migration/state',dependencies=[allow('booking','operator')])
+@router.get('/internal/v1/migration/state',dependencies=[allow('booking','payment','operator')])
 def migration(request:Request): return dict(writes_enabled=request.app.state.settings.writes_enabled)
 
 @router.get('/internal/v1/sales/{showtime_id}/state',dependencies=[allow('cinema')])
@@ -22,11 +22,6 @@ def state(showtime_id:int,seat_id:int|None=None,db=Depends(get_session)):
     result=sales.stats(db,showtime_id,seat_id=seat_id)
     db.commit()
     return result
-
-@router.get('/internal/v1/booking-read/report',dependencies=[allow('reporting','operator')])
-def report(start_date:date,end_date:date,film_id:int|None=None,theater_id:int|None=None,db=Depends(get_session)):
-    if end_date<start_date: raise HTTPException(422,'Sai khoảng ngày')
-    return facts.report(db,start_date,end_date,film_id,theater_id)
 
 class Verification(BaseModel): items:list[dict]=Field(max_length=100)
 

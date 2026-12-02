@@ -63,11 +63,8 @@
       "end_time",
       "status",
       "catalog_film_snapshot",
-      "sales_version",
-      "control_epoch",
       "sales_state",
-      "deleted_at",
-      "sales_acknowledged"
+      "deleted_at"
     ],
     "foreign_keys": [
       "room_id -> cinema_rooms.id"

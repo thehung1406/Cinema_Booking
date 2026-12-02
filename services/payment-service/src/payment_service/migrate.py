@@ -171,11 +171,11 @@ def main():
     args = parser.parse_args()
     cfg = Settings()
     with httpx.Client(timeout=5, trust_env=False, headers={"X-Service-Key": cfg.service_key}) as http:
-        src = http.get(cfg.booking_origin + "/internal/v1/payment-ownership")
+        src = http.get(cfg.booking_origin + "/internal/v1/migration/state")
         src.raise_for_status()
         dst = http.get("http://payment-service:8088/internal/v1/migration/state")
         dst.raise_for_status()
-        frozen = src.json()["owner"] == "maintenance" and not dst.json()["writes_enabled"]
+        frozen = not src.json()["writes_enabled"] and not dst.json()["writes_enabled"]
     result = transfer(
         create_engine(os.environ["PAYMENT_SOURCE_DATABASE_URL"]),
         create_engine(cfg.database_url),

@@ -20,8 +20,7 @@ from cinema_platform.payment_contracts import CheckoutFact
 from booking_service.config import Settings as BookingSettings,settings as booking_settings
 from booking_service.main import create_app as booking_app
 from booking_service import bookings,reservations,payment_saga
-from booking_service.models import Booking,Ticket,SeatStatus,Payment as LegacyPayment
-from booking_service.models.payment_saga import PaymentReceipt
+from booking_service.models import Booking,Ticket,SeatStatus
 from test_booking import request
 from payment_service.config import Settings,settings
 from payment_service.main import create_app
@@ -38,7 +37,6 @@ AUTH={'Authorization':'Bearer isolated-token'}
 @pytest.fixture
 def pair(ready,payment_store,monkeypatch):
     state=dict(user_id=1,role='USER',is_active=True,permissions=[])
-    with ready.begin() as conn: conn.execute(text("UPDATE payment_ownership SET owner='service'"))
     booking_hashes={'ai':hash_service_key(AI_KEY),'booking':hash_service_key(BOOKING_KEY),'payment':hash_service_key(PAYMENT_KEY),'reporting':hash_service_key(REPORTING_KEY)}
     payment_hashes={'payment':hash_service_key(PAYMENT_KEY),'reporting':hash_service_key(REPORTING_KEY)}
     ba=booking_app(BookingSettings(service_key=BOOKING_KEY,caller_key_hashes=booking_hashes,writes_enabled=True),engine=ready,auth_transport=httpx.MockTransport(lambda r:httpx.Response(200,json=state)))
@@ -52,6 +50,15 @@ def pair(ready,payment_store,monkeypatch):
         monkeypatch.setattr(clients,'booking_call',call)
         yield SimpleNamespace(book=ready,pay=payment_store,bc=bc,pc=pc,state=state,cfg=cfg)
 
+
+
+def test_payment_importer_can_read_booking_freeze_state(pair):
+    path='/internal/v1/migration/state'
+    assert pair.bc.get(path).status_code==401
+    assert pair.bc.get(path,headers={'X-Service-Key':AI_KEY}).status_code==403
+    response=pair.bc.get(path,headers={'X-Service-Key':PAYMENT_KEY})
+    assert response.status_code==200,response.text
+    assert response.json()=={'writes_enabled':True}
 
 def new_order(pair,ids=(1,2),key=None):
     with Session(pair.book) as db:
@@ -117,8 +124,8 @@ def test_signed_callback_orders_duplicates_and_lost_response(pair,first):
     with Session(pair.book) as db:
         assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2
         assert db.get(Booking,bid).booking_status=='CONFIRMED'
-        assert db.scalar(select(func.count()).select_from(LegacyPayment))==0
-        assert len(list(db.scalars(select(PaymentReceipt))))==1
+        assert not __import__('sqlalchemy').inspect(db.connection()).has_table('payments')
+        assert len(list(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type=='PaymentBookingResult.v1'))))==1
         assert len(list(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type=='BookingConfirmationEmailRequested.v1'))))==1
     with Session(pair.pay) as db:
         payment = db.scalar(select(Payment))
@@ -182,7 +189,7 @@ def test_auth_private_checkout_and_single_owner_fence(pair):
     pair.state['user_id']=2
     assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).status_code==403
     assert pair.pc.get('/admin/payment-reconciliation',headers=AUTH).status_code==403
-    assert pair.bc.post('/payment/vnpay-url',headers=AUTH,json={'bookingId':bid}).status_code==410
+    assert pair.bc.post('/payment/vnpay-url',headers=AUTH,json={'bookingId':bid}).status_code==404
     with pytest.raises(DBAPIError):
         with pair.book.begin() as conn: conn.execute(text("INSERT INTO payments(booking_id,provider,payment_method,merchant_ref,amount,currency,status,created_at,updated_at,checkout_version) VALUES (:id,'VNPAY','VNPAY','forbidden',150000,'VND','PENDING',now(),now(),1)"),{'id':bid})
 
@@ -202,7 +209,7 @@ def test_two_paid_attempts_never_duplicate_tickets_and_failure_is_not_booking_fa
         assert paid[0].reconciliation_reason=='DUPLICATE_PAYMENT' and paid[0].reconciliation_status=='OPEN'
     with Session(pair.book) as db:
         assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED'))))==2 and db.get(Booking,bid).booking_status=='CONFIRMED'
-        assert len(list(db.scalars(select(PaymentReceipt))))==2
+        assert len(list(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type=='PaymentBookingResult.v1'))))==2
 
 
 def test_late_paid_cannot_take_seats_from_new_hold(pair,monkeypatch):
@@ -217,7 +224,7 @@ def test_late_paid_cannot_take_seats_from_new_hold(pair,monkeypatch):
         assert db.get(Booking,bid).payment_status=='PAID' and db.get(Booking,bid).booking_status=='EXPIRED'
         assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
         assert list(db.scalars(select(SeatStatus)))==[]
-        assert reservations.showtime_holds(1,[1,2])=={1:(2,1,new_exp),2:(2,1,new_exp)}
+        assert all(owner==2 and expiry==new_exp for owner,_,expiry in reservations.showtime_holds(1,[1,2]).values())
     with Session(pair.pay) as db:
         payment = db.scalar(select(Payment))
         assert payment.fulfillment_outcome=='REJECTED' and payment.reconciliation_reason=='BOOKING_REJECTED' and payment.reconciliation_status=='OPEN'
@@ -230,9 +237,9 @@ def test_booking_transaction_rolls_back_tickets_inbox_and_outbox_then_recovers(p
     with pytest.raises(RuntimeError):
         with Session(pair.book) as db,db.begin(): payment_saga.receive(db,event)
     with Session(pair.book) as db:
-        assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED'])))) and not list(db.scalars(select(PaymentReceipt))) and not list(db.scalars(select(InboxRecord)))
+        assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED'])))) and not list(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type=='PaymentBookingResult.v1'))) and not list(db.scalars(select(InboxRecord)))
         assert db.get(Booking,bid).booking_status=='PENDING'
-        assert reservations.count_live_holds(1,[1,2])==2
+        assert reservations.count_live_holds(1)==2
     monkeypatch.setattr(payment_saga,'booking_confirmed',original); deliver(pair,event)
 
 
@@ -251,6 +258,10 @@ def test_reconciliation_repairs_missing_result_and_audits_retry(pair,monkeypatch
     bid=new_order(pair); capture(pair,bid)
     event=event_from(pair.pay,'PaymentCaptured.v1')
     with Session(pair.book) as db,db.begin(): payment_saga.receive(db,event)
+    response=pair.bc.get(f"/internal/v1/payment-results/{event.data['payment_id']}",headers={'X-Service-Key':PAYMENT_KEY})
+    assert response.status_code==200,response.text
+    from cinema_platform.payment_contracts import BookingResult
+    assert BookingResult.model_validate(response.json()).outcome=='CONFIRMED'
     assert reconcile.tick(pair.pay)==0
     assert pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()['fulfillment_status']=='ISSUED'
     # Poll again is stable and the later real broker ACK is harmless.

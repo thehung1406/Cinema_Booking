@@ -18,6 +18,7 @@ let expired = false;
 let failCreate = false;
 let booking;
 let loseResponse = false;
+const holdDeadline = new Date(Date.now() + 600000).toISOString();
 const attemptHeaders = [];
 const menu = [
   { id: 1, category: "POPCORN", name: "Bỏng ngọt lớn", description: "Bỏng ngọt cỡ lớn", price: "55000", components: [] },
@@ -36,7 +37,7 @@ await context.route("**/*", async route => {
   } else if (path === "/seats/showtime/11") body = [{
     seat_id: 3, seat_name: "A3", seat_type: "VIP", price: 120000,
     status: "HOLD", is_held_by_me: true,
-    hold_expired_at: new Date(Date.now() + (expired ? -10000 : 600000)).toISOString(),
+    hold_expired_at: expired ? new Date(Date.now() - 10000).toISOString() : holdDeadline,
   }];
   else if (path === "/bookings" && req.method() === "POST") {
     const payload = req.postDataJSON(); calls.push(payload); attemptHeaders.push(req.headers()["idempotency-key"]);

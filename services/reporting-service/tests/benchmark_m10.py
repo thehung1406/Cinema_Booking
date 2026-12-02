@@ -21,7 +21,7 @@ from reporting_service.models import Projection, SourceState
 from reporting_service.config import Settings, SOURCES
 from reporting_service.main import create_app
 from booking_service import reservations, bookings, sales
-from booking_service.schemas.sales import SalesSnapshot
+from cinema_platform.sales_contracts import SalesRead
 from booking_service.schemas.booking import BookingCreateRequest
 from payment_service.models import Payment
 from test_saga import signed, start
@@ -38,7 +38,7 @@ def summary(values):
 
 
 def test_local_report_contention_and_broker_confirmation_baseline(
-    pair, reporting_store
+    pair, reporting_store, monkeypatch
 ):
     result = {}
     gate = Barrier(16)
@@ -92,16 +92,19 @@ def test_local_report_contention_and_broker_confirmation_baseline(
         os.environ["PAYMENT_AMQP_PUBLIC_URL"], os.environ["PAYMENT_AMQP_PUBLIC_URL"]
     )
     bp = Publisher(os.environ["AMQP_PUBLIC_URL"], os.environ["AMQP_NOTIFICATION_URL"])
+    original_read=sales._read
+    configs={}
+    def read(path,**params):
+        return configs[path] if path in configs else original_read(path,**params)
+    monkeypatch.setattr(sales,'_read',read)
     times = []
     try:
         for show in range(2, 10):
-            cfg = SalesSnapshot.model_validate(
+            cfg = SalesRead.model_validate(
                 {**template, "showtime_id": show}
             )
+            configs[f'/{show}']=cfg.model_dump(mode='json')
             with Session(pair.book) as db:
-                sales.close(db, show, 1)
-                sales.install(db, cfg, cfg.digest(), 2)
-                sales.open_sales(db, show, 1, cfg.digest(), 3)
                 reservations.hold(db, show, [1, 2], 1)
                 bid = bookings.create(
                     db,
@@ -171,12 +174,11 @@ def test_local_report_contention_and_broker_confirmation_baseline(
 
     put("catalog", "film", 1, dict(id=1, title="Synthetic benchmark film"))
     put(
-        "booking",
+        "cinema",
         "config",
-        "10:1",
+        "10",
         dict(
             showtime_id=10,
-            sales_version=1,
             is_current=True,
             film_id=1,
             theater_id=1,
@@ -199,8 +201,7 @@ def test_local_report_contention_and_broker_confirmation_baseline(
             dict(
                 id=i,
                 showtime_id=10,
-                sales_version=1,
-                total_amount="150000.00",
+                    total_amount="150000.00",
                 booking_status="CONFIRMED",
                 payment_status="PAID",
                 accepted_payment_id=i,

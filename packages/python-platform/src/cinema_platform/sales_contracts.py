@@ -35,12 +35,6 @@ class SalesTheater(BaseModel):
     city: str
 
 
-def normalize_snapshot(payload):
-    if isinstance(payload, dict) and "catalog_binding_id" in payload:
-        return {k: v for k, v in payload.items() if k != "catalog_binding_id"}
-    return payload
-
-
 class _SalesFacts(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: int = Field(gt=0)

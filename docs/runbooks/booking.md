@@ -1,3 +1,5 @@
+> Vận hành hiện tại sau #118: [Booking bốn bảng](booking-four-tables.md). Phần dưới chỉ là lịch sử M8; không chạy lệnh chuyển nguồn cũ với schema hiện hành.
+
 > M9 đã thay phần payment tạm ở tài liệu M8 này bằng Payment Service riêng. Luồng hiện tại và các lệnh cutover/recovery: [runbook Payment](payment.md). Không bật lại legacy payment sau M9.
 
 > Tài liệu lưu bằng chứng cutover lịch sử. Ứng dụng monolith và các overlay đã xóa ở đợt [dọn source](../migration/backend-removal.md); lệnh lịch sử cần source tại [commit 7d31b45](https://github.com/thehung1406/Cinema_Booking/tree/7d31b452d6ae0b05b8fa946759c5945c9805733e). Vận hành hiện tại dùng root `compose.yml` và [runbook runtime](../runbooks/final-runtime.md).

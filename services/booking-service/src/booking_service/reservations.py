@@ -406,11 +406,12 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
     expires_ms = int(res[2])
     added_ids = [int(s) for s in res[3].split(",") if s]
 
-    # Re-check PG after Redis write in case a payment committed BOOKED or gate closed mid-flight.
+    # Read Cinema before taking the Booking lock: Cinema edits call Booking state.
     db.rollback()
     failure = None
     try:
         fresh_cfg = configuration(db, show_id, require_open=True)
+        lock_showtime(db,show_id)
         raced = fresh_cfg.digest() != config.digest() or bool(
             db.scalars(
                 select(SeatStatus.seat_id).where(
@@ -419,10 +420,17 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
                     SeatStatus.status == "BOOKED",
                 )
             ).first()
-        )
+        ) or verify_user_holds(show_id,user_id,ids,config.digest(),
+            expected_expires_at=expires_at,require_exact_set=False) is None
+    except RedisUnavailableError as exc:
+        failure = HTTPException(503,_UNAVAILABLE)
+        raced = True
     except HTTPException as exc:
         failure = exc
         raced = True
+    finally:
+        # A subsequent create may call Cinema on this same Session.
+        db.rollback()
     if raced:
         if added_ids:
             try:

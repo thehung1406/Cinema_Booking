@@ -1,6 +1,6 @@
 # Booking Service
 
-> **Ghi chú phiên bản:** Đã cập nhật theo thiết kế mục tiêu **#114**, **#115** & **#118** (4 thực thể chính: `Booking`, `Ticket` gộp `BookingDetail`, `BookingFoodItem`, `SeatStatus` chỉ còn `AVAILABLE|BOOKED` + `version`; giữ ghế tạm trên `booking-redis`; bỏ `reservations`, `booking_sales_gates`, và 6 bảng phụ/legacy; code đang được triển khai từ bản M10).
+> **Ghi chú phiên bản:** Đã cập nhật theo **#114**, **#115** & **#118** (4 thực thể chính: `Booking`, `Ticket` gộp `BookingDetail`, `BookingFoodItem`, `SeatStatus` chỉ còn `AVAILABLE|BOOKED` + `version`; giữ ghế tạm trên `booking-redis`; bỏ `reservations`, `booking_sales_gates`, và 6 bảng phụ/legacy).
 
 API `8087` sở hữu `bookings`, `tickets`, `booking_food_items`, `seat_status` trong PostgreSQL riêng cùng `booking-redis` cho giữ ghế tạm 10 phút (Lua script nguyên tử + TTL) và RabbitMQ outbox/consumer cho Payment saga.
 
@@ -15,3 +15,14 @@ Kiểm tra đầy đủ:
 python scripts/dev/prepare_messaging.py --test
 docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml run --build --rm service-tests
 ```
+
+## Lưu trữ bốn bảng (#118)
+
+Booking lưu film_id, theater_id/name, room_name, show_date/start_time, checkout_digest,
+idempotency_key/request_hash và accepted_payment_id trên đơn; vé giữ seat_name/type/price.
+Lịch sử, checkout cũ và xác nhận payment không gọi Cinema. Retry cùng key/nội dung
+trả response tạo đơn ban đầu dù đơn đã confirmed/expired. Payment ID chỉ được chấp
+nhận một lần; PaymentBookingResult.v1 có ID xác định được giữ vĩnh viễn trong outbox.
+Trigger cấm sửa facts và payload kết quả, xóa vé hoặc giải phóng BOOKED.
+
+[Kiến trúc](../../docs/adr/0012-booking-four-tables.md) · [Cutover/rollback](../../docs/runbooks/booking-four-tables.md)

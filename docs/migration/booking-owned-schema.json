@@ -8,7 +8,16 @@
       "customer_email",
       "customer_phone",
       "catalog_film_snapshot",
-      "sales_version",
+      "film_id",
+      "theater_id",
+      "theater_name",
+      "room_name",
+      "show_date",
+      "start_time",
+      "checkout_digest",
+      "idempotency_key",
+      "request_hash",
+      "accepted_payment_id",
       "showtime_id",
       "booking_date",
       "total_amount",
@@ -30,7 +39,6 @@
       "showtime_id",
       "status",
       "version",
-      "sales_version",
       "created_at",
       "updated_at"
     ],
@@ -53,60 +61,13 @@
     ]
   },
   {
-    "table": "booking_idempotency",
-    "columns": [
-      "user_id",
-      "key",
-      "request_hash",
-      "booking_id",
-      "response"
-    ],
-    "foreign_keys": [
-      "booking_id -> bookings.id"
-    ]
-  },
-  {
-    "table": "checkout_snapshots",
-    "columns": [
-      "booking_id",
-      "booking_version",
-      "amount",
-      "currency",
-      "deadline",
-      "digest",
-      "snapshot"
-    ],
-    "foreign_keys": [
-      "booking_id -> bookings.id"
-    ]
-  },
-  {
-    "table": "payments",
-    "columns": [
-      "id",
-      "booking_id",
-      "provider",
-      "payment_method",
-      "merchant_ref",
-      "transaction_ref",
-      "amount",
-      "currency",
-      "status",
-      "paid_at",
-      "created_at",
-      "updated_at",
-      "checkout_version"
-    ],
-    "foreign_keys": [
-      "booking_id -> bookings.id"
-    ]
-  },
-  {
     "table": "tickets",
     "columns": [
       "id",
       "booking_id",
       "seat_id",
+      "seat_name",
+      "seat_type",
       "price",
       "ticket_code",
       "status",
@@ -116,27 +77,5 @@
     "foreign_keys": [
       "booking_id -> bookings.id"
     ]
-  },
-  {
-    "table": "booking_sales_configurations",
-    "columns": [
-      "showtime_id",
-      "sales_version",
-      "digest",
-      "film_id",
-      "room_id",
-      "theater_id",
-      "show_date",
-      "start_time",
-      "end_time",
-      "status",
-      "snapshot",
-      "imported_at",
-      "is_current",
-      "is_open",
-      "epoch",
-      "action"
-    ],
-    "foreign_keys": []
   }
 ]

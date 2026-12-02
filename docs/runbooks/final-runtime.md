@@ -57,11 +57,9 @@ Nếu cần quay về relay cũ, dừng tiến trình đang claim và đối so�
 
 Nếu cần quay về Reporting consumer cũ, dừng publisher heartbeat và để consumer mới xử lý hết heartbeat còn chờ trước khi đổi binary.
 
-## Nâng cấp Cinema sang đồng bộ
+## Nâng cấp Booking bốn bảng và Cinema live reads
 
-1. Tạm dừng gửi thay đổi cấu hình Cinema mới. Dùng phiên bản đang chạy để hoàn tất các tác vụ Cinema còn mở. Dừng API Cinema và `cinema-worker` bằng cấu hình Compose cũ, rồi sao lưu `cinema-db` theo [quy trình backup/restore](backup-restore.md).
-2. Với cùng Compose project và volume, build và khởi động `booking-service`, `cinema-service`, gateway và web từ bản mới. `cinema-migrate` chạy `cinema_008`, chép xác nhận của phiên bản bán vé hiện tại vào `showtimes.sales_acknowledged` rồi xóa các bảng tác vụ và bản công bố cũ.
-3. Kiểm tra lịch chiếu và trạng thái bán trong quản trị. Nếu API trả `503` khi công bố cấu hình, kiểm tra thay đổi đã được lưu. Khi Booking phục hồi, chọn **Công bố lại** cho suất đang chờ xác nhận, kể cả suất báo **Đã hủy · Chờ công bố**. Khi `409` báo còn lượt giữ ghế hoặc đơn đang xử lý, chờ chúng kết thúc rồi thực hiện lại thao tác cần thiết. [Hợp đồng Cinema → Booking](../../contracts/internal/cinema-sales.v1.md)
+Triển khai đồng bộ `booking_010`, `cinema_009`, `reporting_084` theo [runbook cutover #118](booking-four-tables.md). Dừng ghi ngắn, drain hold/checkout/payment trước migration. Cinema cung cấp cấu hình hiện hành qua HTTP; Booking lưu lịch sử trực tiếp trên đơn/vé. UI chỉ còn Mở/Đóng. Sau khi drop bảng, recovery dùng bộ backup và phiên bản cũ đồng bộ.
 
 ## Cấu hình và quyền
 

@@ -115,3 +115,35 @@ def test_detail_waits_for_room_mutation_before_reading_price(cinema_store):
             pass
         writer.commit()
         assert str(reader.result(timeout=5).seats[0].price) == '90000.00'
+
+
+@pytest.mark.parametrize('change',['film','theater','date','evening','after','before'])
+def test_list_rechecks_filters_after_concurrent_schedule_edit(cinema_store,monkeypatch,change):
+    from cinema_service import service
+    from cinema_service.models import CinemaRoom,Theater
+    from datetime import time
+    seed(cinema_store)
+    with Session(cinema_store) as db:
+        show=db.get(Showtime,1);show.sales_state='OPEN'
+        day=show.show_date;db.commit()
+    original=service.read_sales
+    def moved(db,identifier):
+        with Session(cinema_store) as writer:
+            show=writer.get(Showtime,1)
+            if change=='film':
+                show.film_id=999;show.catalog_film_snapshot={**show.catalog_film_snapshot,'id':999}
+            elif change=='theater':
+                writer.add(Theater(id=2,name='Other',address='Test',city='Test'));writer.flush()
+                writer.get(CinemaRoom,1).theater_id=2
+            elif change=='date': show.show_date=day+timedelta(days=1)
+            else:
+                show.start_time=time(20) if change=='before' else time(16)
+                show.end_time=time(23)
+            writer.commit()
+        return original(db,identifier)
+    monkeypatch.setattr(service,'read_sales',moved)
+    with Session(cinema_store) as db:
+        page=service.list_sales(db,film_id=101,theater_id=1,show_date=day,
+            evening=change=='evening',start_after=time(17) if change=='after' else None,
+            start_before=time(19) if change=='before' else None)
+    assert page['items']==[]

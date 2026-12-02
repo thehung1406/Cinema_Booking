@@ -3,7 +3,7 @@ from sqlmodel import Session
 
 from booking_service import reservations
 from booking_service.models import Booking, SeatStatus, Ticket
-from booking_service.models.payment_saga import PaymentReceipt
+from booking_service.payment_saga import payment_result
 from cinema_platform.events import OutboxRecord
 from payment_service.models import Payment
 from test_saga import AUTH, deliver, new_order, pair, signed, start
@@ -22,7 +22,7 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
     with Session(pair.book) as db:
         new_exp = reservations.hold(db, 1, [1, 2], 2)[0]["hold_expired_at"]
 
-    assert pair.bc.get("/payment/vnpay-ipn", params=callback).status_code == 410
+    assert pair.bc.get("/payment/vnpay-ipn", params=callback).status_code == 404
     captured = pair.pc.get("/payment/vnpay-ipn", params=callback)
     assert captured.status_code == 200 and captured.json()["RspCode"] == "00", captured.text
     result = deliver(pair)
@@ -35,9 +35,9 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", "PAID")
         assert list(db.scalars(select(SeatStatus))) == []
         holds = reservations.showtime_holds(1, [1, 2])
-        assert holds == {1: (2, 1, new_exp), 2: (2, 1, new_exp)}
-        receipt = db.get(PaymentReceipt, payment_id)
-        assert receipt.outcome == "REJECTED" and receipt.result == result.data
+        assert set(holds)=={1,2} and all(owner==2 and expiry==new_exp for owner,_,expiry in holds.values())
+        receipt = payment_result(db,payment_id)
+        assert receipt['outcome'] == 'REJECTED' and receipt == result.data
         cancelled_tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
         assert len(cancelled_tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in cancelled_tickets)
         booking_events = select(OutboxRecord.event_type).where(

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -11,9 +12,10 @@ from cinema_platform.events import fingerprint
 from reporting_service.models import Projection
 
 
+@pytest.mark.parametrize("reporting_store",["reporting_003"],indirect=True)
 def test_report_fact_indexes_upgrade_from_reporting_003(reporting_store):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["reporting_083"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["reporting_084"]
 
     facts = Projection.__table__
     select_facts = select(facts).order_by(facts.c.kind, facts.c.key)
@@ -25,7 +27,9 @@ def test_report_fact_indexes_upgrade_from_reporting_003(reporting_store):
         "ix_report_facts_config_show_date",
         "ix_report_facts_config_film_show_date",
         "ix_report_facts_config_theater_show_date",
-        "ix_report_facts_booking_config_key",
+        "ix_report_facts_booking_show_date",
+        "ix_report_facts_booking_film_show_date",
+        "ix_report_facts_booking_theater_show_date",
     }
 
     stamp = datetime(2026, 11, 2, tzinfo=timezone.utc)
@@ -71,7 +75,6 @@ def test_report_fact_indexes_upgrade_from_reporting_003(reporting_store):
             )
         )
 
-    command.downgrade(config, "reporting_003")
     with reporting_store.begin() as conn:
         assert new_indexes.isdisjoint(conn.scalars(select_indexes).all())
         conn.execute(facts.insert(), rows)

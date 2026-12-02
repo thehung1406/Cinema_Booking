@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 from sqlmodel import Session
 
 from booking_service import bookings, catalog, clients, food, reservations
-from booking_service.models import Booking, Checkout, Idempotency
+from booking_service.models import Booking
 from booking_service.schemas.food import FoodSelection
 from cinema_platform.events import OutboxRecord
 from test_booking import ready, request
@@ -89,8 +89,8 @@ def test_checkout_dependencies_release_locks_and_outage_can_replay_concurrent_wi
 
     with Session(ready) as db:
         assert len(db.scalars(select(Booking)).all()) == 1
-        assert len(db.scalars(select(Checkout)).all()) == 1
-        assert len(db.scalars(select(Idempotency)).all()) == 1
+        assert len(db.scalars(select(Booking).where(Booking.checkout_digest.is_not(None))).all()) == 1
+        assert len(db.scalars(select(Booking).where(Booking.idempotency_key.is_not(None))).all()) == 1
         assert len(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type == "CheckoutCreated.v1")).all()) == 1
 
 
@@ -138,7 +138,7 @@ def test_checkout_rejects_reheld_seats_with_new_deadline(ready, dependencies, mo
         assert not checkout_db.in_transaction()
 
     with Session(ready) as db:
-        assert reservations.count_live_holds(1, [1, 2]) == 2
+        assert reservations.count_live_holds(1) == 2
         assert not db.scalars(select(Booking)).all()
         assert not db.scalars(select(OutboxRecord)).all()
 
@@ -158,9 +158,9 @@ def test_checkout_surfaces_outage_without_committing_anything(ready, dependencie
             bookings.create(db, order(), 1, "checkout")
         assert (error.value.status_code, error.value.detail) == (503, "Simulated dependency outage")
         assert not db.in_transaction()
-        assert reservations.count_live_holds(1, [1, 2]) == 2
+        assert reservations.count_live_holds(1) == 2
         assert not db.scalars(select(Booking)).all()
-        assert not db.scalars(select(Idempotency)).all()
+        assert not db.scalars(select(Booking)).all()
         assert not db.scalars(select(OutboxRecord)).all()
 
 
@@ -195,6 +195,6 @@ def test_checkout_revalidates_deadlines_after_dependencies(ready, dependencies, 
         assert error.value.detail == detail
         assert not db.in_transaction()
         assert not db.scalars(select(Booking)).all()
-        assert not db.scalars(select(Checkout)).all()
-        assert not db.scalars(select(Idempotency)).all()
+        assert not db.scalars(select(Booking)).all()
+        assert not db.scalars(select(Booking)).all()
         assert not db.scalars(select(OutboxRecord)).all()

@@ -47,15 +47,17 @@ def test_create_replay_confirm_and_read_without_cinema(live, monkeypatch):
     from booking_service.payment_saga import receive
     engine, config = live
     response, body = create(engine)
+    config['seats'][0].update(price='90000.00',seat_name='Z9')
+    config['theater']['name']='Changed cinema'
+    def unavailable(*args, **kwargs):
+        pytest.fail('Stored checkout, history or payment called Cinema')
+    monkeypatch.setattr(sales, '_read', unavailable)
     with Session(engine) as db:
         order = db.get(Booking, response['bookingId'])
         fact = require_checkout(db,order)
         event = capture(order.id, fact)
         receive(db,event)
         db.commit()
-    def unavailable(*args, **kwargs):
-        pytest.fail('Historical reads or payment replay called Cinema')
-    monkeypatch.setattr(sales, '_read', unavailable)
     with Session(engine) as db:
         assert bookings.create(db,body,1,'first') == response
         receive(db,event.model_copy(update={'event_id': uuid4()}))
@@ -64,15 +66,42 @@ def test_create_replay_confirm_and_read_without_cinema(live, monkeypatch):
         assert order.accepted_payment_id == 11
         assert order.booking_status == 'CONFIRMED'
         assert booking_detail(db,order)['seats'][0]['seat_name'] == 'A1'
+        assert booking_detail(db,order)['seats'][0]['price'] == 75000
+        assert booking_detail(db,order)['theaterName'] == 'Original cinema'
         assert len(list(db.scalars(select(Ticket).where(Ticket.status=='ISSUED')))) == 1
         assert require_checkout(db,order).digest == fact.digest
 
 
+def test_expired_creation_replays_original_response_without_cinema(live,monkeypatch):
+    engine,_=live
+    response,body=create(engine)
+    with Session(engine) as db:
+        deadline=db.get(Booking,response['bookingId']).expires_at
+        monkeypatch.setattr(reservations,'now',lambda:deadline+timedelta(seconds=1))
+        reservations.expire_show(db,1)
+        db.commit()
+        assert db.get(Booking,response['bookingId']).booking_status=='EXPIRED'
+    monkeypatch.setattr(sales,'_read',lambda *a,**k:pytest.fail('Replay called Cinema'))
+    with Session(engine) as db:
+        assert bookings.create(db,body,1,'first')==response
+
+
 def test_head_has_exactly_four_business_tables(live):
+    from sqlalchemy import text
     tables=set(inspect(live[0]).get_table_names())
     infrastructure={'alembic_version','outbox_events','inbox_events','message_replay_audits',
         'report_dirty','report_source_facts','report_source_state','report_snapshots','report_snapshot_rows'}
     assert tables-infrastructure == {'bookings','tickets','booking_food_items','seat_status'}
+    with live[0].connect() as conn:
+        definitions=conn.execute(text('''
+            SELECT pg_get_functiondef(p.oid) FROM pg_trigger t
+            JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+            JOIN pg_proc p ON p.oid=t.tgfoid WHERE NOT t.tgisinternal AND n.nspname=current_schema()
+            UNION ALL SELECT definition FROM pg_views WHERE schemaname=current_schema()
+        ''')).scalars().all()
+    removed=('payments','checkout_snapshots','booking_payment_receipts','booking_idempotency',
+             'booking_sales_configurations','payment_ownership')
+    assert not any(name in definition for definition in definitions for name in removed)
 
 
 @pytest.mark.parametrize('sql', [
@@ -149,3 +178,63 @@ def test_hold_revalidation_releases_only_new_seats(live,monkeypatch,change):
     assert error.value.status_code==(503 if change=='outage' else 409)
     holds=reservations.showtime_holds(1,[1,2])
     assert list(holds)==[1] and holds[1][0]==1
+
+
+@pytest.mark.parametrize('outcome',['commit','rollback','hold_expired'])
+def test_post_lua_validation_waits_for_capture_and_rechecks_hold(live,monkeypatch,outcome):
+    from concurrent.futures import ThreadPoolExecutor,TimeoutError
+    from threading import Event
+    import time as wall
+    from fastapi import HTTPException
+    from booking_service import payment_saga
+    from booking_service.config import settings
+    engine,_=live
+    monkeypatch.setattr(settings,'hold_seconds',3)
+    response,_=create(engine)
+    with Session(engine) as db:
+        fact=require_checkout(db,db.get(Booking,response['bookingId']))
+    verified,resume,post_read=Event(),Event(),Event()
+    original=payment_saga.book_seats_optimistic
+    def paused(db,*args):
+        verified.set()
+        assert resume.wait(10)
+        if outcome!='commit': raise RuntimeError('rollback capture')
+        return original(db,*args)
+    monkeypatch.setattr(payment_saga,'book_seats_optimistic',paused)
+    def confirm():
+        with Session(engine) as db,db.begin():
+            payment_saga.receive(db,capture(response['bookingId'],fact))
+    original_read=sales._read
+    reads=0
+    def read(*args,**kwargs):
+        nonlocal reads
+        result=original_read(*args,**kwargs)
+        reads+=1
+        if reads==2: post_read.set()
+        return result
+    def hold():
+        with Session(engine) as db:
+            result=reservations.hold(db,1,[1],2)
+            assert not db.in_transaction(), 'Hold retained the write lock before the next Cinema call'
+            return result
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        capture_future=pool.submit(confirm)
+        assert verified.wait(5)
+        wall.sleep(max(0,(fact.deadline-datetime.now(timezone.utc)).total_seconds())+0.02)
+        monkeypatch.setattr(settings,'hold_seconds',1 if outcome=='hold_expired' else 600)
+        monkeypatch.setattr(sales,'_read',read)
+        pending=pool.submit(hold)
+        try:
+            assert post_read.wait(5)
+            with pytest.raises(TimeoutError): pending.result(timeout=0.2)
+            if outcome=='hold_expired': wall.sleep(1.05)
+        finally:
+            resume.set()
+        if outcome=='commit': capture_future.result(timeout=5)
+        else:
+            with pytest.raises(RuntimeError,match='rollback capture'): capture_future.result(timeout=5)
+        if outcome=='rollback': assert pending.result(timeout=5)[0]['status']=='HOLD'
+        else:
+            with pytest.raises(HTTPException) as exc: pending.result(timeout=5)
+            assert exc.value.status_code==409
+            assert reservations.count_live_holds(1)==0

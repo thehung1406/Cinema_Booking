@@ -1,32 +1,9 @@
 from datetime import date, time
 from decimal import Decimal
 from sqlalchemy import select
-from .models import Booking,Ticket,SeatStatus
+from .models import Booking
 from .sales import future_configs
 from .reservations import availability
-
-
-def report(db,start_date,end_date,film_id=None,theater_id=None):
-    configs=[c for c in future_configs(film_id=film_id,theater_id=theater_id) if start_date<=c.show_date<=end_date]
-    criteria=[Booking.show_date>=start_date,Booking.show_date<=end_date,Booking.payment_status=='PAID',
-              Booking.booking_status=='CONFIRMED',Booking.accepted_payment_id.is_not(None)]
-    if film_id: criteria.append(Booking.film_id==film_id)
-    if theater_id: criteria.append(Booking.theater_id==theater_id)
-    orders=list(db.scalars(select(Booking).where(*criteria)))
-    by_booking={b.id:b for b in orders}
-    tickets=list(db.scalars(select(Ticket).where(Ticket.booking_id.in_(by_booking),Ticket.status.in_(['ISSUED','USED']))))
-    slots={(c.showtime_id,s.id) for c in configs for s in c.seats if s.status=='ACTIVE'}
-    booked=set(db.execute(select(SeatStatus.showtime_id,SeatStatus.seat_id).where(SeatStatus.status=='BOOKED')).all())
-    occupied={(by_booking[t.booking_id].showtime_id,t.seat_id) for t in tickets}&slots&booked
-    sales={}
-    for b in orders:
-        item=sales.setdefault(b.film_id,dict(film_id=b.film_id,revenue=Decimal('0'),bookings=0,tickets=0))
-        item['revenue']+=b.total_amount; item['bookings']+=1
-    for t in tickets: sales[by_booking[t.booking_id].film_id]['tickets']+=1
-    return dict(revenue=sum((b.total_amount for b in orders),Decimal('0')),booking_count=len(orders),
-        ticket_count=len(tickets),seat_slots=len(slots),occupied_seats=len(occupied),
-        occupancy=round(100*len(occupied)/len(slots),2) if slots else 0,
-        by_film=[sales[i] for i in sorted(sales)],screened_film_ids=sorted({c.film_id for c in configs}))
 
 
 def verified(db,items):

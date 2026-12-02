@@ -9,8 +9,7 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 import pytest
-from booking_service.models.payment_saga import PaymentReceipt
-from booking_service.schemas.sales import SalesSnapshot
+from booking_service.legacy_sales import SalesSnapshot
 from payment_service.models import Payment
 from payment_service.migrate import transfer
 
@@ -72,9 +71,9 @@ def test_real_legacy_boundary_upgrade_and_payment_copy_preserve_all_original_fac
         conn.execute(text("SELECT setval(pg_get_serial_sequence('tickets','id'), 2, true)"))
         conn.execute(text("SELECT setval(pg_get_serial_sequence('payments','id'), 1, true)"))
 
-    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "head")
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "booking_009")
     with Session(booking_store) as db:
-        assert db.get(PaymentReceipt, 1).outcome == "CONFIRMED"
+        assert db.execute(text("SELECT outcome FROM booking_payment_receipts WHERE payment_id=1")).scalar_one() == "CONFIRMED"
     with pytest.raises(ValueError):
         transfer(booking_store, payment_store, apply=True, frozen=False)
     with pytest.raises(ValueError):
@@ -317,7 +316,7 @@ def test_transfer_preserves_mixed_status_and_outcome_rows(booking_store, payment
         for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status", "payments"):
             conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
 
-    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "head")
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "booking_009")
     with booking_store.begin() as conn:
         conn.execute(text("UPDATE payment_ownership SET owner='maintenance'"))
         conn.execute(text("ALTER TABLE booking_payment_receipts DISABLE TRIGGER USER"))

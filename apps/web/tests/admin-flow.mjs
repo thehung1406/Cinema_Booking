@@ -11,6 +11,7 @@ const baseURL = process.env.UI_BASE_URL || "http://127.0.0.1:5173";
 const screenshotDir = process.env.UI_SCREENSHOT_DIR;
 if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+page.setDefaultTimeout(15000);
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 const user = { id: 1, username: "admin-test", full_name: "Quản trị viên kiểm thử", role: "ADMIN", access_token: "isolated-test-token" };
@@ -30,9 +31,8 @@ let role = "ADMIN";
 let rejectSchedule = true;
 const writes = [];
 let activeHold = true;
-let closeHasActiveHold = true;
-let bookingAvailable = false;
-let publicationAvailable = true;
+let salesAvailable = false;
+let stateAvailable = true;
 let reportStale = true;
 let reportTitle = "Phim #1";
 let catalogAvailable = true;
@@ -118,20 +118,9 @@ await page.route("**/*", async (route) => {
     const index = shows.findIndex((item) => item.id === Number(salesMatch[1]));
     const show = shows[index];
     const action = salesMatch[2];
-    if (action === "publish") {
-      if (!publicationAvailable) return respond({ detail: "Booking chưa xác nhận cấu hình" }, 503);
-      if (show.sales_version === 0) Object.assign(show, { sales_version: 1, sales_state: "OPEN" });
-      show.sales_acknowledged = true;
-      if (show.deletion_pending) shows.splice(index, 1);
-      return respond(show);
-    }
-    const opening = action === "open";
-    if (opening && !bookingAvailable) {
-      show.sales_state = "CLOSING";
-      return respond({ detail: "Dịch vụ đặt vé chưa khả dụng" }, 503);
-    }
+    const opening = action !== "close";
+    if (opening && !salesAvailable) return respond({ detail: "Cinema chưa khả dụng" }, 503);
     show.sales_state = opening ? "OPEN" : "CLOSED";
-    if (!opening && closeHasActiveHold) return respond({ detail: "Còn hold hoặc đơn đang xử lý" }, 409);
     return respond(show);
   }
   const match = path.match(/^\/admin\/(films|rooms|prices|employees|documents|showtimes)(?:\/(\d+))?$/);
@@ -160,10 +149,8 @@ await page.route("**/*", async (route) => {
     }
     if (method === "DELETE") {
       const index = items.findIndex((item) => item.id === Number(match[2]));
-      if (match[1] === "showtimes" && !publicationAvailable) {
-        const show = items[index];
-        Object.assign(show, { deletion_pending: true, status: "CANCELLED", sales_state: "CLOSED", sales_acknowledged: false, sales_version: show.sales_version + 1 });
-        return respond({ detail: "Booking chưa xác nhận cấu hình" }, 503);
+      if (match[1] === "showtimes" && !stateAvailable) {
+        return respond({ detail: "Dịch vụ đặt vé chưa khả dụng" }, 503);
       }
       items.splice(index, 1);
       return respond({ message: "Đã xóa" });
@@ -171,7 +158,7 @@ await page.route("**/*", async (route) => {
     const item = { ...body, id: Number(match[2]) || items.length + 1 };
     if (match[1] === "employees") { item.is_active = true; item.role = roles.find((r) => r.id === body.role_id)?.code; }
     if (match[1] === "documents") Object.assign(item, { approved: false, updated_at: new Date().toISOString(), chunks: [{ id: 1, content: body.content, embedding_version: "test" }] });
-    if (match[1] === "showtimes") Object.assign(item, { status: "ACTIVE", sales_state: "OPEN", sales_acknowledged: true, sales_version: 1 });
+    if (match[1] === "showtimes") Object.assign(item, { status: "ACTIVE", sales_state: "OPEN" });
     if (match[2]) items.splice(items.findIndex((old) => old.id === item.id), 1, item); else items.push(item);
     return respond(item, method === "POST" ? 201 : 200);
   }
@@ -299,60 +286,51 @@ try {
   await showRow.getByRole("cell", { name: /Đang mở/ }).waitFor();
   await closeSales.click();
   await showRow.getByRole("cell", { name: /Đang đóng/ }).waitFor();
-  await page.getByRole("alert").filter({ hasText: "Còn hold hoặc đơn đang xử lý" }).waitFor();
-  closeHasActiveHold = false;
   const openRefresh = page.waitForResponse((response) => response.request().method() === "GET" &&
     new URL(response.url()).pathname.endsWith("/admin/showtimes") && response.ok());
   await openSales.click();
   await openRefresh;
   await showRow.getByRole("cell", { name: /Đang đóng/ }).waitFor();
-  const openError = page.getByRole("alert").filter({ hasText: "Dịch vụ đặt vé chưa khả dụng" });
+  const openError = page.getByRole("alert").filter({ hasText: "Cinema chưa khả dụng" });
   await openError.waitFor();
-  bookingAvailable = true;
+  salesAvailable = true;
   await openSales.click();
   await showRow.getByRole("cell", { name: /Đang mở/ }).waitFor();
   await openError.waitFor({ state: "hidden" });
   await closeSales.click();
   await showRow.getByRole("cell", { name: /Đang đóng/ }).waitFor();
 
-  publicationAvailable = false;
+  stateAvailable = false;
   await showRow.getByRole("button", { name: "Xóa", exact: true }).click();
   const deleteShow = page.getByRole("dialog", { name: "Xác nhận xóa" });
   await deleteShow.getByRole("button", { name: "Xác nhận", exact: true }).click();
-  await deleteShow.getByRole("alert").filter({ hasText: "Booking chưa xác nhận cấu hình" }).waitFor();
+  await deleteShow.getByRole("alert").filter({ hasText: "Dịch vụ đặt vé chưa khả dụng" }).waitFor();
   await deleteShow.getByRole("button", { name: "Hủy", exact: true }).click();
-  await showRow.getByText("Đã hủy · Chờ công bố", { exact: true }).waitFor();
-  const publishDeletion = showRow.getByRole("button", { name: "Công bố lại", exact: true });
-  assert.equal(await showRow.getByRole("button").count(), 1);
-  await publishDeletion.click();
-  await page.getByRole("alert").filter({ hasText: "Booking chưa xác nhận cấu hình" }).waitFor();
-  publicationAvailable = true;
-  await publishDeletion.click();
+  await showRow.getByRole("cell", { name: /Đang đóng/ }).waitFor();
+  assert.equal(await showRow.getByRole("button", { name: /Công bố/ }).count(), 0);
+  stateAvailable = true;
+  await showRow.getByRole("button", { name: "Xóa", exact: true }).click();
+  await deleteShow.getByRole("button", { name: "Xác nhận", exact: true }).click();
   await page.getByRole("cell", { name: "Chưa có dữ liệu phù hợp.", exact: true }).waitFor();
   assert.equal(await showRow.count(), 0);
 
   shows.push(
     { id: 2, room_id: 1, film_id: 1, format_id: 1, show_date: "2025-01-01", start_time: "12:00", end_time: "14:00",
-      status: "COMPLETED", sales_state: "CLOSED", sales_version: 2, sales_acknowledged: false },
+      status: "COMPLETED", sales_state: "CLOSED" },
     { id: 3, room_id: 1, film_id: 1, format_id: 1, show_date: "2099-01-01", start_time: "16:00", end_time: "18:00",
-      status: "ACTIVE", sales_state: "CLOSED", sales_version: 0, sales_acknowledged: false },
+      status: "ACTIVE", sales_state: "CLOSED" },
   );
   await page.reload();
   const pastShow = page.getByRole("row").filter({ hasText: "12:00 – 14:00" });
-  const publishPast = pastShow.getByRole("button", { name: "Công bố lại", exact: true });
-  await publishPast.waitFor();
-  assert.equal(await pastShow.getByRole("button", { name: "Mở nhận hold", exact: true }).count(), 0);
-  await publishPast.click();
-  await publishPast.waitFor({ state: "hidden" });
   await pastShow.getByRole("cell", { name: /Đang đóng/ }).waitFor();
-  assert.equal(await publishPast.count(), 0);
+  assert.equal(await pastShow.getByRole("button", { name: "Mở nhận hold", exact: true }).count(), 0);
+  assert.equal(await pastShow.getByRole("button", { name: /Công bố/ }).count(), 0);
 
   const newShow = page.getByRole("row").filter({ hasText: "16:00 – 18:00" });
-  await newShow.getByText("Chưa công bố", { exact: true }).waitFor();
-  assert.equal(await newShow.getByRole("button", { name: "Mở nhận hold", exact: true }).count(), 0);
-  await newShow.getByRole("button", { name: "Công bố", exact: true }).click();
+  await newShow.getByRole("cell", { name: /Đang đóng/ }).waitFor();
+  await newShow.getByRole("button", { name: "Mở nhận hold", exact: true }).click();
   await newShow.getByRole("cell", { name: /Đang mở/ }).waitFor();
-  await newShow.getByText("Phiên bản 1", { exact: true }).waitFor();
+  assert.equal(await newShow.getByText(/Phiên bản|Chưa công bố/).count(), 0);
 
   await page.getByRole("link", { name: "Giá vé", exact: true }).click();
   await page.getByRole("button", { name: "Sửa", exact: true }).click();
@@ -511,7 +489,7 @@ try {
   await page.goto(`${baseURL}/admin`);
   await page.getByRole("heading", { name: "Không thể truy cập", exact: true }).waitFor();
   assert.deepEqual(errors, []);
-  console.log("Admin browser workflows passed: films, room types, rooms, seats, schedule conflicts, sales and publication recovery, prices, employees, roles, knowledge approval, report CSV, mobile layout and access guards.");
+  console.log("Admin browser workflows passed: films, room types, rooms, seats, schedule conflicts, sales open/close and failed-delete rollback, prices, employees, roles, knowledge approval, report CSV, mobile layout and access guards.");
 } catch (error) {
   if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, "admin-failure.png"), fullPage: true });
   throw error;

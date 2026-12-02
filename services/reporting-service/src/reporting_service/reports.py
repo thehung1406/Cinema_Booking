@@ -8,8 +8,7 @@ from sqlalchemy import select, text
 from .config import SOURCES
 from .models import SourceState, now
 
-# Current sales configs carry is_current='true'. Historical bookings join their own config
-# instead, so a config update does not move past sales between reports.
+# Cinema config supplies current capacity; stored Booking fields scope historical revenue.
 _CURRENT_CONFIGS = """
 WITH current_configs AS (
     SELECT fact->'payload' AS payload

@@ -2,6 +2,7 @@
 from uuid import NAMESPACE_URL, uuid5
 from hashlib import sha256
 import json
+import re
 
 from alembic import op
 import sqlalchemy as sa
@@ -11,6 +12,20 @@ down_revision = 'booking_009'
 branch_labels = None
 depends_on = None
 
+
+
+def validate_receipt_result(receipt):
+    # Frozen v1 shape; only reservation_id from pre-#115 history is tolerated.
+    result=receipt['result']
+    fields={'payment_id','booking_id','booking_version','checkout_digest','outcome','reason'}
+    if (not isinstance(result,dict) or not fields<=set(result) or set(result)-fields-{'reservation_id'}
+        or any(type(result[k]) is not int or result[k]<=0 for k in ('payment_id','booking_id','booking_version'))
+        or not isinstance(result['checkout_digest'],str) or not re.fullmatch('[a-f0-9]{64}',result['checkout_digest'])
+        or not isinstance(result['outcome'],str) or result['outcome'] not in {'CONFIRMED','REJECTED'}
+        or not isinstance(result['reason'],str) or len(result['reason'])>100
+        or any(result[k]!=receipt[k] for k in ('payment_id','booking_id','booking_version','outcome','reason'))):
+        raise ValueError('Historical payment result conflicts with receipt')
+    return result
 
 def upgrade():
     conn = op.get_bind()
@@ -67,9 +82,11 @@ def upgrade():
             raise ValueError('Missing historical ticket seat')
     for receipt in receipts:
         fact = facts.get(receipt['booking_id'])
-        result = receipt['result']
+        result = validate_receipt_result(receipt)
         if fact is None or result.get('payment_id') != receipt['payment_id'] or result.get('booking_id') != receipt['booking_id']:
             raise ValueError('Invalid historical payment result')
+        if receipt['outcome']=='CONFIRMED' and (fact['order']['booking_status']!='CONFIRMED' or fact['order']['payment_status']!='PAID'):
+            raise ValueError('Accepted payment requires a paid confirmed booking')
         if receipt['outcome'] == 'CONFIRMED' and (receipt['amount'] != fact['order']['total_amount'] or receipt['booking_version'] != fact['order']['booking_version'] or result.get('checkout_digest') != fact['checkout']['digest']):
             raise ValueError('Accepted payment does not match immutable checkout')
     for name, kind in (
@@ -87,11 +104,11 @@ def upgrade():
         config, checkout, key = fact['config'], fact['checkout'], fact['key']
         conn.execute(sa.text('''UPDATE bookings SET film_id=:film_id,theater_id=:theater_id,
             theater_name=:theater_name,room_name=:room_name,show_date=:show_date,start_time=:start_time,
-            checkout_digest=:digest,idempotency_key=:key,request_hash=:hash,accepted_payment_id=:payment
+            checkout_digest=:digest,idempotency_key=:key,request_hash=:hash,accepted_payment_id=:payment,expires_at=:deadline
             WHERE id=:id'''), dict(id=identifier, film_id=config['film_id'], theater_id=config['theater_id'],
             theater_name=config['snapshot']['theater']['name'], room_name=config['snapshot']['room']['name'],
             show_date=config['show_date'], start_time=config['start_time'], digest=checkout['digest'],
-            key=key['key'] if key else None, hash=key['request_hash'] if key else None, payment=accepted.get(identifier)))
+            key=key['key'] if key else None, hash=key['request_hash'] if key else None, payment=accepted.get(identifier),deadline=checkout['deadline']))
     conn.execute(sa.text("UPDATE bookings b SET catalog_film_snapshot=c.snapshot->'film' FROM booking_sales_configurations c WHERE c.showtime_id=b.showtime_id AND c.sales_version=b.sales_version AND COALESCE(b.catalog_film_snapshot->>'title','')=''"))
     for ticket in tickets:
         seat = next(s for s in facts[ticket['booking_id']]['config']['snapshot']['seats'] if s['id'] == ticket['seat_id'])
@@ -100,9 +117,18 @@ def upgrade():
     from cinema_platform.events import EventEnvelope, OutboxRecord
     for receipt in receipts:
         event_id = str(uuid5(NAMESPACE_URL, f"payment:{receipt['payment_id']}:PaymentBookingResult.v1"))
-        existing = conn.execute(sa.text('SELECT payload FROM outbox_events WHERE event_id=:id'), dict(id=event_id)).scalar_one_or_none()
+        existing = conn.execute(sa.text('SELECT * FROM outbox_events WHERE event_id=:id'), dict(id=event_id)).mappings().one_or_none()
         if existing is not None:
-            if existing['data'] != receipt['result']:
+            envelope=EventEnvelope.model_validate(existing['payload'])
+            identity=('PaymentBookingResult.v1',f"payment:{receipt['payment_id']}",1)
+            if ((existing['event_type'],existing['aggregate_id'],existing['aggregate_version'])!=identity
+                or (envelope.event_type,envelope.aggregate_id,envelope.aggregate_version)!=identity
+                or str(envelope.event_id)!=event_id or envelope.producer!='booking'
+                or envelope.correlation_id!=f"booking:{receipt['booking_id']}" or existing['destination']!='public'):
+                raise ValueError('Existing payment outbox has conflicting identity')
+            prior = {k:v for k,v in envelope.data.items() if k!='reservation_id'}
+            expected = {k:v for k,v in receipt['result'].items() if k!='reservation_id'}
+            if prior != expected:
                 raise ValueError('Existing outbox conflicts with historical receipt')
             continue
         event = EventEnvelope(event_id=event_id, occurred_at=receipt['created_at'],
@@ -115,6 +141,7 @@ def upgrade():
             attempts=0, available_at=receipt['created_at'], published_at=receipt['created_at'], created_at=receipt['created_at']))
     for name in ('film_id', 'theater_id', 'theater_name', 'room_name', 'show_date', 'start_time', 'checkout_digest'):
         op.alter_column('bookings', name, nullable=False)
+    op.alter_column('bookings','expires_at',nullable=False)
     op.alter_column('tickets', 'seat_name', nullable=False)
     op.alter_column('tickets', 'seat_type', nullable=False)
     op.create_check_constraint('ck_booking_checkout_digest','bookings',"checkout_digest ~ '^[a-f0-9]{64}$'")
@@ -147,7 +174,7 @@ def upgrade():
     BEGIN
       PERFORM pg_advisory_xact_lock(7810,NEW.showtime_id);
       IF TG_OP='INSERT' THEN
-        IF NEW.booking_status<>'PENDING' OR NEW.expires_at<=clock_timestamp() THEN
+        IF NEW.booking_status<>'PENDING' OR NEW.expires_at IS NULL OR NEW.expires_at<=clock_timestamp() THEN
           RAISE EXCEPTION 'Booking requires pending status and future deadline' USING ERRCODE='23514';
         END IF;
       ELSIF (NEW.user_id,NEW.showtime_id,NEW.booking_date,NEW.total_amount,NEW.currency,NEW.booking_version,
@@ -230,7 +257,7 @@ CREATE OR REPLACE FUNCTION cinema_validate_ticket() RETURNS trigger LANGUAGE plp
           PERFORM pg_advisory_xact_lock(7810, s_id);
           IF NOT EXISTS (
             SELECT 1 FROM seat_status
-            WHERE showtime_id = s_id AND seat_id = NEW.seat_id AND status = 'BOOKED' 
+            WHERE showtime_id = s_id AND seat_id = NEW.seat_id AND status = 'BOOKED'
           ) THEN
             RAISE EXCEPTION 'Ticket requires the booked sales version' USING ERRCODE = '23514';
           END IF;

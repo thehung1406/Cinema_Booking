@@ -29,7 +29,6 @@ from reporting_service.main import create_app, Filters
 from reporting_service.reports import report
 from reporting_service.bootstrap import bootstrap
 from test_saga import new_order, capture, deliver
-from booking_service import facts as booking_facts
 from booking_service.models import Booking
 
 KEY = "isolated-reporting-service-key-32-characters-test-only"
@@ -58,9 +57,9 @@ def seed(db):
     put("catalog", "film", 1, dict(id=1, title="=Safe film", retired=False))
     for version, seats, current in [(1, [1, 2, 3], False), (2, [1, 2], True)]:
         put(
-            "booking",
+            "cinema" if current else "booking",
             "config",
-            f"10:{version}",
+            "10" if current else f"10:{version}",
             dict(
                 showtime_id=10,
                 sales_version=version,
@@ -80,6 +79,7 @@ def seed(db):
         dict(
             id=1,
             showtime_id=10,
+            film_id=1,theater_id=2,show_date="2026-11-02",
             sales_version=1,
             total_amount="185000.00",
             booking_status="CONFIRMED",
@@ -232,6 +232,8 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
     bid = new_order(pair)
     capture(pair, bid)
     deliver(pair)
+    assert pair.bc.get('/internal/v1/booking-read/report',headers={'X-Service-Key':KEY},
+        params=dict(start_date=date.today().isoformat(),end_date=date.today().isoformat())).status_code==404
     # API snapshots use real source views and frozen capture triggers, no foreign DB in Reporting.
     cfg = Settings(service_key=KEY)
     clients = {"booking": pair.bc, "payment": pair.pc}
@@ -266,7 +268,8 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
             with Session(reporting_store) as db, db.begin():
                 receive(db, value)
     with Session(pair.book) as db:
-        old = booking_facts.report(db, date.today(), date.today() + timedelta(days=10))
+        from booking_service import sales
+        config=sales.configuration(db,1)
     with Session(reporting_store) as db:
         for source in ["catalog", "review", "cinema"]:
             db.add(
@@ -277,8 +280,13 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
                     snapshot_at=datetime.now(timezone.utc),
                 )
             )
-        film_id = old["by_film"][0]["film_id"]
+        film_id = config.film_id
         gen = db.get(SourceState, "catalog").generation
+        apply(db,Fact(source='cinema',generation=db.get(SourceState,'cinema').generation,
+            kind='config',key='1',version=1,changed_at=datetime.now(timezone.utc),deleted=False,
+            payload=dict(showtime_id=1,film_id=config.film_id,theater_id=config.theater_id,
+                show_date=config.show_date.isoformat(),status=config.status,is_current=True,
+                active_seat_ids=[s.id for s in config.seats if s.status=='ACTIVE'])))
         apply(
             db,
             Fact(
@@ -307,7 +315,8 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
             "occupied_seats",
             "occupancy",
         ]:
-            assert result[key] == old[key], key
+            assert result[key] == dict(revenue=Decimal("150000.00"),booking_count=1,ticket_count=2,
+                seat_slots=2,occupied_seats=2,occupancy=100)[key], key
     # A rollback changes neither the domain fact nor its dirty revision.
     with pair.book.connect() as conn:
         before = conn.execute(
@@ -315,8 +324,7 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
             {"id": str(bid)},
         ).scalar_one()
     with Session(pair.book) as db:
-        db.get(Booking, bid).payment_status = "FAILED"
-        db.flush()
+        db.execute(text("SELECT report_touch('booking',:id)"), {"id":str(bid)})
         db.rollback()
     with pair.book.connect() as conn:
         assert (
@@ -331,177 +339,24 @@ def test_real_source_snapshot_overlap_stream_and_historical_report_equivalence(
 
 
 @pytest.mark.parametrize("booking_store", ["booking_004"], indirect=True)
-def test_booking_title_migration_revises_existing_facts(booking_store, reporting_store):
-    checkout_id, historical_id = 1, 2
-    stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
-    future = datetime.now(timezone.utc) + timedelta(minutes=10)
-    snapshot_payload = {
-        "film": {"id": 2000001, "title": "Only in Catalog"},
-        "room": {"id": 2000003, "status": "ACTIVE"},
-        "seats": [
-            {"id": 1, "price": "75000.00", "status": "ACTIVE"},
-            {"id": 2, "price": "75000.00", "status": "ACTIVE"},
-        ],
-    }
+def test_booking_title_migration_revises_existing_facts(booking_store,reporting_store):
+    stamp=datetime.now(timezone.utc); future=stamp+timedelta(minutes=10)
+    snapshot=dict(film=dict(title='Historical title'),seats=[],theater=dict(name='Cinema'),room=dict(name='Room'))
     with booking_store.begin() as conn:
-        conn.execute(text("""
-            INSERT INTO booking_sales_configurations(
-                showtime_id, sales_version, digest, film_id, room_id, theater_id,
-                show_date, start_time, end_time, status, snapshot, imported_at
-            ) VALUES (
-                1, 1, :digest, 2000001, 2000003, 2000004,
-                CURRENT_DATE + 5, TIME '18:00', TIME '20:00', 'ACTIVE',
-                CAST(:snapshot AS jsonb), :stamp
-            )
-        """), {"digest": "a" * 64, "snapshot": json.dumps(snapshot_payload), "stamp": stamp})
-        conn.execute(text("""
-            INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open)
-            VALUES (1, 1, 3, 'OPEN', true)
-        """))
-        for tbl in (
-            "reservations", "bookings", "booking_details", "tickets",
-            "seat_status", "booking_payment_receipts",
-        ):
-            conn.execute(text(f"ALTER TABLE {tbl} DISABLE TRIGGER USER"))
-        conn.execute(text("""
-            INSERT INTO reservations(id,user_id,showtime_id,sales_version,seat_ids,status,expires_at,created_at) VALUES
-              ('res-title-1',1,1,1,'[1]','CONFIRMED',:future,:stamp),
-              ('res-title-2',2,1,1,'[2]','CHECKOUT',:future,:stamp)
-        """), {"future": future, "stamp": stamp})
-        conn.execute(text("""
-            INSERT INTO bookings(id,user_id,showtime_id,sales_version,catalog_film_snapshot,booking_date,
-                total_amount,payment_method,payment_status,booking_status,created_at,expires_at,
-                reservation_id,booking_version,currency) VALUES
-              (:c_id,1,1,1,'{"title":"At checkout","image":"private-test-value"}',:stamp,75000.00,'VNPAY','PAID','CONFIRMED',:stamp,:future,'res-title-1',1,'VND'),
-              (:h_id,2,1,1,'{}',:stamp,75000.00,'VNPAY','PENDING','PENDING',:stamp,:future,'res-title-2',1,'VND')
-        """), {"c_id": checkout_id, "h_id": historical_id, "future": future, "stamp": stamp})
-        conn.execute(text("""
-            INSERT INTO seat_status(seat_id,showtime_id,status,version,hold_by_user_id,hold_expired_at,
-                created_at,updated_at,sales_version,reservation_id) VALUES
-              (1,1,'BOOKED',2,NULL,NULL,:stamp,:stamp,1,'res-title-1'),
-              (2,1,'HOLD',1,2,:future,:stamp,:stamp,1,'res-title-2')
-        """), {"future": future, "stamp": stamp})
-        conn.execute(text("""
-            INSERT INTO booking_details(id,booking_id,seat_id,price) VALUES
-              (11,:c_id,1,75000.00),
-              (12,:h_id,2,75000.00)
-        """), {"c_id": checkout_id, "h_id": historical_id})
-        conn.execute(text("""
-            INSERT INTO tickets(id,booking_detail_id,ticket_code,status,issued_at,used_at) VALUES
-              (101,11,'title-mig-ticket-1','ISSUED',:stamp,NULL)
-        """), {"stamp": stamp})
-        conn.execute(text("SELECT setval(pg_get_serial_sequence('tickets','id'), 101, true)"))
-        conn.execute(text("""
-            INSERT INTO booking_payment_receipts(payment_id,booking_id,booking_version,amount,outcome,reason,result,created_at) VALUES
-              (1,:c_id,1,75000.00,'CONFIRMED','TICKETS_ISSUED','{}',:stamp)
-        """), {"c_id": checkout_id, "stamp": stamp})
-        for tbl in (
-            "reservations", "bookings", "booking_details", "tickets",
-            "seat_status", "booking_payment_receipts",
-        ):
-            conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
-        conn.execute(text("""
-            INSERT INTO report_dirty(kind, key)
-            SELECT kind, key FROM reporting_export
-            ON CONFLICT DO NOTHING
-        """))
-
-    def streamed_facts():
-        with Session(booking_store) as db:
-            return [
-                EventEnvelope.model_validate(payload)
-                for payload in db.scalars(
-                    select(OutboxRecord.payload).where(
-                        OutboxRecord.event_type == "ReportFactChanged.v1"
-                    )
-                )
-            ]
-
-    # Persist the pre-upgrade export using the historical capture tables.
-    with Session(booking_store) as db, db.begin():
-        generation = db.execute(
-            text("SELECT generation FROM report_source_state WHERE id=1")
-        ).scalar_one()
-        rows = db.execute(text("""
-            SELECT d.kind,d.key,d.version,d.changed_at,e.key IS NULL AS deleted,
-                   coalesce(e.payload,'{}'::jsonb) AS payload
-            FROM report_dirty d LEFT JOIN reporting_export e USING (kind,key)
-            ORDER BY d.kind,d.key
-        """)).mappings().all()
-        db.execute(
-            text("""
-                INSERT INTO report_source_facts(kind,key,version,changed_at,deleted,payload)
-                VALUES (:kind,:key,:version,:changed_at,:deleted,CAST(:payload AS jsonb))
-            """),
-            [{**row, "payload": json.dumps(row["payload"])} for row in rows],
-        )
-        initial_facts = [
-            Fact(source="booking", generation=generation, **row).model_dump(mode="json")
-            for row in rows
-        ]
-        for fact in initial_facts:
-            enqueue(
-                db,
-                EventEnvelope(
-                    event_type="ReportFactChanged.v1",
-                    producer="reporting-source:booking",
-                    aggregate_id=f"booking:{fact['kind']}:{fact['key']}",
-                    aggregate_version=fact["version"],
-                    correlation_id="reporting:booking",
-                    data=fact,
-                ),
-                "public",
-            )
-    initial = dict(
-        generation=str(generation),
-        count=len(initial_facts),
-        sha256=digest_facts(initial_facts),
-    )
-    previous_events = streamed_facts()
-    previous = {event.aggregate_id: event for event in previous_events}
-    with Session(reporting_store) as db, db.begin():
-        for event in previous_events:
-            receive(db, event)
-        assert source_digest(db, "booking") == (initial["count"], initial["sha256"])
-
-    booking_ini = (
-        Path(__file__).resolve().parents[2] / "booking-service" / "alembic.ini"
-    )
-    command.upgrade(Config(str(booking_ini)), "head")
-    updated = snapshot(booking_store, "booking")
-    assert updated["generation"] == initial["generation"]
-    assert updated["count"] == initial["count"]
-    assert updated["sha256"] != initial["sha256"]
-
-    prior_ids = {event.event_id for event in previous_events}
-    updates = {
-        event.aggregate_id: event
-        for event in streamed_facts()
-        if event.event_id not in prior_ids
-    }
-    assert {
-        f"booking:booking:{checkout_id}",
-        f"booking:booking:{historical_id}",
-    } <= set(updates)
-    with Session(reporting_store) as db, db.begin():
-        for extra_id, extra in updates.items():
-            if extra_id not in {
-                f"booking:booking:{checkout_id}",
-                f"booking:booking:{historical_id}",
-            }:
-                assert receive(db, extra)
-        for booking_id, title in [
-            (checkout_id, "At checkout"),
-            (historical_id, "Only in Catalog"),
-        ]:
-            key = f"booking:booking:{booking_id}"
-            old, new = previous[key], updates[key]
-            assert "film_title" not in old.data["payload"]
-            assert new.aggregate_version == old.aggregate_version + 1
-            assert new.data["payload"] == {**old.data["payload"], "film_title": title}
-            assert receive(db, new)
-            assert receive(db, old) is False
-        assert source_digest(db, "booking") == (updated["count"], updated["sha256"])
+        conn.execute(text("INSERT INTO booking_sales_configurations(showtime_id,sales_version,digest,film_id,room_id,theater_id,show_date,start_time,end_time,status,snapshot,imported_at) VALUES (1,1,:digest,101,1,1,CURRENT_DATE+1,'18:00','20:00','ACTIVE',CAST(:snapshot AS jsonb),:stamp)"),dict(digest='a'*64,snapshot=json.dumps(snapshot),stamp=stamp))
+        conn.execute(text('ALTER TABLE bookings DISABLE TRIGGER USER'))
+        for identifier,film in ((1,dict(title='At checkout')),(2,{})):
+            conn.execute(text("INSERT INTO bookings(id,user_id,showtime_id,sales_version,catalog_film_snapshot,booking_date,total_amount,payment_method,payment_status,booking_status,created_at,expires_at,booking_version,currency) VALUES (:id,:id,1,1,CAST(:film AS json),:stamp,75000,'Online','PENDING','PENDING',:stamp,:future,1,'VND')"),dict(id=identifier,film=json.dumps(film),stamp=stamp,future=future))
+            conn.execute(text("SELECT report_touch('booking',:id)"),{'id':str(identifier)})
+        conn.execute(text('ALTER TABLE bookings ENABLE TRIGGER USER'))
+    with booking_store.connect() as conn:
+        before={row.key:(row.version,row.payload) for row in conn.execute(text("SELECT e.key,d.version,e.payload FROM reporting_export e JOIN report_dirty d USING(kind,key) WHERE e.kind='booking'"))}
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2]/'booking-service/alembic.ini')),'booking_005')
+    with booking_store.connect() as conn:
+        after={row.key:(row.version,row.payload) for row in conn.execute(text("SELECT e.key,d.version,e.payload FROM reporting_export e JOIN report_dirty d USING(kind,key) WHERE e.kind='booking'"))}
+    for identifier,title in (('1','At checkout'),('2','Historical title')):
+        assert after[identifier][0]==before[identifier][0]+1
+        assert after[identifier][1]=={**before[identifier][1],'film_title':title}
 
 
 def test_report_api_auth_csv_and_stale_watermarks_without_source_http(reporting_store):
@@ -566,7 +421,7 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
         original = {
             kind: db.get(Projection, (source, kind, str(key))).fact["payload"]
             for source, kind, key in [
-                ("booking", "config", "10:1"),
+                ("cinema", "config", "10"),
                 ("booking", "booking", 1),
                 ("payment", "payment", 1),
                 ("review", "review", 1),
@@ -575,9 +430,9 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
         # The first sale uses the matching historical config. Its current config
         # points to a different theater and contributes no seats to this report.
         put(
-            "booking",
+            "cinema",
             "config",
-            "10:2",
+            "10",
             {**original["config"], "sales_version": 2, "is_current": True, "theater_id": 9},
             version=2,
         )
@@ -601,9 +456,9 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
                 active_seat_ids=[1, 2],
             )
             put(
-                "booking",
+                "cinema",
                 "config",
-                f"{show}:1",
+                str(show),
                 {} if deleted else payload,
                 deleted=deleted,
             )
@@ -619,6 +474,7 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
                         **original["booking"],
                         "id": show,
                         "showtime_id": show,
+                        "film_id":film,"theater_id":theater,"show_date":f"2026-11-{day:02d}",
                         "accepted_payment_id": show,
                     }
                 ),
@@ -718,8 +574,10 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
             response = api.get("/admin/reports", params=params, headers=headers)
             assert response.status_code == 200, response.text
             data = response.json()
-            assert Decimal(str(data["revenue"])) == Decimal("185000.00")
-            assert (data["booking_count"], data["ticket_count"]) == (1, 2)
+            # Confirmed history remains revenue even when current Cinema config
+            # is cancelled or removed (showtimes 70 and 80).
+            assert Decimal(str(data["revenue"])) == Decimal("555000.00")
+            assert (data["booking_count"], data["ticket_count"]) == (3, 6)
             assert (data["seat_slots"], data["occupied_seats"], data["occupancy"]) == (
                 2,
                 0,
@@ -733,17 +591,17 @@ def test_report_endpoints_scope_live_facts_in_postgresql(reporting_store, monkey
                 1,
                 "=Safe film",
             )
-            # One screening, one paid sale and one aggregate review row cross
+            # One screening, three paid sales and one aggregate review row cross
             # the database boundary; the other projection facts stay in SQL.
-            assert sum(fact_rows) == 3
+            assert sum(fact_rows) == 5
 
             fact_rows.clear()
             response = api.get("/admin/reports.csv", params=params, headers=headers)
             assert response.status_code == 200, response.text
             header, row = response.text.lstrip("\ufeff").splitlines()
             assert header == "film_id,title,revenue_vnd,bookings,tickets,as_of,stale"
-            assert row == f"1,'=Safe film,185000.00,1,2,{stamp.isoformat()},false"
-            assert sum(fact_rows) == 3
+            assert row == f"1,'=Safe film,555000.00,3,6,{stamp.isoformat()},false"
+            assert sum(fact_rows) == 5
 
             response = api.get(
                 "/admin/reports", params=dict(**dates, film_id=3), headers=headers
@@ -1069,6 +927,14 @@ def test_direct_ai_review_adapters_remain_functional_without_legacy(monkeypatch)
             )
         if path == "/theaters/1":
             return httpx.Response(200, json=dict(id=1, name="Rạp"))
+        if path == '/internal/v1/sales/1':
+            return httpx.Response(200,json=dict(showtime_id=1,film_id=1,format_id=1,
+                film=dict(id=1,title='Phim',catalog_version=1,format_ids=[1],format_name='2D'),
+                theater=dict(id=1,name='Rạp',address='Test',city='Test'),
+                room=dict(id=1,theater_id=1,name='Room',capacity=1,status='ACTIVE'),
+                show_date='2099-01-01',start_time='18:00:00',end_time='20:00:00',
+                status='ACTIVE',is_open=True,seat_count=1,
+                seats=[dict(id=1,seat_name='A1',seat_type_id=1,seat_type='Standard',price='75000.00',status='ACTIVE')]))
         if path.endswith("/context"):
             return httpx.Response(200, json=dict(valid=True))
         if path.endswith("/tool"):

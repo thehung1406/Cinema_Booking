@@ -44,7 +44,7 @@ def test_synchronous_sales_upgrade_preserves_cinema_data_and_current_acknowledge
         before["cinema_rooms"][0].pop("operation_id")
 
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
-    command.upgrade(config, "head")
+    command.upgrade(config, "cinema_008")
 
     with cinema_store.begin() as connection:
         schema = inspect(connection)

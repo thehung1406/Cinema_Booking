@@ -1,6 +1,6 @@
 # Booking v1 — Redis holds, optimistic locking & merged Ticket
 
-> **Ghi chú phiên bản:** Đã cập nhật theo thiết kế mục tiêu **#114**, **#115** & **#118** (gộp `booking_details` vào `tickets`, chuyển giữ ghế tạm sang `booking-redis`, bỏ `reservations`, `booking_sales_gates`, và 6 bảng phụ/legacy; code đang được triển khai từ bản M10).
+> **Ghi chú phiên bản:** Đã cập nhật theo **#114**, **#115** & **#118** (gộp `booking_details` vào `tickets`, chuyển giữ ghế tạm sang `booking-redis`, bỏ `reservations`, `booking_sales_gates`, và 6 bảng phụ/legacy).
 
 Booking owns four business tables in PostgreSQL: `bookings`, `tickets` (merged with `booking_details` per `#114`), `booking_food_items`, and `seat_status` (`#115`, `#118`), plus transient 10-minute seat holds in `booking-redis`.
 
@@ -22,3 +22,14 @@ Runtime imports only owned ORM models, shared messaging/auth infrastructure, and
 - On `PaymentCaptured.v1`, Booking locks the `Booking` row, checks it is still payable (`PENDING`, unexpired), updates `SeatStatus` from `AVAILABLE` to `BOOKED` using optimistic lock `version` + `UNIQUE (showtime_id, seat_id)`, updates `bookings.status = CONFIRMED` and `tickets.status = ISSUED`, and emits `PaymentBookingResult.v1`, `BookingConfirmed.v1`, and `BookingConfirmationEmailRequested.v1`.
 - Duplicate or late `PaymentCaptured.v1` for an expired/cancelled booking or conflicting `SeatStatus` returns `PaymentBookingResult.v1` with `REJECTED` without issuing duplicate tickets.
 - Check-in (`POST /tickets/{ticket_code}/check-in`) requires `tickets.check_in` and transitions `ISSUED -> USED` once.
+
+## Lưu trữ bốn bảng (#118)
+
+Booking lưu film_id, theater_id/name, room_name, show_date/start_time, checkout_digest,
+idempotency_key/request_hash và accepted_payment_id trên đơn; vé giữ seat_name/type/price.
+Lịch sử, checkout cũ và xác nhận payment không gọi Cinema. Retry cùng key/nội dung
+trả response tạo đơn ban đầu dù đơn đã confirmed/expired. Payment ID chỉ được chấp
+nhận một lần; PaymentBookingResult.v1 có ID xác định được giữ vĩnh viễn trong outbox.
+Trigger cấm sửa facts và payload kết quả, xóa vé hoặc giải phóng BOOKED.
+
+[Kiến trúc](../../docs/adr/0012-booking-four-tables.md) · [Cutover/rollback](../../docs/runbooks/booking-four-tables.md)

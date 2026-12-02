@@ -30,7 +30,7 @@ def main():
         calls.append({'method': request.method, 'path': request.url.path, 'body': json.loads(request.content) if request.content else None})
         if request.url.path.endswith('/matches'): body = []
         elif request.url.path.endswith('/options'):
-            body = {'items': [{'showtime_id': 11, 'sales_version': 1, 'film_id': 1, 'film_title': 'Development fixture comedy',
+            body = {'items': [{'showtime_id': 11, 'film_id': 1, 'film_title': 'Development fixture comedy',
                 'theater_id': 1, 'theater_name': 'Development fixture theater', 'room_name': '1', 'show_date': tomorrow,
                 'start_time': '19:30:00', 'format': '2D', 'available_seats': 12, 'min_ticket_price': '90000',
                 'minimum_total': '180000', 'party_size': 2, 'currency': 'VND', 'url': '/seat-selection/11'}], 'has_more': False}

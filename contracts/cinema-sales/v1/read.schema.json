@@ -112,97 +112,6 @@
       "title": "SalesSeat",
       "type": "object"
     },
-    "SalesSnapshot": {
-      "additionalProperties": false,
-      "properties": {
-        "showtime_id": {
-          "exclusiveMinimum": 0,
-          "title": "Showtime Id",
-          "type": "integer"
-        },
-        "sales_version": {
-          "exclusiveMinimum": 0,
-          "title": "Sales Version",
-          "type": "integer"
-        },
-        "film_id": {
-          "exclusiveMinimum": 0,
-          "title": "Film Id",
-          "type": "integer"
-        },
-        "format_id": {
-          "exclusiveMinimum": 0,
-          "title": "Format Id",
-          "type": "integer"
-        },
-        "film": {
-          "additionalProperties": true,
-          "title": "Film",
-          "type": "object"
-        },
-        "room": {
-          "$ref": "#/$defs/SalesRoom"
-        },
-        "theater": {
-          "$ref": "#/$defs/SalesTheater"
-        },
-        "show_date": {
-          "format": "date",
-          "title": "Show Date",
-          "type": "string"
-        },
-        "start_time": {
-          "format": "time",
-          "title": "Start Time",
-          "type": "string"
-        },
-        "end_time": {
-          "format": "time",
-          "title": "End Time",
-          "type": "string"
-        },
-        "status": {
-          "enum": [
-            "ACTIVE",
-            "CANCELLED",
-            "COMPLETED"
-          ],
-          "title": "Status",
-          "type": "string"
-        },
-        "seat_count": {
-          "maximum": 2000,
-          "minimum": 0,
-          "title": "Seat Count",
-          "type": "integer"
-        },
-        "seats": {
-          "items": {
-            "$ref": "#/$defs/SalesSeat"
-          },
-          "maxItems": 2000,
-          "title": "Seats",
-          "type": "array"
-        }
-      },
-      "required": [
-        "showtime_id",
-        "sales_version",
-        "film_id",
-        "format_id",
-        "film",
-        "room",
-        "theater",
-        "show_date",
-        "start_time",
-        "end_time",
-        "status",
-        "seat_count",
-        "seats"
-      ],
-      "title": "SalesSnapshot",
-      "type": "object"
-    },
     "SalesTheater": {
       "additionalProperties": false,
       "properties": {
@@ -236,25 +145,90 @@
   },
   "additionalProperties": false,
   "properties": {
-    "epoch": {
+    "showtime_id": {
       "exclusiveMinimum": 0,
-      "title": "Epoch",
+      "title": "Showtime Id",
       "type": "integer"
     },
-    "snapshot": {
-      "$ref": "#/$defs/SalesSnapshot"
+    "film_id": {
+      "exclusiveMinimum": 0,
+      "title": "Film Id",
+      "type": "integer"
     },
-    "digest": {
-      "pattern": "^[a-f0-9]{64}$",
-      "title": "Digest",
+    "format_id": {
+      "exclusiveMinimum": 0,
+      "title": "Format Id",
+      "type": "integer"
+    },
+    "film": {
+      "additionalProperties": true,
+      "title": "Film",
+      "type": "object"
+    },
+    "room": {
+      "$ref": "#/$defs/SalesRoom"
+    },
+    "theater": {
+      "$ref": "#/$defs/SalesTheater"
+    },
+    "show_date": {
+      "format": "date",
+      "title": "Show Date",
       "type": "string"
+    },
+    "start_time": {
+      "format": "time",
+      "title": "Start Time",
+      "type": "string"
+    },
+    "end_time": {
+      "format": "time",
+      "title": "End Time",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ACTIVE",
+        "CANCELLED",
+        "COMPLETED"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "seat_count": {
+      "maximum": 2000,
+      "minimum": 0,
+      "title": "Seat Count",
+      "type": "integer"
+    },
+    "seats": {
+      "items": {
+        "$ref": "#/$defs/SalesSeat"
+      },
+      "maxItems": 2000,
+      "title": "Seats",
+      "type": "array"
+    },
+    "is_open": {
+      "title": "Is Open",
+      "type": "boolean"
     }
   },
   "required": [
-    "epoch",
-    "snapshot",
-    "digest"
+    "showtime_id",
+    "film_id",
+    "format_id",
+    "film",
+    "room",
+    "theater",
+    "show_date",
+    "start_time",
+    "end_time",
+    "status",
+    "seat_count",
+    "seats",
+    "is_open"
   ],
-  "title": "ImportSales",
+  "title": "SalesRead",
   "type": "object"
 }

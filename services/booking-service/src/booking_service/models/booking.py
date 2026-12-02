@@ -49,7 +49,7 @@ class Booking(Model, table=True):
     payment_status: str = Field(default="PENDING", sa_column=Column(String(20), nullable=False, server_default="PENDING"))
     booking_status: str = Field(default="PENDING", sa_column=Column(String(20), nullable=False, server_default="PENDING"))
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc), sa_column=Column(DateTime(timezone=True), nullable=False))
-    expires_at: Optional[datetime] = Field(default=None, sa_column=Column(DateTime(timezone=True)))
+    expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True),nullable=False))
 
     booking_version: int = Field(default=1)
     currency: str = Field(default="VND", max_length=3)

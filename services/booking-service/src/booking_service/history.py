@@ -1,5 +1,4 @@
-"""Booking-owned immutable publication facts; no Cinema ORM/API joins."""
-from fastapi import HTTPException
+"""Booking-owned immutable order facts; no Cinema ORM/API joins."""
 from sqlmodel import select
 from .models import Ticket
 from .food import FoodService

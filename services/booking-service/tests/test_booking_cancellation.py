@@ -44,7 +44,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     booking_id = pending_order
     before = booking_fact(ready, booking_id)
     assert before["payload"]["booking_status"] == "PENDING"
-    assert reservations.count_live_holds(1, [1, 2]) == 2
+    assert reservations.count_live_holds(1) == 2
 
     principal = dict(user_id=2, role="USER", is_active=True, permissions=[])
     app = create_app(
@@ -62,7 +62,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
         with Session(ready) as db:
             booking = db.get(Booking, booking_id)
             assert (booking.booking_status, booking.payment_status) == ("PENDING", "PENDING")
-            assert reservations.count_live_holds(1, [1, 2]) == 2
+            assert reservations.count_live_holds(1) == 2
 
         principal["permissions"] = ["bookings.manage"]
         missing = client.patch("/bookings/99999/payment-status", headers=auth, params=params)
@@ -79,7 +79,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", payment_status)
-        assert reservations.count_live_holds(1, [1, 2]) == 0
+        assert reservations.count_live_holds(1) == 0
         assert db.scalar(select(SeatStatus)) is None
         tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
         assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in tickets)
@@ -134,7 +134,7 @@ def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expire
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == expected_booking
-        assert reservations.count_live_holds(showtime_id, [1, 2]) == 0
+        assert reservations.count_live_holds(showtime_id) == 0
         assert db.scalar(select(SeatStatus)) is None
         tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
         assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in tickets)

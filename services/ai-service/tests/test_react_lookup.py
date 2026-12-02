@@ -128,6 +128,15 @@ def test_react_looks_up_first_show_after_tomorrows_start_time(client_factory, mo
     tomorrow = (datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date() + timedelta(days=1)).isoformat()
     observations = []
 
+    def show(identifier,clock):
+        return dict(showtime_id=identifier,film_id=1,format_id=1,
+            film=dict(id=1,title='Phim X',catalog_version=1,format_ids=[1],format_name='2D'),
+            theater=dict(id=2,name='Rạp Y',address='Test',city='Test'),
+            room=dict(id=1,theater_id=2,name='Room',capacity=1,status='ACTIVE'),
+            show_date=tomorrow,start_time=clock,end_time='23:30:00',
+            status='ACTIVE',is_open=True,seat_count=1,
+            seats=[dict(id=1,seat_name='A1',seat_type_id=1,seat_type='Ghế thường',price='90000.00',status='ACTIVE')])
+
     def owner(request):
         path = request.url.path
         if path == "/internal/v1/films/matches":
@@ -143,23 +152,17 @@ def test_react_looks_up_first_show_after_tomorrows_start_time(client_factory, mo
         if path == "/seats/showtime/11/available-count":
             observations.append("checked seats")
             return httpx.Response(200, json={"showtime_id": 11, "available_seats": 2})
-        assert path == "/internal/v1/booking-read/tool"
-        call = json.loads(request.content)["call"]
-        if call["name"] == "get_showtimes":
-            assert call["context"]["show_date"] == tomorrow
-            assert call["context"]["start_after"] == start_after
+        if path == '/internal/v1/sales':
+            assert request.url.params['show_date'] == tomorrow
+            assert request.url.params['start_after'] == start_after
             observations.append("read showtimes")
             earlier = "19:30:00" if window else "17:30:00"
             shows = [(10, earlier), (11, "20:15:00"), (12, "21:00:00")]
-            return httpx.Response(200, json=[
-                {"id": f"showtime:{show_id}", "title": f"Suất {clock[:5]}", "text": f"Suất {clock[:5]}",
-                 "url": f"/seat-selection/{show_id}", "kind": "live"}
-                for show_id, clock in shows if clock >= call["context"]["start_after"]
-            ])
-        assert call["name"] == "get_ticket_prices" and call["context"]["showtime_id"] == 11
-        observations.append("read prices")
-        return httpx.Response(200, json=[{"id": "price:1", "title": "Ghế thường", "text": "Ghế thường: 90,000 VND",
-                                          "url": "/seat-selection/11", "kind": "live"}])
+            return httpx.Response(200,json=dict(items=[show(identifier,clock) for identifier,clock in shows
+                if clock>=request.url.params['start_after']],has_more=False,next_offset=None))
+        assert path == '/internal/v1/sales/11'
+        observations.append('read prices')
+        return httpx.Response(200,json=show(11,'20:15:00'))
 
     steps = iter([
         llm.FunctionCall("get_showtimes", {}, [], "call_0"),

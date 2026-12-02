@@ -373,8 +373,7 @@ def _lock_room_rows(db, room_ids):
 
 @contextmanager
 def _room_locks(db, room_ids):
-    # Session locks cover the durable close and publication commits. Row locks
-    # also protect local reads and writes against other Cinema DB transactions.
+    # Shared sales reads and configuration writes use the same room namespace.
     acquired = []
     try:
         for room_id in room_ids:
@@ -616,7 +615,14 @@ def list_sales(db, *, film_id=None, theater_id=None, show_date=None, evening=Fal
             if exc.status_code == 404:
                 continue
             raise
-        if item.is_open and may_open(item):
+        if (item.is_open and may_open(item)
+            and (film_id is None or item.film_id==film_id)
+            and (theater_id is None or item.theater_id==theater_id)
+            and (show_date is None or item.show_date==show_date)
+            and (not evening or item.start_time>=time(18))
+            and (start_after is None or item.start_time>=start_after)
+            and (start_before is None or item.start_time<=start_before)):
             items.append(item.model_dump(mode="json"))
+    items.sort(key=lambda item:(item['show_date'],item['start_time'],item['showtime_id']))
     return dict(items=items, has_more=len(ids) > limit,
                 next_offset=offset + limit if len(ids) > limit else None)
