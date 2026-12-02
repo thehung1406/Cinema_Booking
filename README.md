@@ -1,10 +1,10 @@
 # Cinema Booking
 
-> **Ghi chú phiên bản:** Kiến trúc dưới đây phản ánh thiết kế mục tiêu **30 lớp thực thể chính (`#113`–`#119`)**; mã nguồn đang được cập nhật từ nền M10 hiện có.
+> **Ghi chú phiên bản:** Kiến trúc dưới đây phản ánh mô hình **8 microservice / 29 thực thể nghiệp vụ chính (`#113`–`#120`)**.
 
 **Đặt vé xem phim, từ chọn suất chiếu đến nhận vé qua email.**
 
-Giao diện React kết nối qua API Gateway với 9 microservice FastAPI. Mỗi service sở hữu cơ sở dữ liệu PostgreSQL riêng.
+Giao diện React kết nối qua API Gateway với 8 microservice FastAPI. Mỗi service sở hữu cơ sở dữ liệu PostgreSQL riêng.
 
 **[Chạy dự án](RUNNING.md)** · [Đặt vé](#đặt-vé) · [Kiến trúc](#kiến-trúc) · [Mã nguồn](#mã-nguồn)
 
@@ -42,7 +42,7 @@ flowchart TD
 
 ## Kiến trúc
 
-Gateway định tuyến HTTP đến 8 service. RabbitMQ chuyển sự kiện nội bộ, bao gồm yêu cầu gửi email đến Notification.
+Gateway định tuyến HTTP đến 7 service (Notification xử lý email riêng). RabbitMQ chuyển sự kiện nội bộ, bao gồm yêu cầu gửi email đến Notification.
 
 <details>
 <summary>Sơ đồ Gateway và RabbitMQ</summary>
@@ -58,9 +58,9 @@ flowchart TD
     accTitle: Kiến trúc Cinema Booking
     accDescr: Web gọi API Gateway để truy cập các service. Các service phát và nhận sự kiện qua RabbitMQ.
     Web["Web · React"] --> Gateway["API Gateway"]
-    Gateway -->|HTTP| Owners["8 service qua Gateway"]
+    Gateway -->|HTTP| Owners["7 service qua Gateway"]
     Owners -->|"Phát sự kiện"| Broker["RabbitMQ"]
-    Broker -->|"Phân phối sự kiện"| Consumers["Booking · Payment<br/>Notification · Reporting"]
+    Broker -->|"Phân phối sự kiện"| Consumers["Booking · Payment<br/>Notification"]
 ```
 
 </details>
@@ -75,7 +75,6 @@ flowchart TD
 | [Notification](services/notification-service) | Hàng đợi gửi email và kết quả gửi. |
 | [Review](services/review-service) | Đánh giá phim, kiểm duyệt và kết quả phân tích cảm xúc. |
 | [AI](services/ai-service) | Hội thoại, kho tri thức và công cụ tra cứu, hỗ trợ đặt vé. |
-| [Reporting](services/reporting-service) | Dữ liệu tổng hợp và báo cáo quản trị. |
 
 - **Xác thực.** Identity cấp access token, xoay vòng refresh token qua cookie `HttpOnly` và kiểm tra phiên cùng quyền hiện hành. [Thiết kế phiên đăng nhập](docs/adr/0006-identity-tokens-and-session-store.md)
 - **Đọc cấu hình bán vé.** Booking và AI đọc suất/ghế/giá hiện hành từ Cinema qua HTTP. Cinema kiểm tra lượt giữ ghế và đơn trước khi sửa cấu hình; Booking đọc lại cấu hình sau Lua giữ ghế để phát hiện race. Đơn/vé lưu lịch sử bất biến trong bốn bảng nghiệp vụ (`#118`). [Hợp đồng Cinema → Booking](contracts/internal/cinema-sales.v1.md)
@@ -84,7 +83,7 @@ flowchart TD
 
 - **Phân tích cảm xúc.** Review lưu đánh giá và kiểm duyệt. Khi bật suy luận, worker đọc mô hình đã duyệt ở chế độ chỉ đọc rồi cập nhật nhãn cảm xúc theo phiên bản đánh giá. Compose mặc định tắt suy luận. [Thiết kế Review và AI](docs/AI_ARCHITECTURE.md#huấn-luyện-và-suy-luận-cảm-xúc)
 - **Trợ lý AI.** Trợ lý tra lịch, giá và ghế qua API của service phụ trách. RAG truy xuất tài liệu đã duyệt để trả lời kèm nguồn. Neo4j và mô hình sinh câu trả lời cần cấu hình riêng. Người dùng có thể yêu cầu giữ ghế trong chat, xác nhận tạo đơn trên giao diện rồi sang trang thanh toán. [Thiết kế trợ lý và RAG](docs/AI_ARCHITECTURE.md#rag-kết-nối-knowledge-base)
-- **Báo cáo.** Reporting nhận sự kiện từ Catalog, Cinema, Booking, Payment và Review để cập nhật dữ liệu tổng hợp. Báo cáo hiển thị mốc dữ liệu và cảnh báo khi dữ liệu nguồn bị chậm. [Thiết kế dữ liệu báo cáo](docs/adr/0011-reporting-owned-projection.md)
+- **Báo cáo.** Gateway kiểm tra quyền `reports.view` qua Identity rồi tổng hợp đồng bộ `/admin/reports` và `/admin/reports.csv` từ Booking, Cinema, Catalog và Review (`#120`). [Runbook báo cáo](docs/runbooks/reporting.md)
 
 ## Mã nguồn
 
