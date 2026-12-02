@@ -22,3 +22,9 @@ MERGE (alias:Alias {id: entry.id})
 ON CREATE SET alias.label = entry.label, alias.language = entry.language, alias.normalized = entry.normalized
 MERGE (alias)-[:NAMES]->(concept)
 MERGE (release)-[:INCLUDES_ALIAS]->(alias)
+WITH DISTINCT release
+CALL (release) {
+  UNWIND $relations AS rel
+  MATCH (src:Concept {id: rel.from}), (dst:Concept {id: rel.to})
+  MERGE (src)-[r:RELATED_TO {release_id: release.id, kind: rel.kind}]->(dst)
+}

@@ -1,1 +1,11 @@
 id,value,source,verified
+booking_hold_seconds,600,services/booking-service/src/booking_service/config.py,
+ci_junit_tests_total,638,tmp/microservices-tests.xml,
+ci_junit_testcases_direct,632,tmp/microservices-tests.xml,
+ci_junit_errors,0,tmp/microservices-tests.xml,
+ci_junit_failures,0,tmp/microservices-tests.xml,
+ci_junit_skipped,0,tmp/microservices-tests.xml,
+host_ram_gib,31.1,Thông số máy trạm phát triển do sinh viên cung cấp ở Chương 6 (6.2.1),
+docker_vcpus,24,Thông số Docker Desktop Linux VM do sinh viên cung cấp ở Chương 6 (6.2.1),
+docker_ram_gib,15.2,Thông số Docker Desktop Linux VM do sinh viên cung cấp ở Chương 6 (6.2.1),
+review_fallback_threshold,0.65,docs/AI.md,

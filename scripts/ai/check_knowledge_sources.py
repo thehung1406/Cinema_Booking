@@ -13,7 +13,7 @@ from ai_service.graph import KnowledgeGraph, graph_evidence
 from ai_service.models import Base
 from ai_service.rag import upsert_document
 from ai_service.schemas import DocumentWrite
-from build_knowledge_graph import compile_release, load_release
+from build_knowledge_graph import compile_relations, compile_release, load_release
 
 
 def replay(curation, documents, uri, username, password, database):
@@ -45,17 +45,19 @@ def replay(curation, documents, uri, username, password, database):
                                              "simulated-frame-rate": {"en": ["frame rate"]}},
         "claims": curation["claims"] + [claim | {"source_id": simulated.source_id, "version": simulated.version}
                                           for claim in test_claims],
+        "relations": curation.get("relations", []),
     }
     documents = [*documents, simulated]
     observations = []
     for count in range(1, len(documents) + 1):
         included = documents[:count]
         release, claims = compile_release(curation, included)
+        relations = compile_relations(curation, claims)
         started = perf_counter()
-        load_release(uri, username, password, database, release, claims)
+        load_release(uri, username, password, database, release, claims, relations=relations)
         elapsed = (perf_counter() - started) * 1000
         # Replay the same Cypher import to verify that there is still one edge per curated claim.
-        load_release(uri, username, password, database, release, claims)
+        load_release(uri, username, password, database, release, claims, relations=relations)
         graph = KnowledgeGraph(uri, username, password, database, release)
         engine = create_engine("sqlite://")
         try:

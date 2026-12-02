@@ -5,3 +5,6 @@ CREATE CONSTRAINT kb_chunk_id IF NOT EXISTS FOR (n:Chunk) REQUIRE n.id IS UNIQUE
 CREATE CONSTRAINT kb_concept_id IF NOT EXISTS FOR (n:Concept) REQUIRE n.id IS UNIQUE;
 CREATE CONSTRAINT kb_alias_id IF NOT EXISTS FOR (n:Alias) REQUIRE n.id IS UNIQUE;
 CREATE CONSTRAINT kb_claim_id IF NOT EXISTS FOR (n:Claim) REQUIRE n.id IS UNIQUE;
+CREATE INDEX kb_alias_normalized IF NOT EXISTS FOR (n:Alias) ON (n.normalized);
+CREATE INDEX kb_claim_scope_status IF NOT EXISTS FOR (n:Claim) ON (n.scope, n.status);
+CREATE FULLTEXT INDEX kb_alias_fulltext IF NOT EXISTS FOR (n:Alias) ON EACH [n.normalized];

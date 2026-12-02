@@ -5,7 +5,7 @@ $taskPython = Join-Path $taskRoot '.venv-ai-research/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $taskPython)) { $taskPython=Join-Path $taskRoot '.local/ai-venv/Scripts/python.exe' }
 $taskBatch = Join-Path $taskRoot '.local/annotations/cinema-double-blind-v1'
 $taskPort = if ($Pass -eq 'A') { 8767 } else { 8768 }
-if (-not (Test-Path -LiteralPath (Join-Path $taskBatch "pass-$Pass-pending.jsonl"))) { throw 'Prepare the blind annotation batch first; see docs/AI_HUMAN_REVIEW.md' }
+if (-not (Test-Path -LiteralPath (Join-Path $taskBatch "pass-$Pass-pending.jsonl"))) { throw 'Prepare the blind annotation batch first; see docs/AI.md' }
 if (Get-NetTCPConnection -State Listen -LocalPort $taskPort -ErrorAction SilentlyContinue) {
     Write-Output "Port $taskPort is already in use. Open http://127.0.0.1:$taskPort if it is your annotation session."
     exit

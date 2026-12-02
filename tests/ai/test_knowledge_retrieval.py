@@ -1,10 +1,15 @@
+import importlib.util
+import json
+from pathlib import Path
+
 import pytest
 
 from ai_service import knowledge_retrieval
 from ai_service.grounding import explicit_questions, support_spans
-from ai_service.graph import KnowledgeGraph, cypher, graph_evidence
+from ai_service.graph import KnowledgeGraph, cypher, fuzzy_alias_query, graph_evidence, normalize_alias
 from ai_service.models import Base, utcnow
 from ai_service.rag import retrieve, upsert_document
+from ai_service.schemas import DocumentWrite
 from sqlmodel import Session, create_engine
 
 
@@ -140,3 +145,81 @@ def test_graph_can_block_a_combined_answer(monkeypatch, blocked):
     sources, state, _ = knowledge_retrieval.retrieve_knowledge(
         None, "Pan hoạt động thế nào? Góc máy đó dùng làm gì?", "film_education", graph=object())
     assert sources == [] and state == blocked
+
+
+def test_graph_expands_one_hop_relations_without_false_ambiguity():
+    direct_excerpt = "Việc tra cứu trong trợ lý chưa giữ ghế."
+    neighbor_excerpt = "Trợ lý không được tự xác nhận giao dịch."
+    pending_excerpt = "Chính sách hoàn tiền đang chờ duyệt."
+
+    class Graph:
+        release_id = "release"
+
+        def find(self, question, scope, eligible_sources):
+            return [
+                dict(graph_release="release", matched_concept_id="seat-selection", concept_id="seat-selection",
+                     hop=0, relation="", matched_aliases=["chọn ghế"], claim_id="c1", predicate="holds-seat",
+                     qualifier="", value="no", status="verified", source_id="guide-a", version="1",
+                     checksum="checksum", block_index=0, page=None, excerpt=direct_excerpt,
+                     alias_method="exact", alias_score=1.0),
+                dict(graph_release="release", matched_concept_id="seat-selection", concept_id="payment-policy",
+                     hop=1, relation="leads_to", matched_aliases=["chọn ghế"], claim_id="c2", predicate="limit",
+                     qualifier="", value="no-confirm", status="verified", source_id="guide-b", version="1",
+                     checksum="checksum", block_index=0, page=None, excerpt=neighbor_excerpt,
+                     alias_method="exact", alias_score=1.0),
+                dict(graph_release="release", matched_concept_id="seat-selection", concept_id="refund-policy",
+                     hop=1, relation="clarified_by", matched_aliases=["chọn ghế"], claim_id="c3", predicate="coverage",
+                     qualifier="", value="pending", status="needs_review", source_id="guide-c", version="1",
+                     checksum="checksum", block_index=0, page=None, excerpt=pending_excerpt,
+                     alias_method="exact", alias_score=1.0),
+            ]
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        for source_id, excerpt in (("guide-a", direct_excerpt), ("guide-b", neighbor_excerpt), ("guide-c", pending_excerpt)):
+            upsert_document(db, dict(
+                source_id=source_id, title=source_id, version="1", source_url="/ticket-booking",
+                effective_at=utcnow(), approved=True, provenance={"checksum": "checksum", "scope": "policy"},
+                blocks=[{"text": excerpt}],
+            ))
+        sources, state = graph_evidence(db, Graph(), "chọn ghế", "policy", limit=3)
+
+    assert state == "matched"
+    assert [(s["source_id"], s["provenance"]["graph_hop"], s["provenance"].get("graph_relation")) for s in sources] == [
+        ("guide-a", 0, None),
+        ("guide-b", 1, "leads_to"),
+    ]
+
+
+def test_fuzzy_alias_query_filters_short_tokens_and_deduplicates():
+    assert fuzzy_alias_query(" pan  cinematograhpy  cinematograhpy ") == "cinematograhpy~1"
+
+
+def test_curated_graph_has_unique_normalized_aliases_and_valid_spans():
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("build_knowledge_graph", root / "scripts/ai/build_knowledge_graph.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+
+    curation = json.loads((root / "pipelines/knowledge/graph-curation.v1.json").read_text(encoding="utf-8"))
+    documents = [
+        DocumentWrite.model_validate({k: v for k, v in item.items() if k != "approved"})
+        for name in ("film-book.json", "cinematography-summary.json", "booking-guide.json")
+        for item in json.loads((root / "pipelines/knowledge/snapshot" / name).read_text(encoding="utf-8"))
+    ]
+    _, rows = builder.compile_release(curation, documents)
+    relations = builder.compile_relations(curation, rows)
+
+    seen_aliases = {}
+    for concept_id, langs in curation["concepts"].items():
+        for labels in langs.values():
+            for label in labels:
+                normalized = normalize_alias(label)
+                assert normalized
+                assert seen_aliases.get(normalized, concept_id) == concept_id, f"Duplicate alias {normalized!r}"
+                seen_aliases[normalized] = concept_id
+
+    assert len(curation["concepts"]) >= 65
+    assert len(rows) >= 95
+    assert len(relations) >= 60

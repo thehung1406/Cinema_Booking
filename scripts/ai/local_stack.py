@@ -13,7 +13,7 @@ def prepare():
     existing_env=env.exists()
     subprocess.run([sys.executable,str(ROOT/'scripts/dev/prepare_messaging.py')],cwd=ROOT,check=True)
     if existing_env:
-        print('Updated service credentials and kept existing flags and passwords. Review docs/AI_PORTABLE_SETUP.md before changing its project or volumes.')
+        print('Updated service credentials and kept existing flags and passwords. Review docs/AI.md before changing its project or volumes.')
         return
     flags={name+'_WRITES_ENABLED':'true' for name in ('IDENTITY','CATALOG','CINEMA','BOOKING','REVIEW','AI')}
     flags.update(PAYMENT_WRITES_ENABLED='false',REPORTING_WRITES_ENABLED='false',REVIEW_SENTIMENT_BACKEND='disabled')

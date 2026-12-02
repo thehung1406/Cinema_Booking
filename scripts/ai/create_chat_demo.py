@@ -28,7 +28,7 @@ def provision(client):
     refs = request('GET','/admin/catalog')
     formats = refs['formats']
     if not formats:
-        raise RuntimeError('Run the explicit Catalog demo reference bootstrap first; see docs/AI_PORTABLE_SETUP.md')
+        raise RuntimeError('Run the explicit Catalog demo reference bootstrap first; see docs/AI.md')
     format_id = next((row['id'] for row in formats if row.get('code') == '2D' or row['name'] == '2D'), formats[0]['id'])
     genres = {fold(row['name']):row['id'] for row in refs['genres']}
     if 'hai' not in genres:

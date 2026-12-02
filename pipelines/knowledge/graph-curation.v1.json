@@ -1,8 +1,92 @@
 {
   "concepts": {
     "cinematography": {"en": ["cinematography"], "vi": ["quay phim", "nghệ thuật quay phim"]},
-    "camera-movement": {"en": ["camera movement", "camera movements", "dolly"], "vi": ["chuyển động máy quay", "chuyển động của máy quay"]},
-    "seat-selection": {"vi": ["chọn ghế", "giữ ghế"]}
+    "camera-movement": {
+      "en": ["camera movement", "camera movements", "dolly", "pan", "tilt"],
+      "vi": ["chuyển động máy quay", "chuyển động của máy quay", "lia máy"]
+    },
+    "seat-selection": {"vi": ["chọn ghế", "giữ ghế"]},
+    "camera-angles": {
+      "en": ["camera angle", "camera angles", "high angle", "low angle"],
+      "vi": ["góc máy", "góc quay", "góc máy cao", "góc máy thấp"]
+    },
+    "camera-shots": {
+      "en": ["camera shot", "wide shot", "medium shot", "mid shot", "close up", "over-the-shoulder", "point-of-view"],
+      "vi": ["cỡ cảnh", "cảnh rộng", "cảnh trung", "cận cảnh"]
+    },
+    "lighting": {
+      "en": ["lighting", "three-point lighting", "key lighting", "fill lighting", "back lighting", "key light", "fill light"],
+      "vi": ["ánh sáng", "chiếu sáng", "sơ đồ chiếu sáng"]
+    },
+    "chat-booking": {
+      "en": ["chat booking"],
+      "vi": ["đặt trong chat", "đặt vé trong chat", "trợ lý đặt vé"]
+    },
+    "food-combo": {"vi": ["bỏng nước", "bỏng, nước", "đồ ăn", "bắp nước"]},
+    "payment-policy": {"vi": ["thanh toán", "trạng thái thanh toán", "trục trặc thanh toán"]},
+    "order-status": {"vi": ["trạng thái đơn", "xem vé", "phát hành vé"]},
+    "refund-cancel-policy": {"vi": ["hoàn tiền", "đổi vé", "hủy đơn", "hủy vé", "thời gian giữ ghế"]},
+    "film-theme": {"en": ["film theme", "movie theme"], "vi": ["chủ đề phim", "thông điệp phim"]},
+    "film-genre": {"en": ["film genre", "movie genre"], "vi": ["thể loại phim"]},
+    "comedy-genre": {"en": ["comedy", "comedy genre"], "vi": ["phim hài", "thể loại hài"]},
+    "slapstick-comedy": {"en": ["slapstick", "slapstick comedy"], "vi": ["hài hình thể", "hài slapstick"]},
+    "farce-comedy": {"en": ["farce"], "vi": ["hài kịch lố", "hài farce"]},
+    "satire-comedy": {"en": ["satire"], "vi": ["hài châm biếm", "châm biếm"]},
+    "dark-humor": {"en": ["dark humor", "dark comedy", "black comedy"], "vi": ["hài đen"]},
+    "screwball-comedy": {"en": ["screwball comedy"], "vi": ["hài screwball"]},
+    "crime-genre": {"en": ["crime genre", "crime movie"], "vi": ["phim tội phạm", "thể loại tội phạm"]},
+    "western-genre": {"en": ["western", "western genre"], "vi": ["phim cao bồi", "phim miền tây"]},
+    "war-genre": {"en": ["war genre", "war movie"], "vi": ["phim chiến tranh", "thể loại chiến tranh"]},
+    "spy-genre": {"en": ["spy genre", "spy movie", "espionage"], "vi": ["phim gián điệp", "phim điệp viên"]},
+    "adventure-genre": {"en": ["adventure genre", "adventure movie"], "vi": ["phim phiêu lưu", "thể loại phiêu lưu"]},
+    "science-fiction-genre": {"en": ["science fiction", "sci-fi"], "vi": ["khoa học viễn tưởng", "phim viễn tưởng"]},
+    "fantasy-genre": {"en": ["fantasy", "fantasy genre"], "vi": ["phim giả tưởng", "phim kỳ ảo"]},
+    "horror-genre": {"en": ["horror", "horror genre"], "vi": ["phim kinh dị", "thể loại kinh dị"]},
+    "drama-genre": {"en": ["drama", "drama genre"], "vi": ["phim chính kịch", "chính kịch"]},
+    "film-noir": {"en": ["film noir"], "vi": ["phim noir cổ điển"]},
+    "neo-noir": {"en": ["neo noir", "neo-noir"], "vi": ["phim neo noir"]},
+    "mystery-genre": {"en": ["mystery", "mystery genre"], "vi": ["phim trinh thám", "phim bí ẩn"]},
+    "biography-genre": {"en": ["biography", "biopic"], "vi": ["phim tiểu sử"]},
+    "documentary-genre": {"en": ["documentary", "documentaries"], "vi": ["phim tài liệu"]},
+    "narrative-structure": {"en": ["narrative structure", "linear structure", "nonlinear structure", "in medias res"], "vi": ["cấu trúc tự sự", "cấu trúc kể chuyện"]},
+    "film-plot": {"en": ["plot", "inner conflict"], "vi": ["cốt truyện", "xung đột nội tâm"]},
+    "film-story": {"en": ["story parts"], "vi": ["cấu trúc câu chuyện", "sáu phần câu chuyện"]},
+    "exposition": {"en": ["exposition"], "vi": ["phần mở đầu", "giới thiệu nhân vật"]},
+    "complication": {"en": ["complication"], "vi": ["nút thắt", "xung đột mở đầu"]},
+    "rising-action": {"en": ["rising action"], "vi": ["cao trào tăng tiến", "phát triển xung đột"]},
+    "climax": {"en": ["climax"], "vi": ["cao trào", "đỉnh điểm"]},
+    "falling-action": {"en": ["falling action", "denouement"], "vi": ["hạ màn", "giải quyết kết thúc"]},
+    "character-portrayal": {"en": ["character portrayal", "protagonist"], "vi": ["xây dựng nhân vật", "nhân vật chính"]},
+    "character-physiology": {"en": ["character physiology", "physiology"], "vi": ["ngoại hình nhân vật", "sinh lý nhân vật"]},
+    "character-psychology": {"en": ["character psychology", "psychology"], "vi": ["tâm lý nhân vật"]},
+    "character-sociology": {"en": ["character sociology", "sociology"], "vi": ["xã hội học nhân vật", "hoàn cảnh xã hội nhân vật"]},
+    "directing": {"en": ["directing", "film director"], "vi": ["đạo diễn", "nghệ thuật đạo diễn"]},
+    "setting-and-blocking": {"en": ["blocking", "mise-en-scene"], "vi": ["dàn cảnh", "bối cảnh và di chuyển diễn viên"]},
+    "film-editing": {"en": ["editing", "film editing"], "vi": ["dựng phim", "biên tập phim"]},
+    "editing-stages": {"en": ["rough cut", "fine cut", "assembly edit"], "vi": ["các giai đoạn dựng phim", "bản dựng thô", "bản dựng tinh"]},
+    "footage": {"en": ["footage"], "vi": ["cảnh quay thô", "tư liệu quay"]},
+    "continuity-editing": {"en": ["continuity editing"], "vi": ["dựng phim liên tục"]},
+    "b-roll": {"en": ["b-roll", "b roll"], "vi": ["cảnh chèn b-roll"]},
+    "180-degree-rule": {"en": ["180-degree rule", "180 degree rule", "jumping the line"], "vi": ["quy tắc 180 độ", "trục quay"]},
+    "movie-rhythm": {"en": ["movie rhythm", "film rhythm"], "vi": ["nhịp điệu phim"]},
+    "montage": {"en": ["montage"], "vi": ["dựng montage", "kỹ thuật montage"]},
+    "cross-cutting": {"en": ["cross-cutting", "cross cutting"], "vi": ["dựng song song", "cắt đan xen"]},
+    "fade-transition": {"en": ["fade in", "fade out"], "vi": ["chuyển cảnh tối dần", "mờ dần"]},
+    "dissolve-transition": {"en": ["dissolve"], "vi": ["chuyển cảnh chồng mờ", "hòa tan cảnh"]},
+    "wipe-transition": {"en": ["wipe transition"], "vi": ["chuyển cảnh quét hình"]},
+    "jump-cut": {"en": ["jump cut"], "vi": ["cắt nhảy", "cú cắt nhảy"]},
+    "film-sound": {"en": ["film sound", "sound design"], "vi": ["âm thanh phim", "thiết kế âm thanh"]},
+    "film-score": {"en": ["film score"], "vi": ["nhạc nền phim", "nhạc phim"]},
+    "dialogue-and-narration": {"en": ["dialogue", "monologue", "voice-over narration"], "vi": ["thoại phim", "độc thoại", "lời dẫn chuyện"]},
+    "sound-effects": {"en": ["sound effect", "sound effects", "foley"], "vi": ["hiệu ứng âm thanh", "tiếng động"]},
+    "ambient-noise": {"en": ["ambient noise", "ambient noises", "background noise"], "vi": ["tiếng ồn môi trường", "âm thanh nền"]},
+    "soundtrack": {"en": ["soundtrack", "composite track"], "vi": ["bản phối âm thanh", "nhạc soundtrack"]},
+    "film-production-process": {"en": ["five-step process", "moviemaking process"], "vi": ["quy trình làm phim", "năm bước sản xuất phim"]},
+    "film-development": {"en": ["development stage"], "vi": ["giai đoạn phát triển kịch bản"]},
+    "pre-production": {"en": ["pre-production", "pre production"], "vi": ["tiền kỳ", "giai đoạn tiền kỳ"]},
+    "production-stage": {"en": ["production stage"], "vi": ["giai đoạn quay phim", "sản xuất hiện trường"]},
+    "post-production": {"en": ["post-production", "post production"], "vi": ["hậu kỳ", "giai đoạn hậu kỳ"]},
+    "distribution-marketing": {"en": ["distribution and marketing"], "vi": ["phát hành và tiếp thị"]}
   },
   "claims": [
     {
@@ -29,6 +113,546 @@
       "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
       "concept_id": "seat-selection", "predicate": "holds-seat", "qualifier": "chat-assistant-search", "value": "no",
       "block_index": 1, "excerpt": "Việc tra cứu trong trợ lý chưa giữ ghế."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "cinematography", "predicate": "crew-role", "value": "camera-lighting-electrical",
+      "block_index": 55, "page": 62, "excerpt": "the director of photography or the cinematographer being in charge of the actual camera, lighting, and electrical crews."
+    },
+    {
+      "source_id": "wikibooks-cinematography-summary", "version": "oldid-3335736-summary-1",
+      "concept_id": "cinematography", "predicate": "related-topics", "value": "filters-and-aspect-ratio",
+      "block_index": 1, "excerpt": "Bộ lọc và tỷ lệ khung hình cũng là những chủ đề của cinematography."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-movement", "predicate": "technique", "qualifier": "pan", "value": "rotate-horizontally-stationary",
+      "block_index": 56, "page": 63, "excerpt": "Pan: The camera rotates side to side, while remaining in the same location. It is simply executed with a tripod."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-movement", "predicate": "technique", "qualifier": "tilt", "value": "aim-vertical-stationary",
+      "block_index": 56, "page": 63, "excerpt": "Tilt: The camera is moved to aim upward or downward without changing location. Also done with a tripod."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-angles", "predicate": "effect", "qualifier": "high-angle", "value": "small-or-weak",
+      "block_index": 55, "page": 62, "excerpt": "High Angle: The camera, placed above eye level, is looking downward. This shot is often used to make the character seem small, weak, young, or confused."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-angles", "predicate": "effect", "qualifier": "low-angle", "value": "bigger-or-stronger",
+      "block_index": 55, "page": 62, "excerpt": "Low Angle: Used to make the character seem bigger, stronger, more frightening, or nobler."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-shots", "predicate": "framing", "qualifier": "wide-shot", "value": "head-to-toe",
+      "block_index": 55, "page": 62, "excerpt": "Wide shot: Shows the character from head to toe."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-shots", "predicate": "framing", "qualifier": "medium-shot", "value": "waist-up",
+      "block_index": 56, "page": 63, "excerpt": "A medium or mid shot films an individual from the waist up."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-shots", "predicate": "framing", "qualifier": "over-the-shoulder", "value": "over-character-shoulder",
+      "block_index": 57, "page": 64, "excerpt": "The over-the-shoulder shot is taken over the shoulder of one of the characters so the viewer sees the shoulder and one side of the face and neck of the one individual as this person is talking to another individual."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "camera-shots", "predicate": "framing", "qualifier": "point-of-view", "value": "first-person-view",
+      "block_index": 57, "page": 64, "excerpt": "The point-of-view shot gives the viewer the exact observation of what a character sees without the shoulder and side of the head in the shot."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "lighting", "predicate": "role", "qualifier": "key-lighting", "value": "essential-primary-light",
+      "block_index": 59, "page": 66, "excerpt": "The first point is key lighting that provides essential lighting to the object, person or area that you want to light for a shot."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "lighting", "predicate": "role", "qualifier": "fill-lighting", "value": "reduces-shadows",
+      "block_index": 59, "page": 66, "excerpt": "More fill light fills in the dark areas of an image."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "lighting", "predicate": "role", "qualifier": "back-lighting", "value": "three-dimensional-depth",
+      "block_index": 59, "page": 66, "excerpt": "The last point is back lighting and it gives a three-dimensional appearance to an object or person."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "seat-selection", "predicate": "availability-check", "value": "booking-service-with-login",
+      "block_index": 4, "excerpt": "Khi chọn ghế, hệ thống yêu cầu đăng nhập và kiểm tra lại tình trạng ghế với Booking Service."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "chat-booking", "predicate": "booking-flow", "value": "select-seats-then-hold",
+      "block_index": 3, "excerpt": "Từ thẻ suất, người dùng có thể chọn “Đặt trong chat”, chọn ghế bằng nút hoặc gõ tên như “ghế A5 A6”, rồi bấm “Giữ ghế”."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "chat-booking", "predicate": "payment-confirmation", "value": "chat-message-does-not-confirm",
+      "block_index": 3, "excerpt": "Ứng dụng chuyển sang màn hình thanh toán; câu nhắn trong chat không tự xác nhận giao dịch."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "food-combo", "predicate": "optional-step", "value": "optional-before-checkout",
+      "block_index": 5, "excerpt": "Sau bước ghế, người dùng lựa chọn bỏng, nước nếu muốn, xem lại thông tin đơn và tiếp tục thanh toán."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "payment-policy", "predicate": "assistant-limit", "value": "no-self-confirm-or-refund-promise",
+      "block_index": 6, "excerpt": "Trợ lý không được tự xác nhận giao dịch, cấp vé hoặc hứa hoàn tiền."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "payment-policy", "predicate": "troubleshooting", "value": "check-payment-screen-or-support",
+      "block_index": 6, "excerpt": "Khi gặp vấn đề cần xem trạng thái tại màn hình thanh toán hoặc liên hệ bộ phận hỗ trợ."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "order-status", "predicate": "ticket-link", "value": "only-when-issued",
+      "block_index": 7, "excerpt": "Trợ lý chỉ đưa liên kết xem vé khi hệ thống báo vé đã được phát hành."
+    },
+    {
+      "source_id": "cinema-booking-guide", "version": "draft-2-20261120",
+      "concept_id": "refund-cancel-policy", "predicate": "coverage", "value": "not-specified-in-draft",
+      "block_index": 8, "excerpt": "Bản nháp này không quy định thời gian giữ ghế cố định, điều kiện hoàn tiền, đổi vé hoặc hủy đơn."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-theme", "predicate": "definition", "value": "idea-premise-purpose",
+      "block_index": 10, "page": 17, "excerpt": "a theme is the idea, premise, or purpose of a movie. It is the whole reason why movies are made."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-theme", "predicate": "formula", "value": "story-plus-plot-equals-character-theme",
+      "block_index": 10, "page": 17, "excerpt": "Story (Action) + Plot = Character Development Yielding the Theme."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-genre", "predicate": "definition", "value": "four-element-category",
+      "block_index": 19, "page": 26, "excerpt": "Genre consists of four elements or parts: character, story, plot and setting."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-genre", "predicate": "formula", "value": "story-plot-character-setting",
+      "block_index": 19, "page": 26, "excerpt": "Story (Action) + Plot + Character + Setting = Genre."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "comedy-genre", "predicate": "core-elements", "value": "unexpected-unusual-repetition",
+      "block_index": 21, "page": 28, "excerpt": "The characters and story for a comedy hinge on three areas: the unexpected, the unusual, and repetition."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "comedy-genre", "predicate": "subgenres", "value": "slapstick-farce-satire-dark",
+      "block_index": 21, "page": 28, "excerpt": "The sub-genres of comedy are slapstick, farce, satire, and dark."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "slapstick-comedy", "predicate": "definition", "value": "physical-action-comedy",
+      "block_index": 21, "page": 28, "excerpt": "The Merriam-Webster Dictionary defines slapstick as comedy that involves physical action (such as falling down or hitting people)."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "farce-comedy", "predicate": "definition", "value": "ridiculous-situations-satirical-story",
+      "block_index": 22, "page": 29, "excerpt": "The Merriam-Webster Dictionary defines farce as “a funny play or movie about ridiculous situations and events.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "satire-comedy", "predicate": "definition", "value": "humor-showing-weaknesses",
+      "block_index": 22, "page": 29, "excerpt": "The Merriam-Webster Dictionary defines satire as “a way of using humor to show that someone or something is foolish, weak, bad, etc.: humor that shows the weaknesses or bad qualities of a person, government, society, etc.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "dark-humor", "predicate": "definition", "value": "morbid-grotesque-humor",
+      "block_index": 23, "page": 30, "excerpt": "Dictionary.com defines dark humor or black comedy as “in literature and drama, combining the morbid and grotesque with humor and farce to give a disturbing effect and convey the absurdity and cruelty of life.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "screwball-comedy", "predicate": "historical-period", "value": "1934-to-1941-class-conflict",
+      "block_index": 24, "page": 31, "excerpt": "Screwball comedy only lasted from 1934, when the Great Depression was in full swing, to 1941, when World War II began."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "crime-genre", "predicate": "tone-and-definition", "value": "dramatic-forbidden-act",
+      "block_index": 25, "page": 32, "excerpt": "The first point is that every aspect of the crime genre is dramatic, so the elements are quite different than a comedy."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "western-genre", "predicate": "setting", "value": "19th-century-american-west",
+      "block_index": 26, "page": 33, "excerpt": "The Merriam-Webster Dictionary defines Western simply as “of or relating to the American West.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "war-genre", "predicate": "definition", "value": "fighting-between-countries-or-groups",
+      "block_index": 27, "page": 34, "excerpt": "The Merriam-Webster Dictionary defines war as “a state or period of fighting between countries or groups.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "spy-genre", "predicate": "protagonist-premise", "value": "assumed-identity-secret-mission",
+      "block_index": 28, "page": 35, "excerpt": "In the spy genre, the main character generally works under an assumed identity in order to find something or destroy something of harm controlled by a nemesis."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "adventure-genre", "predicate": "definition", "value": "danger-and-unknown-risks",
+      "block_index": 29, "page": 36, "excerpt": "The Merriam-Webster Dictionary defines adventure as “an undertaking usually involving danger and unknown risks” that is “an exciting or remarkable experience.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "science-fiction-genre", "predicate": "definition", "value": "impact-of-science-on-society",
+      "block_index": 29, "page": 36, "excerpt": "An example of science fiction is time travel, which has and is a popular topic. Quite often, science fiction has a setting that takes place in the future."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "fantasy-genre", "predicate": "definition", "value": "imagination-beyond-normal-reality",
+      "block_index": 30, "page": 37, "excerpt": "The Merriam-Webster Dictionary defines fantasy as “something that is produced by the imagination: an idea about doing something that is far removed from normal reality.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "horror-genre", "predicate": "definition", "value": "fear-dread-and-shock",
+      "block_index": 32, "page": 39, "excerpt": "The horror genre brings fear, and fear generally brings thrills and suspense."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "drama-genre", "predicate": "definition", "value": "serious-subject-conflict-emotions",
+      "block_index": 32, "page": 39, "excerpt": "The Merriam-Webster Dictionary defines drama as “a play, movie, television show, or radio show that is about a serious subject and is not meant to make the audience laugh”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-noir", "predicate": "characteristics", "value": "night-scenes-gritty-black-and-white",
+      "block_index": 33, "page": 40, "excerpt": "Film noir means “black film.” Film noir has many scenes occurring at night with many gritty, seedy city shots."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "neo-noir", "predicate": "definition", "value": "modern-color-dark-cinematography",
+      "block_index": 33, "page": 40, "excerpt": "Neo noir is the new noir for the later 20th and 21st centuries when most movies are made in color."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "mystery-genre", "predicate": "definition", "value": "crime-story-audience-guessing",
+      "block_index": 33, "page": 40, "excerpt": "Most mysteries belong to the crime genre where the story and the editing keep the audience guessing until the final minutes of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "biography-genre", "predicate": "definition", "value": "nonfiction-historical-or-living-person",
+      "block_index": 33, "page": 40, "excerpt": "Biography refers to a nonfiction movie that is about a historical or living person."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "documentary-genre", "predicate": "definition", "value": "factual-nonfiction-narrative",
+      "block_index": 33, "page": 40, "excerpt": "Documentaries bring viewers into new worlds and experiences through the presentation of factual information about real people, places, and events, generally — but not always — portrayed through the use of actual images and artifacts."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "narrative-structure", "predicate": "types", "value": "linear-and-nonlinear-in-medias-res",
+      "block_index": 36, "page": 43, "excerpt": "Linear narrative structure is a movie that moves in chronological order. Nonlinear structure is a movie that begins in the middle, also referred to as “in medias res.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "narrative-structure", "predicate": "formula", "value": "story-plus-plot-equals-narrative",
+      "block_index": 36, "page": 43, "excerpt": "Story (Action) + Plot = Narrative Structure."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-plot", "predicate": "basic-plots", "value": "ten-basic-plots-plus-inner-conflict",
+      "block_index": 37, "page": 44, "excerpt": "So, overall, we will consider 10 basic plots besides the general plot of inner conflict. The 10 plots are: quest, pursuit, rescue, revenge, the riddle, underdog, temptation, transformation, love, and discovery."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-story", "predicate": "definition", "value": "six-part-account-of-events",
+      "block_index": 37, "page": 44, "excerpt": "The story or the account of the events can be split up into six parts:"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "exposition", "predicate": "role", "value": "introduces-main-characters",
+      "block_index": 37, "page": 44, "excerpt": "The exposition is the beginning of the movie where the main characters of the movie are introduced and the viewer finds out something about the characters."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "complication", "predicate": "role", "value": "conflict-protagonist-must-resolve",
+      "block_index": 37, "page": 44, "excerpt": "The complication is the conflict that the protagonist must face, struggle with, and resolve by the end of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "rising-action", "predicate": "role", "value": "advances-and-setbacks",
+      "block_index": 37, "page": 44, "excerpt": "The rising action is a series of sequences of action where the protagonist experiences advances and setbacks, moving toward the resolution of the conflict."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "climax", "predicate": "role", "value": "high-point-final-action",
+      "block_index": 37, "page": 44, "excerpt": "The climax is the high point of the movie where the protagonist, based on the knowledge gained from the rising action, determines what the final action needs to be taken in order to resolve the conflict."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "falling-action", "predicate": "role", "value": "resolves-loose-ends-and-ending",
+      "block_index": 37, "page": 44, "excerpt": "The falling action ties up or resolves any minor loose story ends."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "character-portrayal", "predicate": "formula", "value": "dialogue-plus-physical-movement",
+      "block_index": 42, "page": 49, "excerpt": "Dialogue + Physical Movement = Character."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "character-portrayal", "predicate": "three-dimensions", "value": "sociology-psychology-physiology",
+      "block_index": 42, "page": 49, "excerpt": "In order to create a three-dimensional character with a well-developed background, the movie has to illustrate the character’s sociology, psychology, and physiology."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "character-physiology", "predicate": "attributes", "value": "sex-age-height-appearance",
+      "block_index": 42, "page": 49, "excerpt": "The main physiology points of a character are the sex, age, height, weight, posture, appearance, defects, and heredity."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "character-psychology", "predicate": "story-reveal", "value": "traits-revealed-by-conflict",
+      "block_index": 44, "page": 51, "excerpt": "Even though some of the psychological traits are not shown at the beginning of the movie, these traits are brought out by the conflict that arises and the situations that occur during the rising action of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "character-sociology", "predicate": "attributes", "value": "class-occupation-education-community",
+      "block_index": 45, "page": 52, "excerpt": "The main sociological points of a character are economic class, occupation, education, home life, religion, race, nationality, position in the community, political affiliation, amusements, and hobbies."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "directing", "predicate": "formula", "value": "cinematography-setting-blocking-acting-editing",
+      "block_index": 51, "page": 58, "excerpt": "Cinematography + Setting + Blocking + Acting + Editing = Directing."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "directing", "predicate": "role", "value": "chief-creative-person",
+      "block_index": 51, "page": 58, "excerpt": "the director is the chief creative person for a movie. The director leads the viewer so the viewer gets the most out of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "setting-and-blocking", "predicate": "definition", "value": "props-location-scenery-costumes-actor-movement",
+      "block_index": 51, "page": 58, "excerpt": "a movie director tells the actors how to play a particular scene, sets the scene for a specific type of mood, and moves the actors around for a particular effect. In the above definition, the word setting is referring to the specific atmosphere created by the props, location, scenery, and costumes."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-editing", "predicate": "formula", "value": "shot-scene-sequence",
+      "block_index": 63, "page": 70, "excerpt": "Shot < Scene < Sequence = Editing."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-editing", "predicate": "timing", "value": "post-production-process",
+      "block_index": 63, "page": 70, "excerpt": "Editing is performed in the post-production process."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "editing-stages", "predicate": "four-stages", "value": "logging-rough-cut-main-edit-fine-cut",
+      "block_index": 63, "page": 70, "excerpt": "Wikibooks states that an editor, too, goes through four stages: logging and assembly, the first rough cut, the main edit, and the fine cut."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "editing-stages", "predicate": "fine-cut", "value": "frame-accuracy-picture-locked",
+      "block_index": 64, "page": 71, "excerpt": "The fine cut is the process of getting down to perfect frame accuracy for every single edit in the film and making sure that each moment flows as best it can. Once the fine cut is approved, the picture is considered “locked” and no further changes will occur."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "footage", "predicate": "definition", "value": "raw-unedited-camera-material",
+      "block_index": 64, "page": 71, "excerpt": "Footage is the raw, unedited material as it was originally filmed by the movie camera or recorded by a video camera, which usually must be edited to create a motion picture, video clip, television show, or similar completed work."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "continuity-editing", "predicate": "definition", "value": "continuous-clear-narrative-action",
+      "block_index": 64, "page": 71, "excerpt": "Continuity editing is a system of cutting to maintain a continuous and clear narrative action. Continuity editing relies upon matching screen direction, position, and temporal relations from shot to shot."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "b-roll", "predicate": "definition", "value": "supplemental-intercut-footage",
+      "block_index": 64, "page": 71, "excerpt": "A B-Roll is supplemental or alternative footage intercut with the main shot."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "180-degree-rule", "predicate": "definition", "value": "keep-camera-one-side-of-axis",
+      "block_index": 64, "page": 71, "excerpt": "The 180-degree rule42 is a basic guideline regarding the on-screen spatial relationship between a character and another character or object within a scene."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "movie-rhythm", "predicate": "definition", "value": "rate-and-regularity-of-shots-and-sound",
+      "block_index": 64, "page": 71, "excerpt": "Rhythm is one of the essential features of a film, for it decisively contributes to its mood and overall impression on the viewer. . . . It is achieved through the combination of mise-en-scene, cinematography, sound and editing."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "montage", "predicate": "definition", "value": "short-shots-condense-space-time",
+      "block_index": 64, "page": 71, "excerpt": "a montage is a technique in film editing in which a series of short shots are edited into a sequence to condense space, time, and information."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "cross-cutting", "predicate": "definition", "value": "alternate-action-for-suspense",
+      "block_index": 65, "page": 72, "excerpt": "Cross-cutting is cutting a scene between different sets of action that can be occurring simultaneously or at different times. Cross-cutting is used to build suspense or to show the relationship between the different sets of action."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "fade-transition", "predicate": "definition", "value": "darkness-to-full-brightness",
+      "block_index": 65, "page": 72, "excerpt": "Fade in is a shot that begins in total darkness and gradually lightens to full brightness."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "dissolve-transition", "predicate": "definition", "value": "gradual-superimposition-blend",
+      "block_index": 65, "page": 72, "excerpt": "Dissolve is a transition between two shots during which the first image gradually disappears while the second image gradually appears; for a moment, the two images blend in superimposition."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "wipe-transition", "predicate": "definition", "value": "one-shot-replaces-across-frame",
+      "block_index": 65, "page": 72, "excerpt": "A wipe is a type of film transition where one shot replaces another"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "jump-cut", "predicate": "definition", "value": "violates-continuity-jumping-forward",
+      "block_index": 65, "page": 72, "excerpt": "A jump cut, which is a term that viewers often hear, is a cut in film editing in which two sequential shots of the same subject are taken from camera positions that vary only slightly. This type of edit gives the effect of jumping forward in time."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-sound", "predicate": "components", "value": "music-dialogue-sfx-ambient-soundtracks",
+      "block_index": 68, "page": 75, "excerpt": "Sound in a movie includes music, dialogue, sound effects, ambient noise, and/or background noise and soundtracks."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-score", "predicate": "role", "value": "sets-atmosphere-and-emotion",
+      "block_index": 68, "page": 75, "excerpt": "A film score is the music for a movie. The film score is the music at the beginning of the movie when the credits are rolling, and it sets the atmosphere for the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "dialogue-and-narration", "predicate": "forms", "value": "dialogue-monologue-voice-over",
+      "block_index": 68, "page": 75, "excerpt": "Dialogue is defined as a conversation between two or more people in a movie. In addition, a movie could have a monologue where a character is speaking out loud when he or she is alone."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "dialogue-and-narration", "predicate": "voice-over", "value": "character-explains-transpired-events",
+      "block_index": 68, "page": 75, "excerpt": "Voice-over narration is when a character is explaining what has transpired in a movie and why. Dialogue, monologue, and voice-over narration progresses the story of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "sound-effects", "predicate": "definition", "value": "artificially-reproduced-dramatic-sound",
+      "block_index": 70, "page": 77, "excerpt": "Dictionary.com defines sound effect as “any sound, other than music or speech, artificially reproduced to create an effect in a dramatic presentation, as the sound of a storm or a creaking door.”"
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "ambient-noise", "predicate": "definition", "value": "location-background-realism",
+      "block_index": 70, "page": 77, "excerpt": "Ambient noises are background noises that are in a room, a house, outside, or any given location."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "soundtrack", "predicate": "definition", "value": "mixed-composite-audio-track",
+      "block_index": 70, "page": 77, "excerpt": "Initially, the dialogue, sound effects, and music in a film have their own separate tracks (dialogue track, sound effects track, and music track), and these are mixed together to make what is called the composite track, which is heard in the film."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-production-process", "predicate": "overview", "value": "five-step-process",
+      "block_index": 73, "page": 80, "excerpt": "the potential movie goes through a five-step process before it is complete and reaches the viewer."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "film-development", "predicate": "activities", "value": "script-budget-funding",
+      "block_index": 73, "page": 80, "excerpt": "The Development consists of legally protecting the idea, expanding the idea, writing and re-writing the script based on the idea, creating a budget, and garnering the funds to make the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "pre-production", "predicate": "activities", "value": "hiring-script-breakdown-scheduling",
+      "block_index": 73, "page": 80, "excerpt": "Pre-production consists of preparing a budget for each of the phases; hiring the director and directing staff; hiring the actors and all of the people in the different departments, such as cinematographers, audio mixers, lighting technicians, etc.; preparing the script; and scheduling."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "production-stage", "predicate": "activities", "value": "cinematography-audio-actors-blocking",
+      "block_index": 73, "page": 80, "excerpt": "The production step is the cinematography and audio. This includes the actors, set, lighting, and blocking."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "post-production", "predicate": "activities", "value": "score-sound-design-editing",
+      "block_index": 74, "page": 81, "excerpt": "The fourth step is post-production. The post-production stage includes the film score, sound design (including sound effects), and editing."
+    },
+    {
+      "source_id": "open-suny-film-construction", "version": "2017",
+      "concept_id": "distribution-marketing", "predicate": "impact", "value": "determines-theatre-reach",
+      "block_index": 74, "page": 81, "excerpt": "How well the movie is marketed determines how many theatre chains and independent theatres will want to show it."
     }
+  ],
+  "relations": [
+    {"from": "camera-movement", "to": "cinematography", "kind": "part_of"},
+    {"from": "camera-angles", "to": "cinematography", "kind": "part_of"},
+    {"from": "camera-shots", "to": "cinematography", "kind": "part_of"},
+    {"from": "lighting", "to": "cinematography", "kind": "part_of"},
+    {"from": "camera-angles", "to": "camera-shots", "kind": "paired_with"},
+    {"from": "seat-selection", "to": "chat-booking", "kind": "part_of"},
+    {"from": "chat-booking", "to": "food-combo", "kind": "leads_to"},
+    {"from": "chat-booking", "to": "payment-policy", "kind": "leads_to"},
+    {"from": "payment-policy", "to": "order-status", "kind": "leads_to"},
+    {"from": "payment-policy", "to": "refund-cancel-policy", "kind": "clarified_by"},
+    {"from": "film-genre", "to": "film-theme", "kind": "shaped_by"},
+    {"from": "comedy-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "crime-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "western-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "war-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "spy-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "adventure-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "science-fiction-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "fantasy-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "horror-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "drama-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "biography-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "documentary-genre", "to": "film-genre", "kind": "part_of"},
+    {"from": "slapstick-comedy", "to": "comedy-genre", "kind": "subgenre_of"},
+    {"from": "farce-comedy", "to": "comedy-genre", "kind": "subgenre_of"},
+    {"from": "satire-comedy", "to": "comedy-genre", "kind": "subgenre_of"},
+    {"from": "dark-humor", "to": "comedy-genre", "kind": "subgenre_of"},
+    {"from": "screwball-comedy", "to": "comedy-genre", "kind": "subgenre_of"},
+    {"from": "film-noir", "to": "crime-genre", "kind": "related_to"},
+    {"from": "neo-noir", "to": "crime-genre", "kind": "related_to"},
+    {"from": "mystery-genre", "to": "crime-genre", "kind": "related_to"},
+    {"from": "film-noir", "to": "neo-noir", "kind": "evolved_into"},
+    {"from": "film-noir", "to": "lighting", "kind": "uses"},
+    {"from": "film-plot", "to": "narrative-structure", "kind": "part_of"},
+    {"from": "film-story", "to": "narrative-structure", "kind": "part_of"},
+    {"from": "narrative-structure", "to": "film-theme", "kind": "expresses"},
+    {"from": "exposition", "to": "film-story", "kind": "part_of"},
+    {"from": "complication", "to": "film-story", "kind": "part_of"},
+    {"from": "rising-action", "to": "film-story", "kind": "part_of"},
+    {"from": "climax", "to": "film-story", "kind": "part_of"},
+    {"from": "falling-action", "to": "film-story", "kind": "part_of"},
+    {"from": "exposition", "to": "complication", "kind": "leads_to"},
+    {"from": "complication", "to": "rising-action", "kind": "leads_to"},
+    {"from": "rising-action", "to": "climax", "kind": "leads_to"},
+    {"from": "climax", "to": "falling-action", "kind": "leads_to"},
+    {"from": "character-physiology", "to": "character-portrayal", "kind": "part_of"},
+    {"from": "character-psychology", "to": "character-portrayal", "kind": "part_of"},
+    {"from": "character-sociology", "to": "character-portrayal", "kind": "part_of"},
+    {"from": "character-portrayal", "to": "narrative-structure", "kind": "acts_within"},
+    {"from": "setting-and-blocking", "to": "directing", "kind": "part_of"},
+    {"from": "directing", "to": "cinematography", "kind": "guides"},
+    {"from": "directing", "to": "film-editing", "kind": "guides"},
+    {"from": "directing", "to": "film-sound", "kind": "guides"},
+    {"from": "editing-stages", "to": "film-editing", "kind": "part_of"},
+    {"from": "footage", "to": "film-editing", "kind": "part_of"},
+    {"from": "continuity-editing", "to": "film-editing", "kind": "part_of"},
+    {"from": "movie-rhythm", "to": "film-editing", "kind": "part_of"},
+    {"from": "montage", "to": "film-editing", "kind": "part_of"},
+    {"from": "cross-cutting", "to": "film-editing", "kind": "part_of"},
+    {"from": "180-degree-rule", "to": "continuity-editing", "kind": "supports"},
+    {"from": "b-roll", "to": "continuity-editing", "kind": "supports"},
+    {"from": "jump-cut", "to": "continuity-editing", "kind": "violates"},
+    {"from": "fade-transition", "to": "editing-stages", "kind": "used_in"},
+    {"from": "dissolve-transition", "to": "editing-stages", "kind": "used_in"},
+    {"from": "wipe-transition", "to": "editing-stages", "kind": "used_in"},
+    {"from": "film-score", "to": "film-sound", "kind": "part_of"},
+    {"from": "dialogue-and-narration", "to": "film-sound", "kind": "part_of"},
+    {"from": "sound-effects", "to": "film-sound", "kind": "part_of"},
+    {"from": "soundtrack", "to": "film-sound", "kind": "part_of"},
+    {"from": "ambient-noise", "to": "sound-effects", "kind": "type_of"},
+    {"from": "film-development", "to": "film-production-process", "kind": "part_of"},
+    {"from": "pre-production", "to": "film-production-process", "kind": "part_of"},
+    {"from": "production-stage", "to": "film-production-process", "kind": "part_of"},
+    {"from": "post-production", "to": "film-production-process", "kind": "part_of"},
+    {"from": "distribution-marketing", "to": "film-production-process", "kind": "part_of"},
+    {"from": "film-development", "to": "pre-production", "kind": "leads_to"},
+    {"from": "pre-production", "to": "production-stage", "kind": "leads_to"},
+    {"from": "production-stage", "to": "post-production", "kind": "leads_to"},
+    {"from": "post-production", "to": "distribution-marketing", "kind": "leads_to"},
+    {"from": "film-theme", "to": "film-development", "kind": "starts"},
+    {"from": "cinematography", "to": "production-stage", "kind": "part_of"},
+    {"from": "film-editing", "to": "post-production", "kind": "part_of"},
+    {"from": "film-sound", "to": "post-production", "kind": "part_of"}
   ]
 }

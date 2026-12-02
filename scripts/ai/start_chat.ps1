@@ -4,7 +4,7 @@ $taskRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $taskRuntime = Join-Path $taskRoot '.local\runtime'
 New-Item -ItemType Directory -Force -Path $taskRuntime | Out-Null
 if (-not (Test-Path -LiteralPath (Join-Path $taskRoot '.env.microservices'))) {
-    throw 'Private runtime config is missing. Restore it together with the matching owner volumes; see docs/AI_LOCAL_CHAT.md.'
+    throw 'Private runtime config is missing. Restore it together with the matching owner volumes; see docs/AI.md.'
 }
 & docker version --format '{{.Server.Version}}' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Start Docker Desktop, then rerun this script.' }

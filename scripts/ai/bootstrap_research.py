@@ -23,7 +23,7 @@ def main():
     subprocess.run([str(python),'-m','pip','install','-r',str(ROOT/'pipelines/requirements-research.txt'),
         '-e',str(ROOT/'packages/python-platform'),'-e',str(ROOT/'services/ai-service'),'-e',str(ROOT/'services/review-service')],check=True)
     print('Research environment ready at '+str(destination))
-    print('Set PYTHONPATH to the repository root and pipelines. See docs/AI_PORTABLE_SETUP.md for data/PDF downloads and experiments.')
+    print('Set PYTHONPATH to the repository root and pipelines. See docs/AI.md for data/PDF downloads and experiments.')
 
 
 if __name__=='__main__':

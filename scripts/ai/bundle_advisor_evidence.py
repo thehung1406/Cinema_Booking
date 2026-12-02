@@ -21,8 +21,7 @@ def main():
     add(root/".local/knowledge/raw/exploring-movie-construction.pdf", "sources/exploring-movie-construction.pdf")
     add(root/"pipelines/knowledge/sources.json", "sources/source-manifest.json")
     for path in (root/"pipelines/knowledge").glob("*.md"): add(path,"sources/"+path.name)
-    for name in ["AI_GVHD_CHECKLIST.md","AI_DATA_SOURCES.md","AI_ARCHITECTURE.md","AI_RUNBOOK.md","AI_FEATURE_PLAN.md","AI_PORTABLE_SETUP.md","AI_HUMAN_REVIEW.md"]:
-        add(root/"docs"/name, "docs/"+name)
+    add(root/"docs/AI.md", "docs/AI.md")
     snapshot=root/'docs/reports/evidence/2026-11-04'
     for path in snapshot.rglob('*'):
         if path.is_file():add(path,'shareable-evidence/'+str(path.relative_to(snapshot)).replace('\\','/'))
@@ -51,7 +50,7 @@ PDF đã thu thập nằm ở sources/exploring-movie-construction.pdf. Link ngu
 
 Các mục research, figures, eda và runs chứa kết quả validation thật. Có 18 run baseline trên một dataset và sáu run ablation bổ sung; ma trận chính vẫn 18/72, chưa đủ bốn dataset và chưa mở final test. shareable-evidence chứa snapshot đi theo Git, RAG cuối, lịch sử lỗi, nghiên cứu chunking và bằng chứng chạy CPU Docker từ source/DB mới. RAG là development pilot, chưa có người chấm groundedness.
 
-docs/AI_GVHD_CHECKLIST.md liệt kê phần đã đủ/còn thiếu. docs/AI_DATA_SOURCES.md có link tải trực tiếp và cách duyệt review phim công khai. code/ chứa mã đối chiếu; cài và chạy toàn bộ dự án theo repository/runbook. Weights lớn và dữ liệu review gốc vẫn nằm trên máy làm dự án.
+docs/AI.md tổng hợp kiến trúc, nguồn dữ liệu tải trực tiếp, quy trình duyệt review phim và các phần đã đủ/còn thiếu. code/ chứa mã đối chiếu; cài và chạy toàn bộ dự án theo repository/runbook. Weights lớn và dữ liệu review gốc vẫn nằm trên máy làm dự án.
 
 ## Nguồn và giấy phép KB
 

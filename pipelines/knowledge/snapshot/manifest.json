@@ -28,8 +28,9 @@
     }
   ],
   "graph": {
-    "release_id": "2a11f6834bd478155ce4eb8b579b8853cada33280720de7b55199cfb4f102e1d",
-    "claims": 5,
+    "release_id": "e1544e8f5e66444caafff7dfe54cc3c7688cb9a4a1fb987945176ef371bc3242",
+    "claims": 96,
+    "relations": 83,
     "curation": "pipelines/knowledge/graph-curation.v1.json"
   },
   "files": [
@@ -65,8 +66,8 @@
     },
     {
       "path": "graph/demo.cypher",
-      "bytes": 8760,
-      "sha256": "d505a49cb0592a2f5df25b44da15c9ecefa469fabdc3d0a35efd58b74ca841ab"
+      "bytes": 156690,
+      "sha256": "d76464c4d6f255f6008d5af4bb4db507ee238771139e0b7cd339e46bb76ba554"
     },
     {
       "path": "raw/exploring-movie-construction.pdf",

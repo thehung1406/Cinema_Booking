@@ -87,7 +87,7 @@ def test_prepare_messaging_rejects_invalid_saved_keys_without_exposing_them(inva
 def test_compose_uses_per_service_keys_and_sha256_caller_maps_only():
     compose_text = (ROOT / "compose.yml").read_text(encoding="utf-8")
     test_compose = (ROOT / "infra/compose/compose.migration-tests.yml").read_text(encoding="utf-8")
-    runbook = (ROOT / "docs/runbooks/notification.md").read_text(encoding="utf-8")
+    runbook = (ROOT / "RUNNING.md").read_text(encoding="utf-8")
 
     assert "INTERNAL_SERVICE_KEY" not in compose_text
     assert "INTERNAL_SERVICE_KEY" not in test_compose

@@ -1,5 +1,5 @@
 # Portable chatbot development with the API settings from compose.yml.
-# Merge with root compose.yml. Full production boot remains in final-runtime.md.
+# Merge with root compose.yml. Full production boot remains in RUNNING.md.
 services:
   gateway:
     depends_on:

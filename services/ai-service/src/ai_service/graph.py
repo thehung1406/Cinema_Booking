@@ -23,6 +23,11 @@ def normalize_excerpt(text):
     return " ".join(text.split())
 
 
+def fuzzy_alias_query(phrase):
+    seen = list(dict.fromkeys(tok for tok in phrase.split() if len(tok) >= 4))[:24]
+    return " OR ".join(f"{tok}~1" for tok in seen)
+
+
 def near_aliases(phrase, aliases):
     tokens = phrase.split()
     scores = {}
@@ -69,7 +74,11 @@ class KnowledgeGraph:
             parameters = scope_parameters | dict(phrase=phrase, near_aliases=[])
             matches = session.run(self.query, parameters).data()
             if not matches:
-                aliases = session.run(self.alias_query, scope_parameters).value("alias")
+                fuzzy_query = fuzzy_alias_query(phrase)
+                aliases = (
+                    session.run(self.alias_query, scope_parameters | {"fuzzy_query": fuzzy_query}).value("alias")
+                    if fuzzy_query else []
+                )
                 if len(aliases) > 500:
                     raise ValueError("Knowledge graph returned too many aliases")
                 scores = near_aliases(phrase, aliases)
@@ -121,31 +130,40 @@ def graph_evidence(db, graph, question, scope, limit=3):
     for match in matches:
         key = tuple(match[field] for field in ("graph_release", "source_id", "version", "checksum", "block_index", "page"))
         excerpt = match["excerpt"]
+        hop = match.get("hop", 0)
+        matched_concept = match.get("matched_concept_id", match["concept_id"])
         for chunk, doc, url in chunks[key]:
             if not excerpt or excerpt not in normalize_excerpt(chunk.content):
                 continue
             group = (match["concept_id"], match["predicate"], match["qualifier"])
             if match["status"] != "verified":
-                pending_groups.add(group)
+                if hop == 0:
+                    pending_groups.add(group)
                 break
-            groups[group].add(match["value"])
-            for alias in match["matched_aliases"]:
-                alias_concepts[alias].add(match["concept_id"])
-            if match["alias_method"] == "near":
-                alias_concepts["near candidates"].add(match["concept_id"])
+            if hop == 0:
+                groups[group].add(match["value"])
+                for alias in match["matched_aliases"]:
+                    alias_concepts[alias].add(matched_concept)
+                if match["alias_method"] == "near":
+                    alias_concepts["near candidates"].add(matched_concept)
             if match["page"]:
                 url = url.split("#", 1)[0] + f"#page={match['page']}"
+            graph_provenance = {
+                "graph_release": match["graph_release"],
+                "graph_excerpt": excerpt,
+                "concept_id": match["concept_id"],
+                "claim_id": match["claim_id"],
+                "alias_method": match["alias_method"],
+                "matched_aliases": match["matched_aliases"],
+                "graph_hop": hop,
+            }
+            if hop > 0 and match.get("relation"):
+                graph_provenance["graph_relation"] = match["relation"]
             evidence.append(dict(
                 id=f"doc:{chunk.id}", title=doc.title, text=excerpt, url=url, version=doc.version,
-                kind="document", document_id=doc.id, source_id=doc.source_id, score=match["alias_score"],
-                provenance=doc.provenance | chunk.provenance | {
-                    "graph_release": match["graph_release"],
-                    "graph_excerpt": excerpt,
-                    "concept_id": match["concept_id"],
-                    "claim_id": match["claim_id"],
-                    "alias_method": match["alias_method"],
-                    "matched_aliases": match["matched_aliases"],
-                },
+                kind="document", document_id=doc.id, source_id=doc.source_id,
+                score=match["alias_score"] * (1.0 if hop == 0 else 0.85),
+                provenance=doc.provenance | chunk.provenance | graph_provenance,
             ))
             break
     db.rollback()
@@ -155,13 +173,21 @@ def graph_evidence(db, graph, question, scope, limit=3):
         return [], "conflict"
     if pending_groups.difference(groups):
         return [], "uncertain"
-    # Allocate first slots to different sources so a single book cannot crowd out a second source.
-    unique = {item["id"]: item for item in reversed(evidence)}
-    first_by_source = {}
-    for item in reversed(list(unique.values())):
-        first_by_source.setdefault(item["source_id"], item)
-    selected = {item["id"]: item for item in first_by_source.values()}
-    return list((selected | unique).values())[:limit], "matched" if selected else "no_match"
+    # Prioritize direct hits before 1-hop related concepts and allocate first slots across distinct sources.
+    deduped = {}
+    for item in sorted(evidence, key=lambda x: x["provenance"]["graph_hop"]):
+        deduped.setdefault(item["id"], item)
+    selected = {}
+    for tier in (0, 1):
+        tier_items = [item for item in deduped.values() if (0 if item["provenance"]["graph_hop"] == 0 else 1) == tier]
+        seen_sources = set()
+        for item in tier_items:
+            if item["source_id"] not in seen_sources:
+                seen_sources.add(item["source_id"])
+                selected.setdefault(item["id"], item)
+        for item in tier_items:
+            selected.setdefault(item["id"], item)
+    return list(selected.values())[:limit], "matched" if selected else "no_match"
 
 
 def merge_evidence(text_sources, graph_sources, graph_state, limit):

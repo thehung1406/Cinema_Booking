@@ -2,7 +2,7 @@ param([int]$Port = 55432, [switch]$WithBroker)
 $ErrorActionPreference = 'Stop'
 $taskRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
 $taskPython = Join-Path $taskRoot '.local\ai-venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $taskPython)) { throw 'Create .local/ai-venv first; see docs/AI_RUNBOOK.md' }
+if (-not (Test-Path -LiteralPath $taskPython)) { throw 'Create .local/ai-venv first; see docs/AI.md' }
 $env:PYTHONUTF8 = '1'
 if ($WithBroker) { & (Join-Path $PSScriptRoot 'prepare_test_broker.ps1') }
 $taskDomains = @('AI','REVIEW','CATALOG','CINEMA','BOOKING','PAYMENT','IDENTITY','NOTIFICATION','REPORTING')

@@ -67,7 +67,29 @@ def compile_release(curation, documents):
     rows.sort(key=lambda row: row["claim_id"])
     if len({row["claim_id"] for row in rows}) != len(rows):
         raise ValueError("Duplicate curated claim")
-    return stable_id(rows), rows
+    relations = compile_relations(curation, rows)
+    return (stable_id(rows, relations) if relations else stable_id(rows)), rows
+
+
+def compile_relations(curation, rows):
+    concepts = curation["concepts"]
+    active = {row["concept_id"] for row in rows}
+    seen = set()
+    relations = []
+    for entry in curation.get("relations", []):
+        src, dst, kind = entry.get("from", ""), entry.get("to", ""), entry.get("kind", "")
+        if src not in concepts or dst not in concepts or src == dst:
+            raise ValueError(f"Invalid curated relation endpoints: {entry}")
+        if not re.fullmatch(r"[a-z0-9_-]+", kind):
+            raise ValueError(f"Invalid curated relation kind: {kind}")
+        if src not in active or dst not in active:
+            continue
+        key = (src, dst, kind)
+        if key not in seen:
+            seen.add(key)
+            relations.append({"from": src, "to": dst, "kind": kind})
+    relations.sort(key=lambda rel: (rel["from"], rel["to"], rel["kind"]))
+    return relations
 
 
 def cypher_literal(value):
@@ -80,19 +102,22 @@ def cypher_literal(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def export_cypher(release, rows):
+def export_cypher(release, rows, relations=()):
     return (cypher("schema.cypher") + "\n" +
             cypher("import.cypher").replace("$release_id", cypher_literal(release), 1)
-            .replace("$rows", cypher_literal(rows), 1).rstrip() + ";\n")
+            .replace("$rows", cypher_literal(rows), 1)
+            .replace("$relations", cypher_literal(list(relations)), 1).rstrip() + ";\n")
 
 
-def load_release(uri, username, password, database, release, rows):
+def load_release(uri, username, password, database, release, rows, relations=()):
     from neo4j import GraphDatabase
     with GraphDatabase.driver(uri, auth=(username, password)) as driver:
         for statement in cypher("schema.cypher").split(";"):
             if statement.strip():
                 driver.execute_query(statement, database_=database)
-        driver.execute_query(cypher("import.cypher"), release_id=release, rows=rows, database_=database)
+        driver.execute_query("CALL db.awaitIndexes(30)", database_=database)
+        driver.execute_query(cypher("import.cypher"), release_id=release, rows=rows,
+                             relations=list(relations), database_=database)
 
 
 def main():
@@ -106,13 +131,16 @@ def main():
         DocumentWrite.model_validate({key: value for key, value in document.items() if key != "approved"})
         for path in args.document for document in json.loads(path.read_text(encoding="utf-8"))
     ]
-    release, rows = compile_release(json.loads(args.curation.read_text(encoding="utf-8")), documents)
+    curation = json.loads(args.curation.read_text(encoding="utf-8"))
+    release, rows = compile_release(curation, documents)
+    relations = compile_relations(curation, rows)
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(export_cypher(release, rows), encoding="utf-8")
+    args.output.write_text(export_cypher(release, rows, relations), encoding="utf-8")
     if args.load:
         load_release(os.environ["AI_GRAPH_URI"], os.environ.get("AI_GRAPH_USERNAME", "neo4j"),
-                     os.environ["AI_GRAPH_PASSWORD"], os.environ.get("AI_GRAPH_DATABASE", "neo4j"), release, rows)
-    print(json.dumps({"release_id": release, "claims": len(rows),
+                     os.environ["AI_GRAPH_PASSWORD"], os.environ.get("AI_GRAPH_DATABASE", "neo4j"),
+                     release, rows, relations)
+    print(json.dumps({"release_id": release, "claims": len(rows), "relations": len(relations),
                       "sources": sorted({row["source_id"] for row in rows}), "loaded": args.load}))
 
 

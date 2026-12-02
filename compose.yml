@@ -1,4 +1,4 @@
-# Final runtime. Archives and legacy jobs are offline; see docs/runbooks/final-runtime.md.
+# Final runtime. Archives and legacy jobs are offline; see RUNNING.md.
 name: backend
 services:
   gateway:

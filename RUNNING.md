@@ -1,46 +1,99 @@
-# Cài đặt, chạy và kiểm thử
+# Cài đặt, chạy, kiểm thử và vận hành
 
-Xem [tổng quan kiến trúc và luồng nghiệp vụ](README.md) của Cinema Booking.
+Xem thêm: [Tổng quan](README.md) · [Kiến trúc & hợp đồng](docs/ARCHITECTURE.md) · [Hệ thống AI & RAG](docs/AI.md)
 
-## Chạy local
+## 1. Yêu cầu và chạy local
 
-Cần Docker Compose v2 và Python 3.11 trên máy host để chạy các script chuẩn bị và kiểm tra runtime. Cài Node 22 nếu phát triển hoặc kiểm thử web ngoài container. Chạy các lệnh sau từ gốc repo.
+Cần **Docker Compose v2** và **Python 3.11+** trên host. Cài **Node 22** nếu phát triển hoặc kiểm thử web ngoài container.
 
-```powershell
-python scripts/dev/prepare_messaging.py
-# Điền các cấu hình riêng trong .env.microservices, không commit file này.
-docker compose --env-file .env.microservices -f compose.yml build
-```
+Project Compose mặc định là `backend` (giữ nguyên volume `backend_*`). **Không đổi project name** và tránh `down -v` / `--remove-orphans` trên môi trường đã có dữ liệu. File `.env.microservices` và broker definitions là private, không commit.
 
-**Lần chạy đầu:** Làm theo thứ tự trong [runbook khởi tạo mới](docs/runbooks/final-runtime.md#khởi-tạo-mới) để migrate các database, bootstrap Reporting và bật quyền ghi. Chỉ bật Reporting consumer sau khi bootstrap hoàn tất.
-
-**Môi trường đã chuyển đổi hoặc bootstrap xong:** Khởi động và kiểm tra runtime.
+### Khởi động nhanh (môi trường đã khởi tạo)
 
 ```powershell
 docker compose --env-file .env.microservices -f compose.yml up -d
 python scripts/dev/audit_runtime.py
 ```
 
-| Địa chỉ local | Mục đích |
+| Địa chỉ local | Thành phần |
 | --- | --- |
-| http://127.0.0.1:5173 | Web |
-| http://127.0.0.1:8080/api | API qua gateway |
-| http://127.0.0.1:8080/health/ready | Readiness các service lõi |
-| http://127.0.0.1:8025 | Mailpit cho email local |
-| 127.0.0.1:8081–8089 | Notification, AI, Review, Identity, Catalog, Cinema, Booking, Payment, Reporting |
+| `http://127.0.0.1:5173` | Web (React/Vite qua Nginx proxy `/api`) |
+| `http://127.0.0.1:8080/api` | API Gateway (`/health/live`, `/health/ready`) |
+| `http://127.0.0.1:8025` | Mailpit (hộp thư local, không gửi ra Internet) |
+| `127.0.0.1:8081`–`8089` | Notification, AI, Review, Identity, Catalog, Cinema, Booking, Payment, Reporting (nền M10) |
 
-Database mới không có tài khoản, phim hay ghế mẫu. Tạo dữ liệu qua quy trình quản trị của service phụ trách. Với môi trường chuyển đổi còn giữ archive, tránh `--remove-orphans` và `down -v` để giữ các tài nguyên cũ.
+### Khởi tạo mới từ DB rỗng
 
-## Cài đặt AI và mô hình
+Chỉ dùng trên volume mới rỗng; không chạy trên DB đã có dữ liệu.
 
-- **AI trên máy mới.** Làm theo [hướng dẫn Docker CPU/GPU, tải model và dữ liệu](docs/AI_PORTABLE_SETUP.md). Cấu hình riêng, cache model và database có thể tạo lại trên máy mới. Quy trình gán nhãn và chấm thủ công ở [AI human review](docs/AI_HUMAN_REVIEW.md).
-- **Knowledge Base.** PDF và dữ liệu trích xuất dùng chung có trong Git. Chạy `python scripts/ai/restore_knowledge.py` rồi làm theo [hướng dẫn khôi phục và nạp KB](pipelines/knowledge/README.md).
-- **Đồ thị tri thức.** Xem [hướng dẫn chạy và kiểm chứng Neo4j](docs/AI_GRAPH_DEMO.md) với overlay `compose.ai-graph.yml`. Tài liệu cũng có [demo so sánh hai mô hình cảm xúc](docs/AI_GRAPH_DEMO.md#demo-so-sánh-hai-mô-hình-cảm-xúc).
-- **Mô hình cảm xúc.** Hai mô hình LR và ViSoBERT đã huấn luyện được chia sẻ bằng Git LFS. Chạy `git lfs pull`, sau đó chạy `python scripts/ai/check_sentiment_models.py`. Xem [hướng dẫn tải và kích hoạt mô hình](pipelines/models/sentiment-demo/README.md).
+1. Tạo credential và cấu hình private:
+   ```powershell
+   python scripts/dev/prepare_messaging.py
+   ```
+   Trong `.env.microservices`, bật các cờ `*_WRITES_ENABLED=true` cho các service nghiệp vụ (giữ `REPORTING_WRITES_ENABLED=false` cho bước bootstrap nếu đang chạy nền M10). Cấu hình VNPay/SMTP/AI theo môi trường.
+2. Build và khởi chạy DB, migrate và các owner API:
+   ```powershell
+   docker compose --env-file .env.microservices -f compose.yml build
+   docker compose --env-file .env.microservices -f compose.yml up -d rabbitmq mailpit identity-service catalog-service cinema-service booking-service payment-service review-service ai-service notification-api reporting-service
+   ```
+3. Tạo RBAC và tài khoản admin đầu tiên (chỉ chạy được trên Identity DB rỗng):
+   ```powershell
+   docker compose --env-file .env.microservices -f compose.yml run --rm --no-deps identity-service python -m identity_service.bootstrap
+   ```
+4. Nếu chạy nền M10 có `reporting-service`, bootstrap snapshot trước khi bật consumer:
+   ```powershell
+   docker compose --env-file .env.microservices -f compose.yml --profile migration run --rm --no-deps reporting-bootstrap
+   ```
+   Sau khi đối chiếu đủ 5 nguồn, đặt `REPORTING_WRITES_ENABLED=true` rồi chạy `up -d` và `python scripts/dev/audit_runtime.py`.
 
-## Kiểm thử
+### Phát triển riêng Web hoặc Gateway ngoài Docker
 
-Chạy bộ kiểm thử service và smoke test của worker suy luận từ gốc repo.
+- **Web (`apps/web/`):** React 19, Vite 6, React Router 7, Tailwind 4, Axios (`VITE_API_BASE_URL=/api`).
+  ```powershell
+  cd apps/web
+  npm ci
+  npm run dev
+  ```
+- **Gateway (`gateway/`):**
+  ```powershell
+  python -m pip install -r gateway/requirements-dev.txt
+  python -m uvicorn gateway.app.main:app --host 127.0.0.1 --port 8080 --no-proxy-headers --no-access-log
+  ```
+  Trong Docker Compose, Gateway chỉ tin `X-Forwarded-For` từ IP Nginx trên mạng `web-edge` (cấu hình `WEB_EDGE_SUBNET`, `WEB_EDGE_DYNAMIC_RANGE`, `WEB_PROXY_IPV4` nếu trùng subnet mạng host).
+
+## 2. Chạy AI, Knowledge Base, Neo4j và Sentiment demo
+
+Chi tiết đầy đủ về kiến trúc, dữ liệu và kịch bản kiểm chứng ở [`docs/AI.md`](docs/AI.md).
+
+- **Chatbot profile nhẹ trên máy mới (`compose.ai-local.yml`):**
+  ```powershell
+  python scripts/ai/local_stack.py prepare
+  # Đặt AI_LLM_PROVIDER=openai và AI_OPENAI_API_KEY trong .env.microservices (hoặc disabled)
+  python scripts/ai/local_stack.py up
+  python scripts/ai/local_stack.py status
+  python scripts/ai/local_stack.py admin
+  python scripts/ai/local_stack.py references
+  python scripts/ai/local_stack.py demo
+  ```
+- **Khôi phục Knowledge Base từ snapshot Git:**
+  ```powershell
+  python scripts/ai/restore_knowledge.py --check
+  python scripts/ai/restore_knowledge.py
+  ```
+  Sau đó nạp 3 file JSON vào `ai-service` và duyệt tại `/admin/documents` (quyền `knowledge.manage`).
+- **Đồ thị tri thức Neo4j:** ghép thêm `-f compose.ai-graph.yml` (cần `AI_GRAPH_PASSWORD`, `AI_GRAPH_RELEASE_ID`); xem lệnh nạp Cypher trong [`docs/AI.md`](docs/AI.md#c-đồ-thị-tri-thức-neo4j).
+- **Mô hình cảm xúc phim (Git LFS):**
+  ```powershell
+  git lfs install
+  git lfs pull
+  python scripts/ai/check_sentiment_models.py
+  docker compose --env-file .env.microservices -p backend -f compose.yml -f compose.ai-sentiment-demo.yml up -d --no-deps --build --wait review-service review-worker
+  ```
+  Chạy riêng `compose.yml` giữ phân tích cảm xúc ở trạng thái `disabled`.
+
+## 3. Kiểm thử
+
+### Backend, contracts và inference smoke (Docker)
 
 ```powershell
 python scripts/dev/prepare_messaging.py --test
@@ -49,9 +102,11 @@ docker compose -p cinema-migration-tests -f infra/compose/compose.migration-test
 docker compose -p cinema-migration-tests -f infra/compose/compose.migration-tests.yml down
 ```
 
-Chạy kiểm thử, lint và build web.
+### Gateway và Frontend
 
 ```powershell
+python -m pytest gateway/tests -q
+
 cd apps/web
 npm ci
 npm test
@@ -59,13 +114,47 @@ npm run lint
 npm run build
 ```
 
-Benchmark M10 chạy riêng để CI ổn định giữa các máy. Chạy `python -m pytest services/reporting-service/tests/benchmark_m10.py -q -s` trong test runner đã cài các service và cấu hình database cùng broker test. Xem tải, ngưỡng và bằng chứng trong [báo cáo M10](docs/migration/reporting-phase.md).
+## 4. Vận hành, bảo mật và khắc phục sự cố
 
-VNPay thật, SMTP production và mô hình đã đánh giá cần cấu hình theo môi trường triển khai. M10 không phát sinh giao dịch tiền thật, tự huấn luyện hoặc tự đưa mô hình vào vận hành. Khi tắt mô hình cảm xúc, Review để đánh giá ở trạng thái chưa có kết quả phân tích tương ứng.
+### Nguyên tắc bảo mật credential
 
-## Vận hành và lịch sử chuyển đổi
+- Mỗi service chỉ có DB owner credential riêng; không dùng broad `env_file` chung.
+- Giao tiếp nội bộ `/internal/v1/*` xác thực bằng per-service `X-Service-Key` (≥ 32 ký tự, so sánh `compare_digest`, lưu dạng SHA-256 caller map trong `compose.yml`). Gateway luôn chặn `/api/internal/*`.
+- JWT signing key ring chỉ ở Identity; VNPay merchant key chỉ ở Payment; SMTP credential chỉ ở Notification dispatcher.
+- Không xoay vòng credential bằng cách xóa `.env.microservices` khi volume broker/DB còn giữ mật khẩu cũ.
 
-- [Runbook runtime](docs/runbooks/final-runtime.md) — khởi tạo, giám sát và phục hồi.
-- [Cấu trúc microservices](PROJECT_STRUCTURE_MICROSERVICES.md) — ranh giới service và các luồng chính.
-- [Kế hoạch chuyển đổi M1–M10](MICROSERVICES_MIGRATION_PLAN.md) — các mốc chuyển đổi và tiêu chí kiểm chứng.
-- [OpenAPI monolith](contracts/openapi/monolith.v1.json) và [kết quả dọn source](docs/migration/backend-removal.md) — hợp đồng lịch sử và bằng chứng chuyển test/CI sang các package service cùng fixture SQL độc lập.
+### Giám sát và xử lý Notification / Outbox
+
+- Trạng thái delivery: `PENDING → PROCESSING → SENT`, lỗi quá số lần chuyển `DEAD` (lịch sử trong `delivery_attempts`). Gửi SMTP theo cơ chế *at-least-once* kèm `Message-ID` cố định theo đơn để truy vết.
+- Kiểm tra hàng đợi RabbitMQ (không in nội dung email):
+  ```powershell
+  docker compose --env-file .env.microservices -f compose.yml exec rabbitmq rabbitmqctl -q list_queues -p /cinema-private name messages_ready messages_unacknowledged
+  ```
+- **Retry job `DEAD` có audit** (yêu cầu `OPERATOR_SERVICE_KEY` và bearer token ADMIN có quyền `notifications.manage` trong biến môi trường `CINEMA_ADMIN_TOKEN`):
+  ```powershell
+  $runtimeKeys = Get-Content .env.microservices -Raw | ConvertFrom-StringData
+  $headers = @{
+    'X-Service-Key' = $runtimeKeys.OPERATOR_SERVICE_KEY
+    Authorization   = "Bearer $env:CINEMA_ADMIN_TOKEN"
+  }
+  Invoke-RestMethod -Uri 'http://127.0.0.1:8081/internal/v1/deliveries/summary' -Headers $headers
+  $body = @{ reason = 'Đã sửa cấu hình SMTP' } | ConvertTo-Json
+  Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8081/internal/v1/deliveries/JOB_UUID/retry' -Headers $headers -ContentType 'application/json' -Body $body
+  ```
+- Payload hỏng trong DLQ (`notification.email.dead.v1`) phải kiểm tra nguyên nhân ở producer trước, không replay hàng loạt hoặc đổi `event_id` để vượt qua dedup.
+
+### Backup và restore DB theo owner
+
+Dừng writer/worker của service liên quan trước khi chụp, sau đó chạy từ root:
+
+```powershell
+./scripts/migration/backup-restore.ps1 -Container backend-booking-db-1
+```
+
+Script thực hiện `pg_dump` custom format vào `tmp/db-backups/` (gitignored), tạo DB thử nghiệm mới `cinema_restore_test_*`, chạy `pg_restore --exit-on-error`, so sánh revision/số bảng/row count/checksum từng bảng và ghi `latest-manifest.json`. Không dùng `pg_restore --clean` đè trực tiếp lên DB đang chạy.
+
+### Lưu ý khi sự cố và nâng cấp
+
+- **Nâng cấp schema:** dừng relay/worker liên quan → chạy `alembic upgrade head` cho từng owner DB → khởi động lại API trước khi bật worker/relay.
+- **Sự cố Payment đã có callback thật:** ưu tiên sửa tiến (forward repair) có đối soát provider, không khôi phục đè DB làm mất bản ghi thanh toán.
+- **Giữ archive:** không chạy `docker compose down -v` trên môi trường dữ liệu thật; chỉ dọn dữ liệu archive sau khi đã backup ngoài volume và kiểm chứng restore.
