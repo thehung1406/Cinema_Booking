@@ -408,6 +408,7 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
 
     # Re-check PG after Redis write in case a payment committed BOOKED or gate closed mid-flight.
     db.rollback()
+    failure = None
     try:
         fresh_cfg = configuration(db, show_id, require_open=True)
         raced = fresh_cfg.digest() != config.digest() or bool(
@@ -419,7 +420,8 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
                 )
             ).first()
         )
-    except HTTPException:
+    except HTTPException as exc:
+        failure = exc
         raced = True
     if raced:
         if added_ids:
@@ -427,6 +429,8 @@ def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
                 _release_redis(show_id, added_ids, user_id, expected_expires_ms=expires_ms)
             except RedisUnavailableError:
                 pass
+        if failure is not None:
+            raise failure
         raise HTTPException(409, "Ghế đang được giữ hoặc đã bán")
 
     return [

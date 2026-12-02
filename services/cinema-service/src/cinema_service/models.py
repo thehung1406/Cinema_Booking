@@ -90,11 +90,8 @@ class Showtime(Base):
     end_time: Mapped[time]
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE", server_default="ACTIVE")
     catalog_film_snapshot: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
-    sales_version: Mapped[int] = mapped_column(default=0, server_default="0")
-    control_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
     sales_state: Mapped[str] = mapped_column(String(30), default="CLOSED", server_default="CLOSED")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    sales_acknowledged: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     @property
     def format(self): return self.catalog_film_snapshot.get("format_name", "")

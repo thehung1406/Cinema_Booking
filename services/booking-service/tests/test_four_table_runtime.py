@@ -125,3 +125,27 @@ def test_payment_result_and_booked_seat_are_permanent(live):
                 "UPDATE seat_status SET status='AVAILABLE'"):
         with engine.begin() as conn, pytest.raises(DBAPIError):
             conn.execute(text(sql))
+
+
+@pytest.mark.parametrize('change',['closed','price','outage'])
+def test_hold_revalidation_releases_only_new_seats(live,monkeypatch,change):
+    import copy
+    from fastapi import HTTPException
+    engine,config=live
+    with Session(engine) as db: reservations.hold(db,1,[1],1)
+    calls=0
+    def read(*args,**kwargs):
+        nonlocal calls
+        calls+=1
+        changed=copy.deepcopy(config)
+        if calls>1:
+            if change=='outage': raise HTTPException(503,'Cinema unavailable')
+            if change=='closed': changed['is_open']=False
+            if change=='price': changed['seats'][1]['price']='90000.00'
+        return changed
+    monkeypatch.setattr(sales,'_read',read)
+    with Session(engine) as db,pytest.raises(HTTPException) as error:
+        reservations.hold(db,1,[2],1)
+    assert error.value.status_code==(503 if change=='outage' else 409)
+    holds=reservations.showtime_holds(1,[1,2])
+    assert list(holds)==[1] and holds[1][0]==1

@@ -126,7 +126,7 @@ def create_router(app, engine, settings, logger):
     def ready():
         try:
             with engine.connect() as conn:
-                conn.execute(text("SELECT sales_acknowledged FROM showtimes LIMIT 0"))
+                conn.execute(text("SELECT sales_state FROM showtimes LIMIT 0"))
         except SQLAlchemyError:
             return JSONResponse(
                 {"status": "not_ready", "service": "cinema"}, status_code=503
@@ -538,7 +538,7 @@ def create_router(app, engine, settings, logger):
         db=Depends(database),
     ):
         query = select(Showtime).where(
-            or_(Showtime.deleted_at.is_(None), service.pending_showtime_deletion())
+            Showtime.deleted_at.is_(None)
         )
         if film_id:
             query = query.where(Showtime.film_id == film_id)
