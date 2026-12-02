@@ -17,6 +17,7 @@ from gateway.app.routing import owner
     ("/admin/showtimes/1/sales/close", "cinema"), ("/admin/rooms/1/seats", "cinema"), ("/seats/showtime/1", "booking"),
     ("/payment/vnpay-ipn", "payment"), ("/admin/documents/1", "ai"),
     ("/admin/payment-reconciliation", "payment"), ("/admin/payment-reconciliation/case/retry", "payment"),
+    ("/user/profile", "identity"), ("/user/password", "identity"), ("/users/1", "legacy"),
     ("/admin/employees", "identity"), ("/admin/reports", "reporting"),
     ("/admin/catalog", "legacy"), ("/authentic", "legacy"),
 ])
@@ -120,3 +121,46 @@ def test_final_gateway_readiness_and_unknown_routes_do_not_contact_retired_monol
         assert client.get('/api/admin/reports.csv').status_code==200
         assert client.get('/api/unknown-retired-route').status_code==404
     assert set(requests)=={'identity','reporting'}
+
+
+def test_user_profile_and_password_route_to_identity_preserving_auth_and_cookies():
+    seen = []
+    upstream = FastAPI()
+
+    @upstream.put("/{path:path}")
+    def echo(request: Request):
+        seen.append((request.url.hostname, request.url.path, request.headers.get("authorization")))
+        from fastapi.responses import JSONResponse
+        resp = JSONResponse({"owner": request.url.hostname, "path": request.url.path})
+        if request.url.path == "/user/password":
+            resp.set_cookie("refresh_token", "new-rt", httponly=True, path="/api/auth")
+        return resp
+
+    cfg = GatewaySettings(
+        _env_file=None,
+        monolith_url="http://legacy",
+        upstreams={"identity": "http://identity:8084"},
+        enabled_domains=["identity"],
+    )
+    with TestClient(create_app(cfg, transport=httpx.ASGITransport(app=upstream))) as client:
+        profile_resp = client.put(
+            "/api/user/profile",
+            headers={"Authorization": "Bearer customer-jwt"},
+            json={"full_name": "Khách", "email": "k@example.com", "phone": None},
+        )
+        assert profile_resp.status_code == 200
+        assert profile_resp.json() == {"owner": "identity", "path": "/user/profile"}
+
+        password_resp = client.put(
+            "/api/user/password",
+            headers={"Authorization": "Bearer customer-jwt"},
+            json={"current_password": "old-password", "new_password": "new-password"},
+        )
+        assert password_resp.status_code == 200
+        assert password_resp.json() == {"owner": "identity", "path": "/user/password"}
+        assert "refresh_token=new-rt" in password_resp.headers["set-cookie"]
+
+    assert seen == [
+        ("identity", "/user/profile", "Bearer customer-jwt"),
+        ("identity", "/user/password", "Bearer customer-jwt"),
+    ]

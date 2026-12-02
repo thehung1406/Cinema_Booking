@@ -58,9 +58,9 @@ _UNAVAILABLE = "Dịch vụ xác thực tạm thời không khả dụng"
 _TOO_MANY = "Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau."
 
 
-def _bucket(prefix: str, value: str) -> str:
+def _bucket(namespace: str, prefix: str, value: str) -> str:
     digest = sha256(value.encode("utf-8")).hexdigest()
-    return f"identity:login:fail:{prefix}:{digest}"
+    return f"identity:{namespace}:fail:{prefix}:{digest}"
 
 
 class LoginRateLimiter:
@@ -71,17 +71,21 @@ class LoginRateLimiter:
         window_seconds: int = 900,
         max_per_user: int = 5,
         max_per_ip: int = 20,
+        namespace: str = "login",
+        too_many_message: str = _TOO_MANY,
         logger=None,
     ):
         self.cache = cache
         self.window_seconds = window_seconds
         self.max_per_user = max_per_user
         self.max_per_ip = max_per_ip
+        self.namespace = namespace
+        self.too_many_message = too_many_message
         self.logger = logger
 
     def _keys(self, ip: str, username: str) -> tuple[str, str, str, str]:
-        ip_key = _bucket("ip", ip.strip())
-        user_key = _bucket("user", username.strip().lower())
+        ip_key = _bucket(self.namespace, "ip", ip.strip())
+        user_key = _bucket(self.namespace, "user", username.strip().lower())
         return ip_key, user_key, f"{ip_key}:pending", f"{user_key}:pending"
 
     def reserve(self, ip: str, username: str) -> str:
@@ -105,7 +109,7 @@ class LoginRateLimiter:
         if retry_after > 0:
             raise HTTPException(
                 429,
-                _TOO_MANY,
+                self.too_many_message,
                 headers={"Retry-After": str(retry_after)},
             )
         return reservation

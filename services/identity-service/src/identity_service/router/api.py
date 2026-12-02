@@ -24,6 +24,8 @@ from ..schemas import (
     RoleAssignment,
     PermissionAssignment,
     ProfileRequest,
+    ProfileUpdate,
+    PasswordChangeRequest,
     EmployeeCreate,
     EmployeeWrite,
     AccountStatus,
@@ -107,6 +109,15 @@ def create_router(app, engine, settings, logger, cache=None):
         max_per_ip=settings.login_max_attempts_per_ip,
         logger=logger,
     )
+    password_limiter = LoginRateLimiter(
+        cache,
+        window_seconds=settings.login_rate_window_seconds,
+        max_per_user=settings.login_max_attempts_per_user,
+        max_per_ip=settings.login_max_attempts_per_ip,
+        namespace="password-change",
+        too_many_message="Quá nhiều lần đổi mật khẩu thất bại. Vui lòng thử lại sau.",
+        logger=logger,
+    )
 
     def database():
         with Session(engine) as db:
@@ -144,7 +155,10 @@ def create_router(app, engine, settings, logger, cache=None):
 
     def get_user(db, user_id):
         user = db.scalar(
-            select(User).where(User.id == user_id).with_for_update(of=User)
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update(of=User)
+            .execution_options(populate_existing=True)
         )
         if user is None:
             raise HTTPException(404, "Không tìm thấy tài khoản")
@@ -277,7 +291,7 @@ def create_router(app, engine, settings, logger, cache=None):
                 .with_for_update(of=User)
                 .execution_options(populate_existing=True)
             )
-            if not locked or not locked.is_active:
+            if not locked or not locked.is_active or locked.password != candidate_hash:
                 outcome = "failure"
                 raise HTTPException(401, "Invalid username or password")
             access, refresh, max_age = tokens.login(db, settings, locked)
@@ -320,6 +334,78 @@ def create_router(app, engine, settings, logger, cache=None):
         commit(db)
         clear_refresh_cookie(response, settings)
         return {"success": True, "message": "Logged out successfully"}
+
+    @router.put("/user/profile", dependencies=[Depends(writes)])
+    def update_profile(
+        body: ProfileUpdate,
+        user=Depends(current),
+        db=Depends(database),
+    ):
+        row = get_user(db, user.id)
+        row.full_name = body.full_name
+        row.email = str(body.email)
+        row.phone = body.phone
+        commit(db)
+        return profile(row)
+
+    @router.put("/user/password", dependencies=[Depends(writes)])
+    def change_password(
+        body: PasswordChangeRequest,
+        request: Request,
+        response: Response,
+        token=Depends(bearer),
+        db=Depends(database),
+    ):
+        user, session = tokens.validate(db, settings, token)
+        user_id, session_id, candidate_hash = user.id, session.id, user.password
+        # Release the read transaction before touching Redis or bcrypt.
+        db.rollback()
+        client_ip = extract_client_ip(request, require_valid_ip=False, fallback="unknown")
+        rate_key = str(user_id)
+        reservation = password_limiter.reserve(client_ip, rate_key)
+        outcome = "aborted"
+        try:
+            if not tokens.verify_password(body.current_password, candidate_hash):
+                outcome = "failure"
+                raise HTTPException(400, "Mật khẩu hiện tại không chính xác")
+            if body.new_password == body.current_password:
+                raise HTTPException(400, "Mật khẩu mới phải khác mật khẩu hiện tại")
+            new_hash = tokens.passwords.hash(body.new_password)
+            locked = db.scalar(
+                select(User)
+                .where(User.id == user_id)
+                .with_for_update(of=User)
+                .execution_options(populate_existing=True)
+            )
+            locked_session = db.scalar(
+                select(LoginSession)
+                .where(LoginSession.id == session_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if not locked or not locked.is_active:
+                raise HTTPException(403, "Tài khoản đã bị khóa")
+            if (
+                not locked_session
+                or locked_session.revoked_at
+                or tokens.aware(locked_session.expires_at) <= utcnow()
+            ):
+                raise HTTPException(401, "Session expired or revoked")
+            if locked.password != candidate_hash:
+                raise HTTPException(409, "Mật khẩu đã thay đổi ở phiên khác; vui lòng thử lại")
+            locked.password = new_hash
+            db.execute(
+                update(LoginSession)
+                .where(LoginSession.user_id == locked.id, LoginSession.revoked_at.is_(None))
+                .values(revoked_at=utcnow())
+            )
+            access, refresh, max_age = tokens.login(db, settings, locked)
+            commit(db)
+            outcome = "success"
+        finally:
+            password_limiter.finish(client_ip, rate_key, reservation, outcome=outcome)
+        set_refresh_cookie(response, settings, refresh, max_age)
+        return {"access_token": access, "token_type": "bearer", "message": "Đổi mật khẩu thành công"}
 
     @router.get("/admin/session")
     def admin_session(user=Depends(management), db=Depends(database)):

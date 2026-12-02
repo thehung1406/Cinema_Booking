@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import axios from 'axios';
-import { api, createResponseErrorHandler } from '../src/config/api.js';
+import { api, createResponseErrorHandler, runSessionRotation } from '../src/config/api.js';
 
 const httpError = (config, status, data = { detail: 'Unauthorized' }) => {
   const err = new Error(`Request failed with status code ${status}`);
@@ -278,4 +278,127 @@ test('a 401 from a retried request ends the matching session without another ref
   assert.equal(refreshCalls, 1);
   assert.deepEqual(bookingAuth, [`Bearer ${expiredAccess}`, `Bearer ${freshAccess}`]);
   assert.deepEqual(state(), { token: null, cleared: 1, redirects: 1 });
+});
+
+test('runSessionRotation aborts without sending request when another tab changed session before lock', async () => {
+  let lockBusy = true;
+  let releaseLock;
+  const gate = new Promise((resolve) => {
+    releaseLock = () => {
+      lockBusy = false;
+      resolve();
+    };
+  });
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      async request(_name, callback) {
+        if (lockBusy) await gate;
+        return callback(true);
+      },
+    },
+  });
+
+  const session = { token: freshAccess };
+  let requestCalls = 0;
+  let saved = 0;
+
+  const pending = runSessionRotation(
+    async () => {
+      requestCalls += 1;
+      return ok({}, { access_token: accessToken('rotated-a', '1', 'new') });
+    },
+    {
+      getToken: () => session.token,
+      saveAccessToken: (next) => {
+        saved += 1;
+        session.token = next;
+      },
+    },
+  );
+
+  // Another tab logs in as account B before Tab A acquires the lock.
+  session.token = otherAccess;
+  releaseLock();
+
+  const result = await pending;
+  assert.deepEqual(result, { applied: false, sessionChanged: true });
+  assert.equal(requestCalls, 0);
+  assert.equal(saved, 0);
+  assert.equal(session.token, otherAccess);
+});
+
+test('runSessionRotation skips saving rotated token if another tab switched account mid-flight without locks', async () => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  const session = { token: freshAccess };
+  let saved = 0;
+
+  const result = await runSessionRotation(
+    async () => {
+      session.token = otherAccess;
+      return ok({}, { access_token: accessToken('rotated-a', '1', 'new') });
+    },
+    {
+      getToken: () => session.token,
+      saveAccessToken: (next) => {
+        saved += 1;
+        session.token = next;
+      },
+    },
+  );
+
+  assert.equal(result.applied, false);
+  assert.equal(result.sessionChanged, true);
+  assert.equal(saved, 0);
+  assert.equal(session.token, otherAccess);
+});
+
+test('runSessionRotation refreshes an expired token once inside the lock without deadlock and rejects wrong-sub tokens', async () => {
+  const session = { token: expiredAccess };
+  let refreshCalls = 0;
+  const attempts = [];
+  const { client } = createTestClient(async (config) => {
+    if (config.url === '/auth/refresh') {
+      refreshCalls += 1;
+      return ok(config, { access_token: freshAccess, token_type: 'bearer' });
+    }
+    throw httpError(config, 404);
+  }, session);
+
+  const rotatedA = accessToken('rotated-a', '1', 'new');
+  const result = await runSessionRotation(
+    async (token) => {
+      attempts.push(token);
+      if (token === expiredAccess) throw httpError({ url: '/user/password' }, 401);
+      return ok({ url: '/user/password' }, { access_token: rotatedA, token_type: 'bearer' });
+    },
+    {
+      client,
+      getToken: () => session.token,
+      saveAccessToken: (next) => {
+        session.token = next;
+      },
+    },
+  );
+
+  assert.equal(result.applied, true);
+  assert.equal(result.sessionChanged, false);
+  assert.equal(refreshCalls, 1);
+  assert.deepEqual(attempts, [expiredAccess, freshAccess]);
+  assert.equal(session.token, rotatedA);
+
+  // Reject a response token whose subject belongs to another user.
+  const wrongSub = await runSessionRotation(
+    async () => ok({}, { access_token: otherAccess, token_type: 'bearer' }),
+    {
+      client,
+      getToken: () => session.token,
+      saveAccessToken: (next) => {
+        session.token = next;
+      },
+    },
+  );
+  assert.equal(wrongSub.applied, false);
+  assert.equal(wrongSub.sessionChanged, true);
+  assert.equal(session.token, rotatedA);
 });

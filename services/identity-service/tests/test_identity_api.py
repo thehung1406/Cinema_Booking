@@ -510,3 +510,344 @@ def test_users_manage_only_cannot_modify_or_lock_privileged_accounts(identity_cl
         headers=admin,
         json={"is_active": False},
     ).status_code == 200
+
+
+def test_customer_profile_update_allows_only_profile_fields_and_guards_email_uniqueness(
+    identity_client, identity_settings
+):
+    user = register(identity_client)
+    other = register(identity_client, "other_customer")
+    auth = bearer(login(identity_client))
+
+    assert (
+        identity_client.put(
+            "/user/profile",
+            json={"full_name": "Anon", "email": "anon@example.com", "phone": None},
+        ).status_code
+        == 401
+    )
+
+    updated = identity_client.put(
+        "/user/profile",
+        headers=auth,
+        json={"full_name": "  Khách Hàng Mới  ", "email": "customer.new@example.com", "phone": ""},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json() == {
+        "id": user["id"],
+        "username": "customer",
+        "email": "customer.new@example.com",
+        "full_name": "Khách Hàng Mới",
+        "phone": None,
+        "role": "USER",
+    }
+
+    # Keeping the same email and updating phone succeeds.
+    keep_email = identity_client.put(
+        "/user/profile",
+        headers=auth,
+        json={"full_name": "Khách Hàng Mới", "email": "customer.new@example.com", "phone": "0901234567"},
+    )
+    assert keep_email.status_code == 200
+    assert keep_email.json()["phone"] == "0901234567"
+
+    # Cannot take another user's email.
+    duplicate = identity_client.put(
+        "/user/profile",
+        headers=auth,
+        json={"full_name": "Khách Hàng Mới", "email": other["email"], "phone": None},
+    )
+    assert duplicate.status_code == 409
+
+    # Mass-assignment / extra fields are rejected.
+    for extra in (
+        {"role_id": 2},
+        {"role": "ADMIN"},
+        {"is_active": False},
+        {"username": "hijack"},
+        {"password": "New-password-123"},
+        {"id": 999},
+    ):
+        resp = identity_client.put(
+            "/user/profile",
+            headers=auth,
+            json={"full_name": "Khách Hàng Mới", "email": "customer.new@example.com", "phone": None, **extra},
+        )
+        assert resp.status_code == 422, extra
+
+    identity_settings.writes_enabled = False
+    assert (
+        identity_client.put(
+            "/user/profile",
+            headers=auth,
+            json={"full_name": "Frozen", "email": "customer.new@example.com", "phone": None},
+        ).status_code
+        == 503
+    )
+
+
+def test_customer_password_change_rotates_session_and_revokes_all_prior_sessions(
+    identity_client, identity_store
+):
+    import os
+
+    register(identity_client)
+    s1_pair, s1_rt, _ = login_with_cookie(identity_client)
+    s2_pair, s2_rt, _ = login_with_cookie(identity_client)
+    s1_sid = jwt.get_unverified_claims(s1_rt)["sid"]
+
+    resp = identity_client.put(
+        "/user/password",
+        headers=bearer(s1_pair),
+        json={"current_password": "Strong-test-password", "new_password": "Updated-test-password"},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "refresh_token" not in body
+    assert body["token_type"] == "bearer"
+    new_access = body["access_token"]
+    new_rt = resp.cookies["refresh_token"]
+    assert new_access != s1_pair["access_token"]
+    assert new_rt != s1_rt
+    assert "httponly" in resp.headers["set-cookie"].lower()
+
+    # All prior sessions (current old session and other devices) are revoked immediately.
+    private = {"X-Service-Key": os.environ["BOOKING_SERVICE_KEY"]}
+    for old_pair, old_rt in ((s1_pair, s1_rt), (s2_pair, s2_rt)):
+        assert identity_client.get("/auth/me", headers=bearer(old_pair)).status_code == 401
+        assert identity_client.post("/auth/refresh", cookies={"refresh_token": old_rt}).status_code == 401
+        assert (
+            identity_client.post(
+                "/internal/v1/auth/introspect", headers=private, json={"token": old_pair["access_token"]}
+            ).status_code
+            == 401
+        )
+    with Session(identity_store) as db:
+        assert db.get(LoginSession, s1_sid).revoked_at is not None
+
+    # New rotated session works normally.
+    assert identity_client.get("/auth/me", headers={"Authorization": "Bearer " + new_access}).status_code == 200
+    refreshed = identity_client.post("/auth/refresh", cookies={"refresh_token": new_rt})
+    assert refreshed.status_code == 200
+
+    # Old password fails; new password logs in.
+    assert (
+        identity_client.post("/auth/login", data={"username": "customer", "password": "Strong-test-password"}).status_code
+        == 401
+    )
+    assert (
+        identity_client.post("/auth/login", data={"username": "customer", "password": "Updated-test-password"}).status_code
+        == 200
+    )
+
+
+def test_password_change_validation_wrong_current_rate_limit_and_deferred_lock(
+    identity_client, identity_store, identity_cache, monkeypatch
+):
+    from sqlalchemy import event
+    from identity_service import tokens
+
+    user = register(identity_client)
+    pair = login(identity_client)
+    auth = bearer(pair)
+
+    # Same password returns 400 only after verifying current_password.
+    same = identity_client.put(
+        "/user/password",
+        headers=auth,
+        json={"current_password": "Strong-test-password", "new_password": "Strong-test-password"},
+    )
+    assert same.status_code == 400
+
+    # Oversized (>72 UTF-8 bytes) or too short (<8 chars) new password returns 422.
+    assert (
+        identity_client.put(
+            "/user/password",
+            headers=auth,
+            json={"current_password": "Strong-test-password", "new_password": "short"},
+        ).status_code
+        == 422
+    )
+    assert (
+        identity_client.put(
+            "/user/password",
+            headers=auth,
+            json={"current_password": "Strong-test-password", "new_password": "ắ" * 25},
+        ).status_code
+        == 422
+    )
+
+    # Wrong current password returns 400 (never 401) and rate-limits after 5 failures.
+    for _ in range(5):
+        wrong = identity_client.put(
+            "/user/password",
+            headers={**auth, "X-Real-IP": "203.0.113.70"},
+            json={"current_password": "wrong-password", "new_password": "New-password-123"},
+        )
+        assert wrong.status_code == 400
+
+    limited = identity_client.put(
+        "/user/password",
+        headers={**auth, "X-Real-IP": "203.0.113.71"},
+        json={"current_password": "Strong-test-password", "new_password": "New-password-123"},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["retry-after"]) > 0
+
+    # Redis outage fails closed with 503.
+    identity_cache.fail = True
+    assert (
+        identity_client.put(
+            "/user/password",
+            headers={**auth, "X-Real-IP": "203.0.113.72"},
+            json={"current_password": "Strong-test-password", "new_password": "New-password-123"},
+        ).status_code
+        == 503
+    )
+    identity_cache.fail = False
+    identity_cache.counts.clear()
+    identity_cache.ttls.clear()
+
+    # Verify DB FOR UPDATE lock is acquired only AFTER bcrypt verify/hash.
+    statements_before = []
+    statements_after = []
+    seen_verify = False
+    real_verify = tokens.passwords.verify
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        if "FROM users" in statement:
+            (statements_after if seen_verify else statements_before).append(statement)
+
+    def spy_verify(secret, hash_value):
+        nonlocal seen_verify
+        seen_verify = True
+        return real_verify(secret, hash_value)
+
+    event.listen(identity_store, "before_cursor_execute", before_cursor_execute)
+    monkeypatch.setattr(tokens.passwords, "verify", spy_verify)
+    try:
+        ok = identity_client.put(
+            "/user/password",
+            headers={**auth, "X-Real-IP": "203.0.113.73"},
+            json={"current_password": "Strong-test-password", "new_password": "New-password-123"},
+        )
+        assert ok.status_code == 200
+    finally:
+        event.remove(identity_store, "before_cursor_execute", before_cursor_execute)
+
+    assert statements_before and all("FOR UPDATE" not in s for s in statements_before)
+    assert any("FOR UPDATE" in s for s in statements_after)
+
+    # TOCTOU: if account is deactivated during bcrypt verify, password change is rejected with 403.
+    fresh_auth = bearer(ok.json())
+
+    def lock_during_verify(secret, hash_value):
+        res = real_verify(secret, hash_value)
+        with Session(identity_store) as side_db:
+            row = side_db.get(User, user["id"])
+            row.is_active = False
+            side_db.commit()
+        return res
+
+    monkeypatch.setattr(tokens.passwords, "verify", lock_during_verify)
+    raced = identity_client.put(
+        "/user/password",
+        headers={**fresh_auth, "X-Real-IP": "203.0.113.74"},
+        json={"current_password": "New-password-123", "new_password": "Another-password-123"},
+    )
+    assert raced.status_code == 403
+
+
+def test_login_rejects_stale_password_hash_when_password_changes_during_verify(
+    identity_client, identity_store, monkeypatch
+):
+    from identity_service import tokens
+
+    user = register(identity_client)
+    real_verify = tokens.passwords.verify
+
+    def change_password_during_verify(secret, hash_value):
+        ok = real_verify(secret, hash_value)
+        if ok:
+            with Session(identity_store) as side_db:
+                row = side_db.get(User, user["id"])
+                row.password = tokens.passwords.hash("Updated-test-password")
+                side_db.commit()
+        return ok
+
+    monkeypatch.setattr(tokens.passwords, "verify", change_password_during_verify)
+    resp = identity_client.post(
+        "/auth/login",
+        data={"username": "customer", "password": "Strong-test-password"},
+        headers={"X-Real-IP": "203.0.113.75"},
+    )
+    assert resp.status_code == 401
+    with Session(identity_store) as db:
+        assert db.scalar(select(LoginSession).where(LoginSession.user_id == user["id"])) is None
+
+
+def test_failed_logins_do_not_exhaust_password_change_rate_limit(identity_client):
+    user = register(identity_client)
+    auth = bearer(login(identity_client))
+
+    for idx in range(20):
+        username = (
+            str(user["id"])
+            if idx < 5
+            else (f"password-change:{user['id']}" if idx < 10 else f"intruder-{idx}")
+        )
+        failed = identity_client.post(
+            "/auth/login",
+            data={"username": username, "password": "wrong-password"},
+            headers={"X-Real-IP": "203.0.113.80"},
+        )
+        assert failed.status_code == 401
+
+    assert (
+        identity_client.post(
+            "/auth/login",
+            data={"username": "customer", "password": "Strong-test-password"},
+            headers={"X-Real-IP": "203.0.113.80"},
+        ).status_code
+        == 429
+    )
+    ok = identity_client.put(
+        "/user/password",
+        headers={**auth, "X-Real-IP": "203.0.113.80"},
+        json={"current_password": "Strong-test-password", "new_password": "New-password-123"},
+    )
+    assert ok.status_code == 200
+
+
+def test_concurrent_profile_update_reloads_locked_row_with_populate_existing(
+    identity_client, identity_store, monkeypatch
+):
+    from identity_service import tokens
+
+    user = register(identity_client)
+    auth = bearer(login(identity_client))
+    real_validate = tokens.validate
+    mutated = False
+
+    def validate_and_side_edit(db, settings, token, kind="access", *, lock=False):
+        nonlocal mutated
+        result = real_validate(db, settings, token, kind, lock=lock)
+        if not mutated:
+            mutated = True
+            with Session(identity_store) as side_db:
+                row = side_db.get(User, user["id"])
+                row.full_name = "Concurrent Edit"
+                side_db.commit()
+        return result
+
+    monkeypatch.setattr(tokens, "validate", validate_and_side_edit)
+    resp = identity_client.put(
+        "/user/profile",
+        headers=auth,
+        json={"full_name": "Customer", "email": user["email"], "phone": None},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["full_name"] == "Customer"
+    with Session(identity_store) as db:
+        assert db.get(User, user["id"]).full_name == "Customer"
+

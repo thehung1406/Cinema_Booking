@@ -125,6 +125,112 @@ async function checkConcurrentPaymentRefresh() {
   await paymentPage.close();
 }
 
+async function checkProfileAndPasswordChange() {
+  const accountPage = await browser.newPage();
+  accountPage.on('pageerror', e => errors.push(e.message));
+  const jwtToken = (sid, sub, jti) =>
+    `header.${Buffer.from(JSON.stringify({ sid, sub, jti })).toString('base64url')}.signature`;
+  const initialToken = jwtToken('sess-a', '7', '1');
+  const freshToken = jwtToken('sess-a2', '7', '2');
+  const accountBToken = jwtToken('sess-b', '8', '1');
+  await accountPage.addInitScript(access_token => {
+    if (!localStorage.getItem('userInfo')) {
+      localStorage.setItem('userInfo', JSON.stringify({
+        id: 7, username: 'auth-test', full_name: 'Người kiểm thử',
+        email: 'auth-test@example.com', phone: '0900000000', role: 'USER', access_token,
+      }));
+    }
+  }, initialToken);
+
+  const passwordCalls = [];
+  let accountRefreshes = 0;
+  let holdPasswordResponse = null;
+  await accountPage.route('**/*', async route => {
+    const request = route.request();
+    if (!['fetch', 'xhr'].includes(request.resourceType())) return route.continue();
+    const path = new URL(request.url()).pathname.replace(/^\/api/, '');
+    if (path === '/bookings') return route.fulfill({ json: [] });
+    if (path === '/auth/refresh') {
+      accountRefreshes += 1;
+      return route.fulfill({ status: 401, json: { detail: 'No refresh cookie' } });
+    }
+    if (path === '/user/password') {
+      assert.equal(request.method(), 'PUT');
+      const payload = request.postDataJSON();
+      passwordCalls.push(payload);
+      if (holdPasswordResponse) await holdPasswordResponse;
+      if (payload.current_password !== 'Strong-test-password') {
+        return route.fulfill({ status: 400, json: { detail: 'Mật khẩu hiện tại không chính xác' } });
+      }
+      return route.fulfill({ json: { access_token: freshToken, token_type: 'bearer', message: 'Đổi mật khẩu thành công' } });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await accountPage.goto(base + '/user-info');
+  await accountPage.getByRole('heading', { name: 'Thông tin & đơn vé', exact: true }).waitFor();
+  await accountPage.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+  await accountPage.locator('form').last().evaluate(form => { form.noValidate = true; });
+
+  await accountPage.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('Strong-test-password');
+  await accountPage.getByLabel('Mật khẩu mới', { exact: true }).fill('New-password-1');
+  await accountPage.getByLabel('Xác nhận mật khẩu mới', { exact: true }).fill('Mismatch-1');
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await accountPage.getByRole('alert').filter({ hasText: 'Mật khẩu xác nhận không khớp' }).waitFor();
+  assert.equal(passwordCalls.length, 0);
+
+  await accountPage.getByLabel('Mật khẩu mới', { exact: true }).fill('1234567');
+  await accountPage.getByLabel('Xác nhận mật khẩu mới', { exact: true }).fill('1234567');
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await accountPage.getByRole('alert').filter({ hasText: 'Mật khẩu phải có ít nhất 8 ký tự' }).waitFor();
+  assert.equal(passwordCalls.length, 0);
+
+  await accountPage.getByLabel('Mật khẩu mới', { exact: true }).fill('ắ'.repeat(25));
+  await accountPage.getByLabel('Xác nhận mật khẩu mới', { exact: true }).fill('ắ'.repeat(25));
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await accountPage.getByRole('alert').filter({ hasText: 'Mật khẩu không được vượt quá 72 byte UTF-8' }).waitFor();
+  assert.equal(passwordCalls.length, 0);
+
+  await accountPage.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('wrong-password');
+  await accountPage.getByLabel('Mật khẩu mới', { exact: true }).fill('New-password-123');
+  await accountPage.getByLabel('Xác nhận mật khẩu mới', { exact: true }).fill('New-password-123');
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await accountPage.getByRole('alert').filter({ hasText: 'Mật khẩu hiện tại không chính xác' }).waitFor();
+  assert.equal(accountPage.url(), base + '/user-info');
+  assert.equal(accountRefreshes, 0);
+  assert.equal(await accountPage.evaluate(() => JSON.parse(localStorage.getItem('userInfo')).access_token), initialToken);
+
+  await accountPage.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('Strong-test-password');
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await accountPage.getByRole('status').filter({ hasText: 'Đổi mật khẩu thành công' }).waitFor();
+  assert.equal(passwordCalls.length, 2);
+  assert.equal(await accountPage.evaluate(() => JSON.parse(localStorage.getItem('userInfo')).access_token), freshToken);
+  await accountPage.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).waitFor();
+
+  // Cross-tab account switch mid-flight must never overwrite Account B's session with Account A's token.
+  await accountPage.getByRole('button', { name: 'Đổi mật khẩu', exact: true }).click();
+  await accountPage.getByLabel('Mật khẩu hiện tại', { exact: true }).fill('Strong-test-password');
+  await accountPage.getByLabel('Mật khẩu mới', { exact: true }).fill('New-password-123');
+  await accountPage.getByLabel('Xác nhận mật khẩu mới', { exact: true }).fill('New-password-123');
+  let releasePassword;
+  holdPasswordResponse = new Promise(resolve => { releasePassword = resolve; });
+  const pendingInFlight = accountPage.waitForRequest(req => req.url().includes('/user/password'));
+  await accountPage.getByRole('button', { name: 'Lưu mật khẩu', exact: true }).click();
+  await pendingInFlight;
+  await accountPage.evaluate(tokenB => {
+    localStorage.setItem('userInfo', JSON.stringify({
+      id: 8, username: 'account-b', full_name: 'Tài khoản B',
+      email: 'b@example.com', role: 'USER', access_token: tokenB,
+    }));
+  }, accountBToken);
+  releasePassword();
+  await accountPage.getByRole('alert').filter({ hasText: 'Phiên đăng nhập đã thay đổi' }).waitFor();
+  const storedAfterRace = await accountPage.evaluate(() => JSON.parse(localStorage.getItem('userInfo')));
+  assert.equal(storedAfterRace.id, 8);
+  assert.equal(storedAfterRace.access_token, accountBToken);
+  await accountPage.close();
+}
+
 try {
   await checkInvalidLogin();
   await signup();
@@ -184,6 +290,7 @@ try {
   assert.equal(await page.locator('.auth-form-panel').evaluate(el => getComputedStyle(el).animationName), 'none');
   assert.equal(await page.locator('h1').isVisible(), true);
   await checkConcurrentPaymentRefresh();
+  await checkProfileAndPasswordChange();
   assert.deepEqual(errors, []);
   console.log('Auth passed: invalid login without reload, concurrent payment refresh, validation, registration retry, auto login, mode focus/data preservation, five widths and reduced motion.');
 } finally { await browser.close(); }
