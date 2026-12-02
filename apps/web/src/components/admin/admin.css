@@ -97,10 +97,6 @@
 .admin-film img{width:48px;height:72px;object-fit:cover;border-radius:3px;flex-shrink:0;}
 .admin-media-preview{display:flex;gap:24px;align-items:start;border-top:1px solid #deddd7;padding-top:24px;}
 .admin-media-preview img{width:100px;height:150px;object-fit:cover;}
-.admin-operations>summary{display:flex;align-items:center;gap:12px;font-size:14px;cursor:pointer;}
-.admin-operations>summary::after{content:'+';margin-left:auto;font-size:22px;}
-.admin-operations[open]>summary::after{content:'−';}
-.admin-operations[open]>summary{margin-bottom:16px;}
 .admin-permissions{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
 .admin-permissions .admin-choices{align-content:start;flex-direction:column;}
 .admin-permissions label{min-height:44px;}

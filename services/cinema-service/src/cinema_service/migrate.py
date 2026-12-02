@@ -133,7 +133,7 @@ def transfer(source,target,*,apply=False,frozen=False):
                 if apply: reseed(src,dst)
                 return dict(verified=True,copied=False,tables=before)
             if not apply: raise ValueError("Cinema checksums differ")
-            if any(item["rows"] for item in current.values()) or dst.execute(text("SELECT count(*) FROM cinema_operations")).scalar_one():
+            if any(item["rows"] for item in current.values()):
                 raise ValueError("Destination is not empty; refusing overwrite")
             copy_rows(src,dst,reflected,columns)
             if snapshot(dst,Base.metadata.tables,columns)!=before: raise ValueError("Post-copy checksum mismatch")
@@ -142,10 +142,10 @@ def transfer(source,target,*,apply=False,frozen=False):
 
 
 def bootstrap(source,target,clients):
+    from fastapi import HTTPException
     from sqlalchemy.orm import Session
-    from uuid import uuid4
-    from .models import Showtime,Publication,Operation,CinemaRoom
-    from .service import snapshot as publication_snapshot, execute
+    from .models import Showtime
+    from .service import may_open, mutate, snapshot as sales_snapshot
     # No customer writes may be active; fill the migration reference for legacy rows
     # inserted between schema upgrade and freeze. Financial facts remain untouched.
     with source.begin() as conn:
@@ -159,27 +159,17 @@ def bootstrap(source,target,clients):
         ids=list(db.scalars(select(Showtime.id).order_by(Showtime.id)))
     for show_id in ids:
         with Session(target) as db:
-            show=db.get(Showtime,show_id)
-            op_id="bootstrap-"+str(show_id)
-            op=db.get(Operation,op_id)
-            if op is None:
-                if show.sales_version: raise ValueError("Unexpected existing publication")
-                pub=publication_snapshot(db,show,1)
-                show.control_epoch=1; show.sales_version=1; show.sales_state="CLOSED"
-                db.add(Publication(showtime_id=show.id,sales_version=1,digest=pub.digest(),snapshot=pub.model_dump(mode="json")))
-                op=Operation(id=op_id,room_id=show.room_id,kind="PUBLISH",target_id=show.id,payload={},
-                    progress={"shows":[show.id],"rooms":[show.room_id]},phase="PUBLISHING",status="PENDING",actor_id=0)
-                db.add(op); db.get(CinemaRoom,show.room_id).operation_id=op.id; db.commit()
-            if op.status=="DONE": continue
-        with Session(target) as db:
-            op=db.get(Operation,op_id)
-            if not op.progress.get("bootstrap_closed"):
-                clients.close(show_id,1)
-                op.progress={**op.progress,"bootstrap_closed":True}; db.commit()
-        execute(target,op_id,clients,manual_bootstrap=True)
-        with Session(target) as db:
-            op=db.get(Operation,op_id)
-            if op.status!="DONE": raise ValueError("Bootstrap publication incomplete: "+op.status)
+            show = db.get(Showtime, show_id)
+            room_id = show.room_id
+            if show.sales_acknowledged and (
+                show.sales_state == "OPEN"
+                or (show.sales_state == "CLOSED" and not may_open(sales_snapshot(db, show, show.sales_version)))
+            ):
+                continue
+        try:
+            mutate(target, clients, "PUBLISH", {}, room_id, show_id, allow_deleted=True)
+        except HTTPException as exc:
+            raise ValueError(f"Bootstrap publication incomplete for showtime {show_id}: {exc.detail}") from exc
     return len(ids)
 
 

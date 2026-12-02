@@ -519,29 +519,6 @@ services:
       target: 8086
     image: cinema-cinema:local
     restart: 'no'
-  cinema-worker:
-    build:
-      context: .
-      dockerfile: services/cinema-service/Dockerfile
-    command:
-    - python
-    - -m
-    - cinema_service.worker
-    depends_on:
-      cinema-service:
-        condition: service_healthy
-        required: true
-    environment:
-      CINEMA_BOOKING_ORIGIN: http://booking-service:8087
-      CINEMA_CATALOG_ORIGIN: http://catalog-service:8085
-      CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
-      CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
-      CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
-      CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
-    networks:
-      backend: null
-    image: cinema-cinema:local
-    restart: 'no'
   identity-db:
     environment:
       POSTGRES_DB: cinema_identity

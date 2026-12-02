@@ -1,5 +1,6 @@
 """Stream HTTP without decoding signed query strings or sharing user cookies."""
 
+from time import time
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -74,6 +75,13 @@ async def proxy_request(request: Request, settings: GatewaySettings):
     if request.client and request.client.host:
         headers.append((b"x-real-ip", request.client.host.encode("ascii")))
     timeout = settings.timeout()
+    if (domain == "cinema" and domain in settings.enabled_domains
+            and request.method in {"POST", "PUT", "DELETE"}
+            and any(request_path == prefix or request_path.startswith(prefix + "/")
+                    for prefix in ("/admin/prices", "/seat-types"))):
+        # Leave time for Cinema to release its locks and send its response.
+        budget = timeout.read - min(2, timeout.read / 2)
+        headers.append((b"x-internal-cinema-price-deadline", str(time() + budget).encode("ascii")))
     if ("review" in settings.enabled_domains and request.method == "POST"
             and request_path.rstrip("/") == "/reviews/sentiment/demo"):
         timeout.read = max(settings.read_timeout_seconds, 60)

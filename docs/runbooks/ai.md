@@ -18,7 +18,7 @@ Với máy local đã cấu hình và có dữ liệu, chạy từ root:
 & scripts/ai/start_chat.ps1
 ```
 
-Script khởi động các API cần cho chatbot, Cinema worker và web. Đặt `AI_LLM_PROVIDER=openai` và `AI_OPENAI_API_KEY` trong `.env.microservices` để bật lời gọi LLM. Xem runtime chung khi cần toàn bộ worker, messaging và thanh toán.
+Script khởi động các API cần cho chatbot và web. Đặt `AI_LLM_PROVIDER=openai` và `AI_OPENAI_API_KEY` trong `.env.microservices` để bật lời gọi LLM. Xem runtime chung khi cần toàn bộ worker, messaging và thanh toán.
 
 ## Ranh giới dữ liệu và suy luận
 

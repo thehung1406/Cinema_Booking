@@ -236,15 +236,7 @@ api.interceptors.request.use(
 
 // Interceptor để xử lý response errors
 api.interceptors.response.use(
-  (response) => {
-    if (response.status === 202 && response.data?.operation_id && /^\/?admin\//.test(response.config.url)) {
-      window.dispatchEvent(new CustomEvent("cinema-operation-submitted", { detail: response.data }));
-      const pending = new Error(response.data.message);
-      pending.cinemaOperation = response.data;
-      return Promise.reject(pending);
-    }
-    return response;
-  },
+  undefined,
   createResponseErrorHandler(api)
 );
 

@@ -10,7 +10,7 @@ gateway/                          FastAPI HTTP gateway/composition
 services/
   identity-service/               Role, Permission, RolePermission, User, login sessions và rotating refresh cookie
   catalog-service/                Film, Genre, Format, FilmGenre, FilmFormat, FoodItem, ComboItem (#116 bỏ bảng phụ)
-  cinema-service/                 Theater, RoomType (#113), CinemaRoom, SeatType, Seat, Showtime (#117 bỏ worker/operations)
+  cinema-service/                 Theater, RoomType, CinemaRoom, SeatType, Seat, Showtime
   booking-service/                Booking, Ticket (#114), BookingFoodItem, SeatStatus (#115 Redis hold + optimistic lock, #118)
   payment-service/                Payment — 1 bảng duy nhất cho giao dịch VNPay (#119)
   review-service/                 Review/moderation/sentiment, DB-backed inference worker
@@ -48,7 +48,7 @@ Compose project name `backend` là namespace Docker đã dùng để đặt tên
 | Review | 8083 | `Review`, `ReviewSentiment`, moderation; `review-worker` đọc DB-backed queue trong `review-db` |
 | Identity | 8084 | `User`, `Role`, `Permission`, `RolePermission`, revocable sessions và rotating refresh token (`HttpOnly` cookie); `identity-redis` rate limit |
 | Catalog | 8085 | `Film`/`Genre`/`Format`/`FilmGenre`/`FilmFormat`, `FoodItem`/`ComboItem` (#116 bỏ `schedule_bindings` và `food_quotes`) |
-| Cinema | 8086 | `Theater`/`RoomType`/`CinemaRoom`/`SeatType`/`Seat`/`Showtime` (#113, #117 bỏ `sales_publications`/`cinema_operations`/`cinema-worker`) |
+| Cinema | 8086 | `Theater`/`RoomType`/`CinemaRoom`/`SeatType`/`Seat`/`Showtime` (xác nhận đồng bộ bán vé trên `Showtime`, #117) |
 | Booking | 8087 | `Booking`, `Ticket` (#114), `BookingFoodItem`, `SeatStatus` (`AVAILABLE\|BOOKED` + `version`); giữ ghế tạm 10 phút trên `booking-redis` (#115, #118) |
 | Payment | 8088 | `Payment` — 1 bảng duy nhất lưu checkout snapshot, giao dịch VNPay và fulfillment (#119) |
 | Reporting | 8089 | `Projection` (`report_facts`), source state và reporting inbox |

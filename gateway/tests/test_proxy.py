@@ -190,6 +190,25 @@ def test_sentiment_demo_gets_longer_upstream_read_timeout():
     assert pending["read"] == 30
 
 
+@pytest.mark.parametrize("path", ["/api/admin/prices/1", "/api/seat-types/1/price"])
+def test_cinema_price_write_propagates_configured_deadline(path, monkeypatch, upstream):
+    monkeypatch.setattr("gateway.app.proxy.time", lambda: 1000)
+    header = "x-internal-cinema-price-deadline"
+    settings = GatewaySettings(
+        legacy_enabled=False,
+        enabled_domains=["cinema"],
+        upstreams={"cinema": "http://cinema-service:8080"},
+        read_timeout_seconds=60,
+        _env_file=None,
+    )
+    transport = httpx.ASGITransport(app=upstream)
+    with TestClient(create_app(settings, transport=transport)) as client:
+        changed = client.put(path, headers={header: "9999"}, json={}).json()
+        prices = client.get("/api/admin/prices", headers={header: "9999"}).json()
+    assert float(changed["headers"][header]) == 1058
+    assert header not in prices["headers"]
+
+
 def test_health_and_unknown_paths(upstream):
     with gateway_client(upstream) as client:
         assert client.get("/health/ready").status_code == 200

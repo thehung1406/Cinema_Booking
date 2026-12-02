@@ -13,4 +13,5 @@ One name per concept, used the same way in the text, tables and figure labels. A
 | `Ticket` (`tickets`) | `BookingDetail` (`booking_details`) | Vé kiểm soát vào rạp đã gộp thông tin ghế và giá chốt từ chi tiết đơn (`#114`) |
 | `SeatStatus` (`seat_status`) | `Reservation` / `SalesGate` / `HOLD` trên DB | Trạng thái ghế bền vững trong PostgreSQL (`AVAILABLE \| BOOKED` + optimistic lock `version`, `#115`) |
 | Giữ ghế tạm trên Redis (`booking-redis`) | Giữ ghế `HOLD` trong PostgreSQL | Cơ chế giữ ghế 10 phút dùng Redis TTL và Lua script nguyên tử (`#115`) |
-| Sửa/đồng bộ HTTP trực tiếp | `cinema-worker` / `sales_publications` / `cinema_operations` | Kiểm tra ràng buộc lịch chiếu/ghế đồng bộ qua HTTP giữa Cinema và Booking (`#117`) |
+| Đồng bộ cấu hình bán vé | `cinema-worker` / `sales_publications` / `cinema_operations` | Cinema gọi Booking đồng bộ qua HTTP để đóng bán, kiểm tra lượt giữ ghế và đơn, rồi công bố phiên bản cấu hình (`#117`) |
+| Xác nhận cấu hình bán vé (`showtimes.sales_acknowledged`) | Trạng thái tác vụ công bố | Cờ xác nhận Booking đã nhận `SalesSnapshot` của `sales_version` hiện tại (`#117`) |

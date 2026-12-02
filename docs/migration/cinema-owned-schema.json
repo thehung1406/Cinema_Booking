@@ -32,35 +32,11 @@
       "capacity",
       "room_type_id",
       "status",
-      "deleted_at",
-      "operation_id"
+      "deleted_at"
     ],
     "foreign_keys": [
       "room_type_id -> room_types.id",
       "theater_id -> theaters.id"
-    ]
-  },
-  {
-    "table": "cinema_operations",
-    "columns": [
-      "id",
-      "room_id",
-      "kind",
-      "target_id",
-      "payload",
-      "progress",
-      "phase",
-      "status",
-      "message",
-      "result",
-      "actor_id",
-      "created_at",
-      "updated_at",
-      "retry_count",
-      "next_retry_at"
-    ],
-    "foreign_keys": [
-      "room_id -> cinema_rooms.id"
     ]
   },
   {
@@ -90,24 +66,11 @@
       "sales_version",
       "control_epoch",
       "sales_state",
-      "deleted_at"
+      "deleted_at",
+      "sales_acknowledged"
     ],
     "foreign_keys": [
       "room_id -> cinema_rooms.id"
-    ]
-  },
-  {
-    "table": "sales_publications",
-    "columns": [
-      "showtime_id",
-      "sales_version",
-      "digest",
-      "snapshot",
-      "acknowledged",
-      "created_at"
-    ],
-    "foreign_keys": [
-      "showtime_id -> showtimes.id"
     ]
   },
   {

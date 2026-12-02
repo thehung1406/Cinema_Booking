@@ -19,7 +19,7 @@ try {
         & docker compose -p backend --env-file .env.microservices build @taskServices
         if ($LASTEXITCODE -ne 0) { throw 'Owner image build failed.' }
     }
-    & docker compose -p backend --env-file .env.microservices up -d --no-build @taskServices cinema-worker
+    & docker compose -p backend --env-file .env.microservices up -d --no-build @taskServices
     if ($LASTEXITCODE -ne 0) { throw 'Owner API startup failed.' }
     $taskUntil = (Get-Date).AddSeconds(60)
     while (-not (Test-ChatEndpoint 'http://127.0.0.1:8080/health/ready')) {

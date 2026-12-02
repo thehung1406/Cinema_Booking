@@ -39,7 +39,7 @@ Tắt nhưng giữ dữ liệu: `python scripts/ai/local_stack.py stop`. Không 
 
 ## Phạm vi profile và hệ thống đầy đủ
 
-`compose.ai-local.yml` là profile phát triển chatbot/chọn ghế. Nó chạy Identity, Catalog, Cinema, Booking, Review, AI, gateway, web và Cinema worker. Nó chưa bật Payment/Reporting/Notification; cấu hình mới giữ writer tài chính và sentiment production tắt. Không nhận profile này là toàn bộ luồng thanh toán/báo cáo đã sẵn sàng.
+`compose.ai-local.yml` là profile phát triển chatbot/chọn ghế. Nó chạy Identity, Catalog, Cinema, Booking, Review, AI, gateway và web. Nó chưa bật Payment/Reporting/Notification; cấu hình mới giữ writer tài chính và sentiment production tắt. Không nhận profile này là toàn bộ luồng thanh toán/báo cáo đã sẵn sàng.
 
 Để chạy toàn bộ dự án, dùng quy trình khởi tạo chín owner, snapshot Reporting và cấu hình Payment/Notification ở [runtime đầy đủ](runbooks/final-runtime.md). Chỉ dùng quy trình khởi tạo DB mới khi volume trống.
 

@@ -753,7 +753,10 @@
             "description": "Room type not found"
           },
           "409": {
-            "description": "Room type code already exists"
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -992,6 +995,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1036,6 +1045,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -1139,6 +1154,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1205,6 +1226,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1258,6 +1285,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -1415,6 +1448,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1472,6 +1511,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1516,6 +1561,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -1572,6 +1623,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -1707,6 +1764,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1764,6 +1827,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1808,6 +1877,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -1856,6 +1931,12 @@
                 "schema": {}
               }
             }
+          },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -1914,6 +1995,12 @@
               }
             }
           },
+          "409": {
+            "description": "Cinema or Booking rejected the change"
+          },
+          "503": {
+            "description": "Cinema could not complete all required sales changes"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -1961,165 +2048,11 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/admin/cinema-operations": {
-      "get": {
-        "summary": "Operations",
-        "operationId": "operations_admin_cinema_operations_get",
-        "parameters": [
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/OperationRead"
-                    }
-                  },
-                  "title": "Response Operations Admin Cinema Operations Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/admin/cinema-operations/{operation_id}": {
-      "get": {
-        "summary": "Operation",
-        "operationId": "operation_admin_cinema_operations__operation_id__get",
-        "parameters": [
-          {
-            "name": "operation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Operation Id"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OperationRead"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/admin/cinema-operations/{operation_id}/retry": {
-      "post": {
-        "summary": "Retry Operation",
-        "operationId": "retry_operation_admin_cinema_operations__operation_id__retry_post",
-        "parameters": [
-          {
-            "name": "operation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Operation Id"
-            }
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "",
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OperationRead"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Identity authentication required"
-          },
-          "403": {
-            "description": "Permission required for this operation kind"
-          },
-          "404": {
-            "description": "Operation not found"
-          },
           "409": {
-            "description": "Operation cannot currently be resumed"
+            "description": "Cinema or Booking rejected the change"
           },
           "503": {
-            "description": "Cinema writes or a required service are unavailable"
+            "description": "Cinema could not complete all required sales changes"
           },
           "422": {
             "description": "Validation Error",
@@ -2189,95 +2122,6 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
-      },
-      "OperationRead": {
-        "properties": {
-          "operation_id": {
-            "type": "string",
-            "title": "Operation Id"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "PENDING",
-              "WAITING",
-              "RETRY",
-              "NEEDS_ATTENTION",
-              "DONE",
-              "FAILED"
-            ],
-            "title": "Status"
-          },
-          "phase": {
-            "type": "string",
-            "title": "Phase"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
-          },
-          "room_id": {
-            "type": "integer",
-            "title": "Room Id"
-          },
-          "kind": {
-            "type": "string",
-            "title": "Kind"
-          },
-          "result": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Result"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At"
-          },
-          "retry_count": {
-            "type": "integer",
-            "title": "Retry Count"
-          },
-          "next_retry_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Retry At"
-          }
-        },
-        "type": "object",
-        "required": [
-          "operation_id",
-          "status",
-          "phase",
-          "message",
-          "room_id",
-          "kind",
-          "result",
-          "created_at",
-          "updated_at",
-          "retry_count",
-          "next_retry_at"
-        ],
-        "title": "OperationRead"
       },
       "PriceWrite": {
         "properties": {

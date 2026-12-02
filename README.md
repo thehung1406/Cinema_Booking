@@ -78,7 +78,7 @@ flowchart TD
 | [Reporting](services/reporting-service) | Dữ liệu tổng hợp và báo cáo quản trị. |
 
 - **Xác thực.** Identity cấp access token, xoay vòng refresh token qua cookie `HttpOnly` và kiểm tra phiên cùng quyền hiện hành. [Thiết kế phiên đăng nhập](docs/adr/0006-identity-tokens-and-session-store.md)
-- **Kiểm tra cấu hình suất chiếu.** Cinema kiểm tra đồng bộ qua HTTP với Booking trước khi sửa lịch/ghế đang bán và ghi nhận trạng thái đồng bộ trên suất chiếu (`#117`). [Hợp đồng Cinema → Booking](contracts/internal/cinema-sales.v1.md)
+- **Đồng bộ cấu hình bán vé.** Cinema yêu cầu Booking đóng bán, kiểm tra lượt giữ ghế và đơn, rồi lưu và công bố cấu hình mới qua HTTP trong cùng yêu cầu quản trị. Suất chiếu lưu cờ xác nhận cho phiên bản hiện tại (`#117`). [Hợp đồng Cinema → Booking](contracts/internal/cinema-sales.v1.md)
 
 ## AI và báo cáo
 

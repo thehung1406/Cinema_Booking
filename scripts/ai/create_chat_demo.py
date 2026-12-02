@@ -8,7 +8,6 @@ from getpass import getpass
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
-import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
@@ -24,20 +23,7 @@ def provision(client):
         response = client.request(method, path, **kwargs)
         if response.status_code >= 400:
             raise RuntimeError(f'{method} {path}: HTTP {response.status_code}: {str(response.json().get("detail", "Owner error"))[:300]}')
-        result = response.json()
-        if response.status_code == 202:
-            stop = time.monotonic()+90
-            while time.monotonic() < stop:
-                operation = client.get('/admin/cinema-operations/'+result['operation_id'])
-                operation.raise_for_status()
-                row = operation.json()
-                if row['status'] == 'DONE':
-                    return row['result']
-                if row['status'] == 'FAILED':
-                    raise RuntimeError('Demo operation failed: '+row['message'])
-                time.sleep(.5)
-            raise RuntimeError('Demo operation not acknowledged before deadline')
-        return result
+        return response.json()
 
     refs = request('GET','/admin/catalog')
     formats = refs['formats']
