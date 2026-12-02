@@ -18,7 +18,7 @@ from gateway.app.routing import owner
     ("/payment/vnpay-ipn", "payment"), ("/admin/documents/1", "ai"),
     ("/admin/payment-reconciliation", "payment"), ("/admin/payment-reconciliation/case/retry", "payment"),
     ("/user/profile", "identity"), ("/user/password", "identity"), ("/users/1", "legacy"),
-    ("/admin/employees", "identity"), ("/admin/reports", "reporting"),
+    ("/admin/employees", "identity"), ("/admin/reports", "legacy"), ("/admin/reports.csv", "legacy"),
     ("/admin/catalog", "legacy"), ("/authentic", "legacy"),
 ])
 def test_domain_ownership_and_specific_film_route_priority(path, domain):
@@ -115,12 +115,12 @@ def test_final_gateway_readiness_and_unknown_routes_do_not_contact_retired_monol
         requests.append(request.url.host)
         assert request.url.host!='legacy'
         return httpx.Response(200,stream=httpx.ByteStream(b'{}'))
-    cfg=GatewaySettings(_env_file=None,legacy_enabled=False,monolith_url='http://legacy',upstreams={'identity':'http://identity','reporting':'http://reporting'},enabled_domains=['identity','reporting'],required_domains=['identity','reporting'])
+    cfg=GatewaySettings(_env_file=None,legacy_enabled=False,monolith_url='http://legacy',upstreams={'identity':'http://identity','booking':'http://booking'},enabled_domains=['identity','booking'],required_domains=['identity','booking'])
     with TestClient(create_app(cfg,transport=httpx.MockTransport(upstream))) as client:
         assert client.get('/health/ready').status_code==200
-        assert client.get('/api/admin/reports.csv').status_code==200
+        assert client.get('/api/bookings').status_code==200
         assert client.get('/api/unknown-retired-route').status_code==404
-    assert set(requests)=={'identity','reporting'}
+    assert set(requests)=={'identity','booking'}
 
 
 def test_user_profile_and_password_route_to_identity_preserving_auth_and_cookies():
