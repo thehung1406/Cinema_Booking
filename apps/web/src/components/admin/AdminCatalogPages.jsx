@@ -11,7 +11,7 @@ const numbers = (value, keys) => ({ ...value, ...Object.fromEntries(keys.map((ke
 const pick = (item, defaults) => Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, item?.[key] ?? value]));
 const options = (items, label = "name") => items?.map((item) => <option key={item.id} value={item.id}>{item[label]}</option>);
 
-function EntityPage({ resource, title, description, createLabel, columns, defaults, prepare = (value) => value, fields, filters, actions, searchable = true, searchPlaceholder = "Nhập tên để tìm…", usesCatalog = true, requireCatalogForEditor = false }) {
+function EntityPage({ resource, title, description, createLabel, columns, defaults, prepare = (value) => value, fields, filters, actions, actionError, searchable = true, searchPlaceholder = "Nhập tên để tìm…", usesCatalog = true, requireCatalogForEditor = false }) {
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [extra, setExtra] = useState({});
@@ -26,9 +26,18 @@ function EntityPage({ resource, title, description, createLabel, columns, defaul
     if (usesCatalog) catalog.reload();
   };
   const refresh = () => { reload(); setNotice("Đã lưu thay đổi."); };
+  const writeEntity = async (write) => {
+    try {
+      await write();
+    } catch (error) {
+      if (resource === "showtimes" && [409, 503].includes(error.response?.status)) list.reload();
+      throw error;
+    }
+  };
   return <>
     <PageHeading title={title} description={description} createLabel={createLabel}
       onCreate={requireCatalogForEditor && !catalog.data ? undefined : () => setEditor({})} />
+    {actionError && <p role="alert" className="admin-error">{actionError}</p>}
     {notice && <p role="status" className="admin-notice">{notice}</p>}
     <section className="admin-panel" aria-label={title}>
       <div className="admin-toolbar">{searchable && <Field type="search" label="Tìm kiếm" placeholder={searchPlaceholder} value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} />}
@@ -36,18 +45,20 @@ function EntityPage({ resource, title, description, createLabel, columns, defaul
       </div>
       <DataTable columns={columns(data)} rows={list.data?.items} loading={list.loading || catalog.loading}
         error={list.error || catalog.error} reload={reload} actions={(row) => <>
-          {actions?.(row)}<button onClick={() => setEditor(row)}>Sửa</button>
-          <button className="admin-danger" onClick={() => setDeleting(row)}>Xóa</button></>} />
+          {actions?.(row, list.reload)}{!row.deletion_pending && <>
+            <button onClick={() => setEditor(row)}>Sửa</button>
+            <button className="admin-danger" onClick={() => setDeleting(row)}>Xóa</button>
+          </>}</>} />
       <Pagination total={list.data?.total} offset={offset} onChange={setOffset} />
     </section>
     {editor && <Editor title={editor.id ? `Cập nhật ${title.toLowerCase()}` : createLabel} initial={pick(editor, defaults(data))}
       onClose={() => setEditor(null)} onSave={async (value) => {
-        await api[editor.id ? "put" : "post"](`/admin/${resource}${editor.id ? `/${editor.id}` : ""}`, prepare(value));
+        await writeEntity(() => api[editor.id ? "put" : "post"](`/admin/${resource}${editor.id ? `/${editor.id}` : ""}`, prepare(value)));
         refresh();
       }}>{(value, set, setValue) => fields(value, set, setValue, data, editor)}</Editor>}
     {deleting && <ConfirmAction title="Xác nhận xóa" description={`Xóa ${deleting.title || deleting.name || "suất chiếu này"}? Dữ liệu đang được sử dụng sẽ được hệ thống bảo vệ.`}
       onClose={() => setDeleting(null)} onConfirm={async () => {
-        await api.delete(`/admin/${resource}/${deleting.id}`);
+        await writeEntity(() => api.delete(`/admin/${resource}/${deleting.id}`));
         setOffset(0); refresh(); setNotice("Đã xóa thành công.");
       }} />}
   </>;
@@ -123,21 +134,36 @@ export function RoomTypesPage() {
     </>} />;
 }
 
-function SalesAction({ row }) {
-  const [error, setError] = useState("");
+function SalesAction({ row, onChanged, onError }) {
   const [busy, setBusy] = useState(false);
-  return <><button disabled={busy} onClick={async () => {
-    setBusy(true); setError("");
-    try { await api.post(`/admin/showtimes/${row.id}/sales/${row.sales_state === "OPEN" ? "close" : "open"}`); }
-    catch (err) { if (!err.cinemaOperation) setError(errorText(err)); }
-    finally { setBusy(false); }
-  }}>{row.sales_state === "OPEN" ? "Đóng nhận hold" : "Mở nhận hold"}</button>
-    {error && <small role="alert" className="admin-error">{error}</small>}</>;
+  const submit = async (action) => {
+    setBusy(true);
+    onError("");
+    try {
+      await api.post(`/admin/showtimes/${row.id}/sales/${action}`);
+      onChanged();
+    } catch (err) {
+      onError(`Suất chiếu #${row.id}. ${errorText(err)}`);
+      if ([409, 503].includes(err.response?.status)) onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const open = row.sales_state === "OPEN";
+  const neverPublished = row.sales_version === 0;
+  const needsPublication = row.deletion_pending || neverPublished || row.sales_acknowledged === false;
+  return <>
+    {needsPublication && <button disabled={busy} onClick={() => submit("publish")}>{neverPublished ? "Công bố" : "Công bố lại"}</button>}
+    {!row.deletion_pending && (open || (!neverPublished && row.status === "ACTIVE")) && <button disabled={busy} onClick={() => submit(open ? "close" : "open")}>
+      {open ? "Đóng nhận hold" : "Mở nhận hold"}
+    </button>}
+  </>;
 }
 
 export function ShowtimesPage() {
+  const [salesError, setSalesError] = useState("");
   return <EntityPage resource="showtimes" title="Quản lý lịch chiếu" createLabel="Thêm suất chiếu" searchable={false}
-    actions={(row) => <SalesAction row={row} />}
+    actionError={salesError} actions={(row, reload) => <SalesAction row={row} onChanged={reload} onError={setSalesError} />}
     description="Lập lịch theo phim, phòng và định dạng. Giờ chiếu theo múi giờ Việt Nam, kết thúc trong cùng ngày."
     columns={(catalog) => [
       { key: "film_id", label: "Phim", render: (row) => lookup(catalog.films, row.film_id)?.title || `Phim #${row.film_id}` },
@@ -148,8 +174,8 @@ export function ShowtimesPage() {
       { key: "show_date", label: "Ngày chiếu", render: (row) => formatDate(row.show_date) },
       { key: "start_time", label: "Giờ chiếu", render: (row) => `${row.start_time.slice(0, 5)} – ${row.end_time.slice(0, 5)}` },
       { key: "format_id", label: "Định dạng", render: (row) => lookup(catalog.formats, row.format_id)?.name },
-      { key: "sales_state", label: "Nhận giữ ghế", render: (row) => <>{row.sales_state === "OPEN" ? "Đang mở" : "Đang đóng"}<small>Phiên bản {row.sales_version || "—"}</small></> },
-      { key: "status", label: "Trạng thái", render: (row) => <span className="admin-badge">{{ ACTIVE: "Hoạt động", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy" }[row.status] || row.status}</span> },
+      { key: "sales_state", label: "Nhận giữ ghế", render: (row) => <>{row.sales_state === "OPEN" ? "Đang mở" : "Đang đóng"}<small>{row.sales_version === 0 ? "Chưa công bố" : `Phiên bản ${row.sales_version || "—"}`}</small></> },
+      { key: "status", label: "Trạng thái", render: (row) => <span className="admin-badge">{row.deletion_pending ? "Đã hủy · Chờ công bố" : ({ ACTIVE: "Hoạt động", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy" }[row.status] || row.status)}</span> },
     ]}
     filters={(extra, set, catalog) => <>
       <Field label="Phim" value={extra.film_id || ""} onChange={(event) => set("film_id", event.target.value)}><option value="">Tất cả phim</option>{options(catalog.films, "title")}</Field>

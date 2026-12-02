@@ -1,3 +1,5 @@
+from re import fullmatch
+
 import httpx
 from .contracts import SalesSnapshot, normalize_snapshot
 
@@ -16,15 +18,21 @@ class Clients:
         try:
             response = self.http.request(method, origin+path, headers={"X-Service-Key": self.settings.service_key},
                 timeout=5, follow_redirects=False, **kwargs)
+            data = response.json()
             if response.status_code != 200:
-                message = response.json().get("detail", "Dịch vụ phụ thuộc từ chối thao tác")
+                message = data.get("detail") if isinstance(data, dict) else None
+                if message is None:
+                    message = "Dịch vụ phụ thuộc từ chối thao tác"
                 raise RemoteFailure(response.status_code, message if isinstance(message,str) else "Dữ liệu không hợp lệ")
-            return response.json()
+            return data
         except (httpx.RequestError, ValueError) as exc:
             raise RemoteFailure(503) from exc
 
     def booking(self, method, path, **kwargs):
-        return self.call(self.settings.booking_origin, method, "/internal/v1/sales"+path, **kwargs)
+        data = self.call(self.settings.booking_origin, method, "/internal/v1/sales"+path, **kwargs)
+        if not isinstance(data, dict):
+            raise RemoteFailure(503, "Phản hồi bán vé Booking không hợp lệ")
+        return data
 
     def catalog(self, method, path, **kwargs):
         return self.call(self.settings.catalog_origin, method, "/internal/v1"+path, **kwargs)
@@ -37,7 +45,19 @@ class Clients:
     def state(self, show_id, seat_id=None):
         params = {"seat_id":seat_id} if seat_id is not None else {}
         data = self.booking("GET", f"/{show_id}/state", params=params)
-        if not {"epoch","is_open","sales_version","live_holds","pending_bookings","bookings","seat_references"} <= data.keys():
+        counts = ("epoch", "live_holds", "pending_bookings", "bookings", "seat_references")
+        version = data.get("sales_version")
+        digest = data.get("digest")
+        booked = data.get("booked_seat_ids", [])
+        if (
+            "sales_version" not in data
+            or type(data.get("is_open")) is not bool
+            or any(type(data.get(key)) is not int or data[key] < 0 for key in counts)
+            or (version is not None and (type(version) is not int or version < 1))
+            or (digest is not None and (not isinstance(digest, str) or not fullmatch("[a-f0-9]{64}", digest)))
+            or not isinstance(booked, list)
+            or any(type(seat_id) is not int or seat_id < 1 for seat_id in booked)
+        ):
             raise RemoteFailure(503,"Thiếu trạng thái xử lý hold/đơn")
         return data
 

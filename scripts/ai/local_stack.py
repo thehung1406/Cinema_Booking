@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 ROOT=Path(__file__).resolve().parents[2]
-SERVICES=['identity-service','catalog-service','cinema-service','booking-service','review-service','ai-service','cinema-worker','gateway','web']
+SERVICES=['identity-service','catalog-service','cinema-service','booking-service','review-service','ai-service','gateway','web']
 
 
 def prepare():

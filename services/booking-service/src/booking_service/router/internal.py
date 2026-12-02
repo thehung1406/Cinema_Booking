@@ -35,6 +35,7 @@ def state(showtime_id:int,seat_id:int|None=None,db=Depends(get_session)):
         epoch=row.epoch if row else 0,
         is_open=row.is_open if row else False,
         sales_version=row.sales_version if row else None,
+        digest=row.digest if row else None,
         **sales.stats(db,showtime_id,seat_id=seat_id,config=row),
     )
     db.commit(); return result

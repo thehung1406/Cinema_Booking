@@ -12,7 +12,7 @@ from gateway.app.routing import owner
     ("/reviews", "review"), ("/reviews/1", "review"),
     ("/films/positive-trending", "review"), ("/films/1/reviews/mine", "review"),
     ("/films/1/sentiment-summary", "review"), ("/films/1", "catalog"),
-    ("/admin/cinema-operations/abc", "cinema"), ("/admin/theaters", "cinema"),
+    ("/admin/theaters", "cinema"),
     ("/admin/room-types", "cinema"), ("/admin/room-types/1/", "cinema"), ("/admin/room-types-old", "legacy"),
     ("/admin/showtimes/1/sales/close", "cinema"), ("/admin/rooms/1/seats", "cinema"), ("/seats/showtime/1", "booking"),
     ("/payment/vnpay-ipn", "payment"), ("/admin/documents/1", "ai"),

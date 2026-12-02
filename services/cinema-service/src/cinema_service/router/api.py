@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from pydantic import BaseModel, Field
 
-from sqlalchemy import case, select, func, or_, text
+from sqlalchemy import select, func, or_, text
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -18,10 +18,9 @@ from sqlalchemy.orm import Session, selectinload
 
 from cinema_platform.auth import AuthError, require_service_caller
 
-from ..models import Theater, CinemaRoom, RoomType, Seat, SeatType, Showtime, Operation
+from ..models import Theater, CinemaRoom, RoomType, Seat, SeatType, Showtime
 
 from ..schemas import (
-    OperationRead,
     RoomTypePage,
     RoomTypeRead,
     RoomTypeWrite,
@@ -45,14 +44,9 @@ from .. import service
 
 from fastapi import APIRouter
 
-PERMISSIONS = {
-    "ROOM": "rooms.manage",
-    "SEAT": "rooms.manage",
-    "PRICE": "seat_types.manage",
-    "SHOW": "showtimes.manage",
-    "OPEN": "showtimes.manage",
-    "CLOSE": "showtimes.manage",
-    "PUBLISH": "showtimes.manage",
+SALES_WRITE_RESPONSES = {
+    409: {"description": "Cinema or Booking rejected the change"},
+    503: {"description": "Cinema could not complete all required sales changes"},
 }
 
 MANAGEMENT = {
@@ -65,26 +59,6 @@ MANAGEMENT = {
     "knowledge.manage",
     "reports.view",
 }
-
-
-def needed(kind):
-    return PERMISSIONS[kind.split("_")[0]]
-
-
-def operation_data(op):
-    return dict(
-        operation_id=op.id,
-        status=op.status,
-        phase=op.phase,
-        message=op.message,
-        room_id=op.room_id,
-        kind=op.kind,
-        result=op.result,
-        created_at=op.created_at,
-        updated_at=op.updated_at,
-        retry_count=op.retry_count,
-        next_retry_at=op.next_retry_at,
-    )
 
 
 def create_router(app, engine, settings, logger):
@@ -123,19 +97,8 @@ def create_router(app, engine, settings, logger):
             raise HTTPException(403, "Bạn không có quyền truy cập trang quản trị")
         return user
 
-    def submit(db, kind, body, room_id, target_id, user):
-        op_id = service.create_operation(
-            db, kind, body, room_id, target_id, user.user_id
-        )
-        return JSONResponse(
-            {
-                "operation_id": op_id,
-                "status": "PENDING",
-                "phase": "CLOSING",
-                "message": "Đã nhận tác vụ; đang đóng bán và chờ xử lý hold/đơn hiện có",
-            },
-            status_code=202,
-        )
+    def mutate(kind, body, room_id=None, target_id=None):
+        return service.mutate(engine, app.state.clients, kind, body, room_id, target_id)
 
     def page(db, query, offset, limit):
         return {
@@ -155,7 +118,7 @@ def create_router(app, engine, settings, logger):
     def ready():
         try:
             with engine.connect() as conn:
-                conn.execute(text("SELECT 1 FROM sales_publications LIMIT 0"))
+                conn.execute(text("SELECT sales_acknowledged FROM showtimes LIMIT 0"))
         except SQLAlchemyError:
             return JSONResponse(
                 {"status": "not_ready", "service": "cinema"}, status_code=503
@@ -413,7 +376,8 @@ def create_router(app, engine, settings, logger):
         response_model=RoomTypeRead,
         responses={
             404: {"description": "Room type not found"},
-            409: {"description": "Room type code already exists"},
+            409: SALES_WRITE_RESPONSES[409],
+            503: SALES_WRITE_RESPONSES[503],
         },
         dependencies=[Depends(writes)],
     )
@@ -421,13 +385,8 @@ def create_router(app, engine, settings, logger):
         room_type_id: int,
         body: RoomTypeWrite,
         user=Depends(require("rooms.manage")),
-        db=Depends(database),
     ):
-        item = service.get(db, RoomType, room_type_id, lock=True)
-        item.code = body.code
-        item.name = body.name
-        service.save_room_type(db, item)
-        return item
+        return service.update_room_type(engine, app.state.clients, room_type_id, body)
 
     @router.delete(
         "/admin/room-types/{room_type_id}",
@@ -477,22 +436,27 @@ def create_router(app, engine, settings, logger):
         db.commit()
         return service.data(item)
 
-    @router.put("/admin/rooms/{room_id}", dependencies=[Depends(writes)])
+    @router.put(
+        "/admin/rooms/{room_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def update_room(
         room_id: int,
         body: RoomWrite,
         user=Depends(require("rooms.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db, "ROOM_UPDATE", body.model_dump(mode="json"), room_id, room_id, user
-        )
+        return mutate("ROOM_UPDATE", body.model_dump(mode="json"), room_id, room_id)
 
-    @router.delete("/admin/rooms/{room_id}", dependencies=[Depends(writes)])
+    @router.delete(
+        "/admin/rooms/{room_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def delete_room(
-        room_id: int, user=Depends(require("rooms.manage")), db=Depends(database)
+        room_id: int, user=Depends(require("rooms.manage"))
     ):
-        return submit(db, "ROOM_DELETE", {}, room_id, room_id, user)
+        return mutate("ROOM_DELETE", {}, room_id, room_id)
 
     @router.get("/admin/rooms/{room_id}/seats")
     def seats(
@@ -518,41 +482,42 @@ def create_router(app, engine, settings, logger):
             ],
         }
 
-    @router.post("/admin/rooms/{room_id}/seats", dependencies=[Depends(writes)])
+    @router.post(
+        "/admin/rooms/{room_id}/seats",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def create_seat(
         room_id: int,
         body: SeatWrite,
         user=Depends(require("rooms.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db, "SEAT_CREATE", body.model_dump(mode="json"), room_id, None, user
-        )
+        return mutate("SEAT_CREATE", body.model_dump(mode="json"), room_id)
 
     @router.put(
-        "/admin/rooms/{room_id}/seats/{seat_id}", dependencies=[Depends(writes)]
+        "/admin/rooms/{room_id}/seats/{seat_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
     )
     def update_seat(
         room_id: int,
         seat_id: int,
         body: SeatWrite,
         user=Depends(require("rooms.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db, "SEAT_UPDATE", body.model_dump(mode="json"), room_id, seat_id, user
-        )
+        return mutate("SEAT_UPDATE", body.model_dump(mode="json"), room_id, seat_id)
 
     @router.delete(
-        "/admin/rooms/{room_id}/seats/{seat_id}", dependencies=[Depends(writes)]
+        "/admin/rooms/{room_id}/seats/{seat_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
     )
     def delete_seat(
         room_id: int,
         seat_id: int,
         user=Depends(require("rooms.manage")),
-        db=Depends(database),
     ):
-        return submit(db, "SEAT_DELETE", {}, room_id, seat_id, user)
+        return mutate("SEAT_DELETE", {}, room_id, seat_id)
 
     @router.get("/admin/showtimes")
     def admin_shows(
@@ -564,7 +529,9 @@ def create_router(app, engine, settings, logger):
         user=Depends(require("showtimes.manage")),
         db=Depends(database),
     ):
-        query = select(Showtime).where(Showtime.deleted_at.is_(None))
+        query = select(Showtime).where(
+            or_(Showtime.deleted_at.is_(None), service.pending_showtime_deletion())
+        )
         if film_id:
             query = query.where(Showtime.film_id == film_id)
         if room_id:
@@ -578,66 +545,53 @@ def create_router(app, engine, settings, logger):
             limit,
         )
 
-    @router.post("/admin/showtimes", dependencies=[Depends(writes)])
+    @router.post(
+        "/admin/showtimes",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def create_show(
         body: ShowtimeWrite,
         user=Depends(require("showtimes.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db, "SHOW_CREATE", body.model_dump(mode="json"), body.room_id, None, user
-        )
+        return mutate("SHOW_CREATE", body.model_dump(mode="json"), body.room_id)
 
-    @router.put("/admin/showtimes/{showtime_id}", dependencies=[Depends(writes)])
+    @router.put(
+        "/admin/showtimes/{showtime_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def update_show(
         showtime_id: int,
         body: ShowtimeWrite,
         user=Depends(require("showtimes.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db,
-            "SHOW_UPDATE",
-            body.model_dump(mode="json"),
-            body.room_id,
-            showtime_id,
-            user,
-        )
+        return mutate("SHOW_UPDATE", body.model_dump(mode="json"), body.room_id, showtime_id)
 
-    @router.delete("/admin/showtimes/{showtime_id}", dependencies=[Depends(writes)])
+    @router.delete(
+        "/admin/showtimes/{showtime_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def delete_show(
         showtime_id: int,
         user=Depends(require("showtimes.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db,
-            "SHOW_DELETE",
-            {},
-            service.get(db, Showtime, showtime_id).room_id,
-            showtime_id,
-            user,
-        )
+        return mutate("SHOW_DELETE", {}, target_id=showtime_id)
 
     @router.post(
-        "/admin/showtimes/{showtime_id}/sales/{action}", dependencies=[Depends(writes)]
+        "/admin/showtimes/{showtime_id}/sales/{action}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
     )
     def sales_action(
         showtime_id: int,
         action: str,
         user=Depends(require("showtimes.manage")),
-        db=Depends(database),
     ):
         if action not in {"open", "close", "publish"}:
             raise HTTPException(404, "Thao tác không tồn tại")
-        return submit(
-            db,
-            action.upper(),
-            {},
-            service.get(db, Showtime, showtime_id).room_id,
-            showtime_id,
-            user,
-        )
+        return mutate(action.upper(), {}, target_id=showtime_id)
 
     @router.get("/admin/prices")
     def prices(
@@ -659,140 +613,71 @@ def create_router(app, engine, settings, logger):
             query = query.where(SeatType.name.icontains(q, autoescape=True))
         return page(db, query.order_by(SeatType.room_id, SeatType.id), offset, limit)
 
-    @router.post("/admin/prices", dependencies=[Depends(writes)])
+    @router.post(
+        "/admin/prices",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def create_price(
         body: PriceWrite,
         user=Depends(require("seat_types.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db, "PRICE_CREATE", body.model_dump(mode="json"), body.room_id, None, user
-        )
+        return mutate("PRICE_CREATE", body.model_dump(mode="json"), body.room_id)
 
-    @router.put("/admin/prices/{price_id}", dependencies=[Depends(writes)])
+    @router.put(
+        "/admin/prices/{price_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def update_price(
         price_id: int,
         body: PriceWrite,
         user=Depends(require("seat_types.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db,
-            "PRICE_UPDATE",
-            body.model_dump(mode="json"),
-            service.get(db, SeatType, price_id).room_id,
-            price_id,
-            user,
-        )
+        return mutate("PRICE_UPDATE", body.model_dump(mode="json"), target_id=price_id)
 
-    @router.delete("/admin/prices/{price_id}", dependencies=[Depends(writes)])
+    @router.delete(
+        "/admin/prices/{price_id}",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def delete_price(
-        price_id: int, user=Depends(require("seat_types.manage")), db=Depends(database)
+        price_id: int, user=Depends(require("seat_types.manage"))
     ):
-        return submit(
-            db,
-            "PRICE_DELETE",
-            {},
-            service.get(db, SeatType, price_id).room_id,
-            price_id,
-            user,
-        )
+        return mutate("PRICE_DELETE", {}, target_id=price_id)
 
-    @router.post("/seat-types/", dependencies=[Depends(writes)])
+    @router.post(
+        "/seat-types/",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def create_type(
         body: SeatTypeCreate,
         user=Depends(require("seat_types.manage")),
-        db=Depends(database),
     ):
-        return submit(
-            db,
-            "PRICE_CREATE",
-            PriceWrite.model_validate(body.model_dump()).model_dump(mode="json"),
-            body.room_id,
-            None,
-            user,
-        )
+        return mutate("PRICE_CREATE", body.model_dump(mode="json"), body.room_id)
 
-    @router.put("/seat-types/{price_id}/price", dependencies=[Depends(writes)])
+    @router.put(
+        "/seat-types/{price_id}/price",
+        dependencies=[Depends(writes)],
+        responses=SALES_WRITE_RESPONSES,
+    )
     def price_update(
         price_id: int,
         body: SeatTypeUpdatePrice,
         user=Depends(require("seat_types.manage")),
-        db=Depends(database),
     ):
-        item = service.get(db, SeatType, price_id)
-        return submit(
-            db,
-            "PRICE_UPDATE",
-            PriceWrite(
-                room_id=item.room_id, name=item.name, base_price=body.base_price
-            ).model_dump(mode="json"),
-            item.room_id,
-            price_id,
-            user,
-        )
+        return mutate("PRICE_SET", body.model_dump(mode="json"), target_id=price_id)
 
-    @router.delete("/seat-types/{price_id}", dependencies=[Depends(writes)])
-    def type_delete(
-        price_id: int, user=Depends(require("seat_types.manage")), db=Depends(database)
-    ):
-        return submit(
-            db,
-            "PRICE_DELETE",
-            {},
-            service.get(db, SeatType, price_id).room_id,
-            price_id,
-            user,
-        )
-
-    @router.get("/admin/cinema-operations", response_model=dict[str, list[OperationRead]])
-    def operations(user=Depends(current), db=Depends(database)):
-        allowed = [kind for kind, p in PERMISSIONS.items() if p in user.permissions]
-        if not allowed:
-            raise HTTPException(403, "Bạn không có quyền xem tác vụ Cinema")
-        query = (
-            select(Operation)
-            .where(func.split_part(Operation.kind, "_", 1).in_(allowed))
-            .order_by(
-                case((Operation.status == "NEEDS_ATTENTION", 0), else_=1),
-                Operation.updated_at.desc(),
-                Operation.id,
-            )
-            .limit(50)
-        )
-        return {"items": [operation_data(op) for op in db.scalars(query)]}
-
-    @router.get("/admin/cinema-operations/{operation_id}", response_model=OperationRead)
-    def operation(operation_id: str, user=Depends(current), db=Depends(database)):
-        op = db.get(Operation, operation_id)
-        if op is None:
-            raise HTTPException(404, "Tác vụ không tồn tại")
-        if needed(op.kind) not in user.permissions:
-            raise HTTPException(403, "Bạn không có quyền xem tác vụ này")
-        return operation_data(op)
-
-    @router.post(
-        "/admin/cinema-operations/{operation_id}/retry",
+    @router.delete(
+        "/seat-types/{price_id}",
         dependencies=[Depends(writes)],
-        response_model=OperationRead,
-        responses={
-            401: {"description": "Identity authentication required"},
-            403: {"description": "Permission required for this operation kind"},
-            404: {"description": "Operation not found"},
-            409: {"description": "Operation cannot currently be resumed"},
-            503: {"description": "Cinema writes or a required service are unavailable"},
-        },
+        responses=SALES_WRITE_RESPONSES,
     )
-    def retry_operation(operation_id: str, user=Depends(current), db=Depends(database)):
-        op = db.get(Operation, operation_id, with_for_update=True)
-        if op is None:
-            raise HTTPException(404, "Tác vụ không tồn tại")
-        if needed(op.kind) not in user.permissions:
-            raise HTTPException(403, "Bạn không có quyền tiếp tục tác vụ này")
-        service.requeue_operation(db, op)
-        result = operation_data(op)
-        db.commit()
-        return result
+    def type_delete(
+        price_id: int, user=Depends(require("seat_types.manage"))
+    ):
+        return mutate("PRICE_DELETE", {}, target_id=price_id)
 
     class MatchRequest(BaseModel):
         message: str = Field(max_length=2000)

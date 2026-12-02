@@ -45,7 +45,7 @@ def main():
     if any(not value['name'].startswith(args.project+'_') for value in config['volumes'].values()):
         raise ValueError('Portability run would reuse a differently scoped volume')
     docker('up','-d','--build','identity-service','catalog-service','cinema-service','booking-service',
-        'review-service','ai-service','cinema-worker','gateway','web')
+        'review-service','ai-service','gateway','web')
     start=time.monotonic()
     print('Waiting for fresh owner APIs...',flush=True)
     while True:

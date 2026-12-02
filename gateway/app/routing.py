@@ -15,7 +15,7 @@ def owner(path: str) -> str:
         ("identity", ("/auth", "/user", "/access-control", "/admin/session", "/admin/employees")),
         ("review", ("/reviews",)),
         ("catalog", ("/films", "/food-items", "/admin/films", "/admin/food-items")),
-        ("cinema", ("/theaters", "/cinema-rooms", "/showtimes", "/seat-types", "/admin/rooms", "/admin/room-types", "/admin/showtimes", "/admin/prices", "/admin/cinema-operations", "/admin/theaters")),
+        ("cinema", ("/theaters", "/cinema-rooms", "/showtimes", "/seat-types", "/admin/rooms", "/admin/room-types", "/admin/showtimes", "/admin/prices", "/admin/theaters")),
         ("booking", ("/seats", "/bookings", "/tickets")),
         ("payment", ("/payment", "/admin/payment-reconciliation")),
         ("ai", ("/ai", "/admin/documents", "/admin/knowledge")),

@@ -24,7 +24,7 @@ Mở Docker Desktop trước, rồi chạy tại root dự án:
 & scripts/ai/start_chat.ps1
 ```
 
-Nếu vừa sửa code API, dùng `& scripts/ai/start_chat.ps1 -Build` để build image trước khi chạy. Script khởi động các API cần thiết, Cinema worker và Vite, rồi báo URL khi gateway và AI Service sẵn sàng.
+Nếu vừa sửa code API, dùng `& scripts/ai/start_chat.ps1 -Build` để build image trước khi chạy. Script khởi động các API cần thiết và Vite, rồi báo URL khi gateway và AI Service sẵn sàng.
 
 Cần giữ bộ `.env.microservices` private cùng các volume owner hiện tại. Để gọi LLM, đặt `AI_LLM_PROVIDER=openai` và điền `AI_OPENAI_API_KEY`. Xóa base URL Ollama cũ để dùng mặc định `https://api.openai.com/v1`, hoặc đặt base URL HTTPS của endpoint Responses API đã chọn.
 

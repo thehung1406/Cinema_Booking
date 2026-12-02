@@ -57,6 +57,12 @@ Nếu cần quay về relay cũ, dừng tiến trình đang claim và đối so�
 
 Nếu cần quay về Reporting consumer cũ, dừng publisher heartbeat và để consumer mới xử lý hết heartbeat còn chờ trước khi đổi binary.
 
+## Nâng cấp Cinema sang đồng bộ
+
+1. Tạm dừng gửi thay đổi cấu hình Cinema mới. Dùng phiên bản đang chạy để hoàn tất các tác vụ Cinema còn mở. Dừng API Cinema và `cinema-worker` bằng cấu hình Compose cũ, rồi sao lưu `cinema-db` theo [quy trình backup/restore](backup-restore.md).
+2. Với cùng Compose project và volume, build và khởi động `booking-service`, `cinema-service`, gateway và web từ bản mới. `cinema-migrate` chạy `cinema_008`, chép xác nhận của phiên bản bán vé hiện tại vào `showtimes.sales_acknowledged` rồi xóa các bảng tác vụ và bản công bố cũ.
+3. Kiểm tra lịch chiếu và trạng thái bán trong quản trị. Nếu API trả `503` khi công bố cấu hình, kiểm tra thay đổi đã được lưu. Khi Booking phục hồi, chọn **Công bố lại** cho suất đang chờ xác nhận, kể cả suất báo **Đã hủy · Chờ công bố**. Khi `409` báo còn lượt giữ ghế hoặc đơn đang xử lý, chờ chúng kết thúc rồi thực hiện lại thao tác cần thiết. [Hợp đồng Cinema → Booking](../../contracts/internal/cinema-sales.v1.md)
+
 ## Cấu hình và quyền
 
 Mỗi service chỉ có own DB owner credential. Report source capture chạy bằng image owner và DB owner tương ứng; Reporting bootstrap chỉ nhận own DB + private HTTP key, không nhận DSN nguồn. JWT signing key ring chỉ Identity; VNPay merchant key chỉ Payment API; SMTP password chỉ Notification dispatcher. RabbitMQ publisher/consumer có permission theo vai trò và topic producer cụ thể. Root runtime không dùng broad `env_file` trên service.

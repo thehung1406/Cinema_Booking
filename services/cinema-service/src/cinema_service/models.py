@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from sqlalchemy import (DateTime, ForeignKey, ForeignKeyConstraint, Integer, JSON, Numeric,
-    String, UniqueConstraint, CheckConstraint, Index, func, text)
+    String, UniqueConstraint, CheckConstraint, Index, false, func, text)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -48,7 +48,6 @@ class CinemaRoom(Base):
     room_type_item: Mapped[RoomType] = relationship()
     status: Mapped[str] = mapped_column(String(20), default="ACTIVE")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    operation_id: Mapped[str | None] = mapped_column(String(36))
 
     @property
     def room_type(self) -> str:
@@ -95,35 +94,7 @@ class Showtime(Base):
     control_epoch: Mapped[int] = mapped_column(default=0, server_default="0")
     sales_state: Mapped[str] = mapped_column(String(30), default="CLOSED", server_default="CLOSED")
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sales_acknowledged: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     @property
     def format(self): return self.catalog_film_snapshot.get("format_name", "")
-
-
-class Publication(Base):
-    __tablename__ = "sales_publications"
-    showtime_id: Mapped[int] = mapped_column(ForeignKey("showtimes.id", ondelete="RESTRICT"), primary_key=True)
-    sales_version: Mapped[int] = mapped_column(Integer, primary_key=True)
-    digest: Mapped[str] = mapped_column(String(64))
-    snapshot: Mapped[dict] = mapped_column(JSON)
-    acknowledged: Mapped[bool] = mapped_column(default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-
-
-class Operation(Base):
-    __tablename__ = "cinema_operations"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    room_id: Mapped[int] = mapped_column(ForeignKey("cinema_rooms.id", ondelete="RESTRICT"), index=True)
-    kind: Mapped[str] = mapped_column(String(30))
-    target_id: Mapped[int | None] = mapped_column(Integer)
-    payload: Mapped[dict] = mapped_column(JSON)
-    progress: Mapped[dict] = mapped_column(JSON, default=dict)
-    phase: Mapped[str] = mapped_column(String(30), default="CLOSING")
-    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
-    message: Mapped[str] = mapped_column(String(500), default="Đang đóng nhận giữ ghế mới")
-    result: Mapped[dict | None] = mapped_column(JSON)
-    actor_id: Mapped[int]
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    retry_count: Mapped[int] = mapped_column(default=0, server_default="0")
-    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

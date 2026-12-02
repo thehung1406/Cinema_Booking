@@ -15,7 +15,7 @@ def cinema_store(monkeypatch, request):
     schema="cinema_test_"+uuid4().hex
     with root.begin() as conn: conn.execute(text(f'CREATE SCHEMA "{schema}"'))
     engine=create_engine(url,connect_args={"options":f"-csearch_path={schema},public"})
-    # Run the actual frozen migration, including capacity, overlap and immutability guards.
+    # Run the actual migrations, including capacity and overlap guards.
     from sqlalchemy.engine import make_url
     migration_url=make_url(url).update_query_dict({"options":f"-csearch_path={schema},public"})
     monkeypatch.setenv("CINEMA_DATABASE_URL",migration_url.render_as_string(hide_password=False))

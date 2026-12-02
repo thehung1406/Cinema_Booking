@@ -4,7 +4,6 @@ import { Film, Armchair, Layers, CalendarDays, Tags, Users, BookOpen, ChartColum
 import api from "../../config/api";
 import { AUTH_SESSION_CHANGED_EVENT, clearSession, getAccessToken } from "../../services/authStorage";
 import "./admin.css";
-import CinemaOperations from "./CinemaOperations";
 
 const navGroups = { films: "Nội dung & vận hành", employees: "Tài khoản & quyền", documents: "Tri thức & báo cáo" };
 const sections = [
@@ -89,7 +88,6 @@ export default function AdminLayout() {
         </div>
       </header>
       <main id="admin-content" className="admin-content">
-        {session && <CinemaOperations permissions={session.permissions} />}
         {error ? <div className="admin-panel"><h1>Không thể truy cập</h1><p role="alert">{error}</p>
           <button onClick={() => setAttempt((n) => n + 1)}>Thử lại</button> <Link to="/">Về trang chủ</Link></div>
           : !session ? <p role="status">Đang kiểm tra quyền truy cập…</p>

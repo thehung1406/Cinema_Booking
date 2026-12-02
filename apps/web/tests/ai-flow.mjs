@@ -99,7 +99,6 @@ await page.route('**/*', async route => {
   else if (path === `/admin/documents/8/revisions/${draft.id}/publication`) {
     publications.push(req.postDataJSON()); body = { ...doc, version: '2' };
   }
-  else if (path === '/admin/cinema-operations') body = { items: [] };
   else if (path === '/admin/knowledge/search') body = { strategy: 'bm25', latency_ms: 12, sources: [
     { id: 'doc:9', title: doc.title, version: '1', url: doc.source_url+'#page=7', score: 1.25, text: doc.chunks[0].content, provenance: { page_start: 7 } },
     { ...legacySource, score: 0.7 },
