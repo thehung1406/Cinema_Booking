@@ -92,7 +92,16 @@ def transfer(source, target, *, apply=False, frozen=False):
                 booking_date=fact["booking_date"],
             )
             expected_checkout.append(checkout_cols)
-            merged = {**row, **checkout_cols}
+            merged = {
+                **row,
+                **checkout_cols,
+                "fulfillment_outcome": None,
+                "fulfillment_reason": None,
+                "fulfillment_updated_at": None,
+                "reconciliation_status": None,
+                "reconciliation_reason": None,
+                "reconciliation_detail": None,
+            }
             if row["status"] == "PAID":
                 receipt = receipts[row["id"]]
                 merged.update(

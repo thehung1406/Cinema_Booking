@@ -151,10 +151,14 @@ def test_bad_signature_merchant_amount_and_callback_reordering(pair):
         assert payment.reconciliation_detail['other_reasons']==['BOOKING_REJECTED']
     extra=signed(pair,url,vnp_Amount='15000000')
     assert pair.pc.post('/payment/vnpay-ipn',json=extra).json()['RspCode']=='00'
+    assert pair.pc.post('/payment/vnpay-ipn',json=extra).json()['RspCode']=='02'
+    extra2=signed(pair,url,vnp_Amount='15000000')
+    assert pair.pc.post('/payment/vnpay-ipn',json=extra2).json()['RspCode']=='00'
     with Session(pair.pay) as db:
         payment = db.scalar(select(Payment))
         assert payment.reconciliation_reason=='AMOUNT_MISMATCH'
         assert 'ADDITIONAL_COLLECTION' in payment.reconciliation_detail['other_reasons']
+        assert len(payment.reconciliation_detail['extra_collections'])==2
     with Session(pair.book) as db:
         assert db.get(Booking,bid).payment_status=='PAID' and not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
     data=pair.pc.get(f'/payment/status/{bid}',headers=AUTH).json()
@@ -649,3 +653,34 @@ def test_v1_payment_contracts_accept_legacy_reservation_id():
     })
     assert 'reservation_id' not in captured.model_dump()
     assert 'reservation_id' not in result.model_dump()
+
+
+def test_provider_reference_conflict_with_mismatch_deduplicates_retries(pair):
+    b1 = new_order(pair, ids=(1,))
+    first = capture(pair, b1)
+    deliver(pair)
+    b2 = new_order(pair, ids=(2,))
+    second = signed(pair, start(pair, b2), vnp_TransactionNo=first['vnp_TransactionNo'], vnp_Amount='7500001')
+    assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '04'
+    assert pair.pc.post('/payment/vnpay-ipn', json=second).json()['RspCode'] == '04'
+    with Session(pair.pay) as db:
+        p2 = db.scalars(select(Payment).where(Payment.booking_id == b2)).one()
+        assert p2.fulfillment_outcome == 'REJECTED' and p2.fulfillment_reason == 'PROVIDER_REFERENCE_CONFLICT'
+        assert p2.reconciliation_status == 'OPEN' and p2.reconciliation_reason == 'PROVIDER_REFERENCE_CONFLICT'
+
+
+def test_reconciliation_tick_is_no_op_write_when_open_case_unchanged(pair, monkeypatch):
+    capture(pair, new_order(pair))
+    def unavailable(*args): raise ConnectionError()
+    relay_one(pair.pay, unavailable, max_attempts=1)
+    clock = now() + timedelta(seconds=31)
+    monkeypatch.setattr(reconcile, 'now', lambda: clock)
+    assert reconcile.tick(pair.pay) == 1
+    with Session(pair.pay) as db:
+        before = db.scalar(select(Payment)).updated_at
+        dirty_before = db.execute(text("SELECT count(*) FROM report_dirty")).scalar_one()
+    clock = clock + timedelta(seconds=35)
+    assert reconcile.tick(pair.pay) == 1
+    with Session(pair.pay) as db:
+        assert db.scalar(select(Payment)).updated_at == before
+        assert db.execute(text("SELECT count(*) FROM report_dirty")).scalar_one() == dirty_before

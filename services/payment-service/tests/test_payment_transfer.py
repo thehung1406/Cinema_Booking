@@ -227,3 +227,67 @@ def test_upgrade_payment_005_to_006_consolidates_into_payments_and_preserves_all
 
     with payment_store.begin() as conn:
         conn.execute(text("UPDATE payments SET fulfillment_outcome='CONFIRMED', reconciliation_status='RESOLVED' WHERE id=21"))
+
+
+@pytest.mark.parametrize("booking_store", ["booking_001"], indirect=True)
+def test_transfer_preserves_mixed_status_and_outcome_rows(booking_store, payment_store):
+    stamp = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
+    future = datetime.now(timezone.utc) + timedelta(minutes=10)
+    pub = SalesSnapshot(
+        showtime_id=1, sales_version=1, film_id=2000001, format_id=2000002,
+        film=dict(id=2000001, title="Only in Catalog", catalog_version=1, format_ids=[2000002], format_name="2D"),
+        room=dict(id=2000003, theater_id=2000004, name="Only in Cinema", capacity=10, status="ACTIVE"),
+        theater=dict(id=2000004, name="Independent theater", address="Test", city="Test"),
+        show_date=date.today() + timedelta(days=5), start_time=time(18), end_time=time(20),
+        status="ACTIVE", seat_count=2,
+        seats=[dict(id=i, seat_name=f"A{i}", seat_type_id=100, seat_type="Standard", price="75000.00", status="ACTIVE") for i in [1, 2]],
+    )
+    with booking_store.begin() as conn:
+        conn.execute(text("""
+            INSERT INTO booking_sales_configurations(
+                showtime_id, sales_version, digest, film_id, room_id, theater_id,
+                show_date, start_time, end_time, status, snapshot, imported_at
+            ) VALUES (1, 1, :digest, 2000001, 2000003, 2000004, :show_date, :start_time, :end_time, 'ACTIVE', CAST(:snapshot AS jsonb), :stamp)
+        """), {
+            "digest": pub.digest(), "show_date": pub.show_date, "start_time": pub.start_time,
+            "end_time": pub.end_time, "snapshot": json.dumps(pub.model_dump(mode="json")), "stamp": stamp,
+        })
+        conn.execute(text("INSERT INTO booking_sales_gates(showtime_id, sales_version, epoch, action, is_open) VALUES (1, 1, 3, 'OPEN', true)"))
+        for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status", "payments"):
+            conn.execute(text(f"ALTER TABLE {tbl} DISABLE TRIGGER USER"))
+        conn.execute(text("INSERT INTO reservations(id,user_id,showtime_id,sales_version,seat_ids,status,expires_at,created_at) VALUES ('res-1',1,1,1,'[1,2]','CONFIRMED',:future,:stamp)"), {"future": future, "stamp": stamp})
+        conn.execute(text("""
+            INSERT INTO bookings(id,user_id,showtime_id,sales_version,catalog_film_snapshot,booking_date,total_amount,payment_method,payment_status,booking_status,created_at,expires_at,reservation_id,booking_version,currency)
+            VALUES (1,1,1,1,'{"title":"Only in Catalog"}',:stamp,150000.00,'VNPAY','PAID','CONFIRMED',:stamp,:future,'res-1',1,'VND')
+        """), {"stamp": stamp, "future": future})
+        conn.execute(text("INSERT INTO booking_details(id,booking_id,seat_id,price) VALUES (1,1,1,75000.00),(2,1,2,75000.00)"))
+        conn.execute(text("""
+            INSERT INTO tickets(id,booking_detail_id,ticket_code,status,issued_at)
+            VALUES (1,1,'code-1','ISSUED',:stamp),(2,2,'code-2','ISSUED',:stamp)
+        """), {"stamp": stamp})
+        conn.execute(text("INSERT INTO checkout_snapshots(booking_id,booking_version,reservation_id,amount,currency,deadline,digest,snapshot) VALUES (1,1,'res-1',150000.00,'VND',:future,:dig,'{}')"), {"future": future, "dig": "a" * 64})
+        conn.execute(text("""
+            INSERT INTO payments(id,booking_id,provider,payment_method,merchant_ref,transaction_ref,amount,currency,status,paid_at,created_at,updated_at,checkout_version) VALUES
+            (1,1,'VNPAY','VNPAY','mref-1',NULL,150000.00,'VND','FAILED',NULL,:stamp,:stamp,1),
+            (2,1,'VNPAY','VNPAY','mref-2','txn-2',150000.00,'VND','PAID',:stamp,:stamp,:stamp,1),
+            (3,1,'VNPAY','VNPAY','mref-3','txn-3',150000.00,'VND','PAID',:stamp,:stamp,:stamp,1)
+        """), {"stamp": stamp})
+        for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status", "payments"):
+            conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
+
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "head")
+    with booking_store.begin() as conn:
+        conn.execute(text("UPDATE payment_ownership SET owner='maintenance'"))
+        conn.execute(text("ALTER TABLE booking_payment_receipts DISABLE TRIGGER USER"))
+        conn.execute(text("UPDATE booking_payment_receipts SET outcome='CONFIRMED', reason='TICKETS_ISSUED' WHERE payment_id=2"))
+        conn.execute(text("UPDATE booking_payment_receipts SET outcome='REJECTED', reason='DUPLICATE_PAYMENT' WHERE payment_id=3"))
+        conn.execute(text("ALTER TABLE booking_payment_receipts ENABLE TRIGGER USER"))
+
+    result = transfer(booking_store, payment_store, apply=True, frozen=True)
+    assert result["copied"] and result["payments"] == 3
+    with Session(payment_store) as db:
+        p1, p2, p3 = db.get(Payment, 1), db.get(Payment, 2), db.get(Payment, 3)
+        assert p1.status == "FAILED" and p1.fulfillment_outcome is None and p1.reconciliation_status is None
+        assert p2.status == "PAID" and p2.fulfillment_outcome == "CONFIRMED" and p2.reconciliation_status is None
+        assert p3.status == "PAID" and p3.fulfillment_outcome == "REJECTED"
+        assert (p3.reconciliation_status, p3.reconciliation_reason) == ("OPEN", "LEGACY_RECONCILIATION_REQUIRED")

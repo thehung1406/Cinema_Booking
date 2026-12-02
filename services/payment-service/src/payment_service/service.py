@@ -1,3 +1,4 @@
+from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from fastapi import HTTPException
@@ -34,7 +35,9 @@ def open_case(db, payment_id, reason, reference="", detail=None):
     payment = db.get(Payment, payment_id)
     if payment is None:
         raise ValueError("Unknown payment")
-    merged = dict(payment.reconciliation_detail or {})
+    prev_status, prev_reason = payment.reconciliation_status, payment.reconciliation_reason
+    prev_detail = deepcopy(payment.reconciliation_detail or {})
+    merged = deepcopy(prev_detail)
     if detail:
         merged.update(detail)
     cur = payment.reconciliation_reason if payment.reconciliation_status == "OPEN" else None
@@ -57,8 +60,13 @@ def open_case(db, payment_id, reason, reference="", detail=None):
         payment.reconciliation_status = "OPEN"
         payment.reconciliation_reason = reason
         merged.pop("other_reasons", None)
-    payment.reconciliation_detail = merged
-    payment.updated_at = now()
+    if (payment.reconciliation_status, payment.reconciliation_reason, merged) != (
+        prev_status,
+        prev_reason,
+        prev_detail,
+    ):
+        payment.reconciliation_detail = merged
+        payment.updated_at = now()
     return payment
 
 
@@ -181,11 +189,20 @@ def record(db, params):
                 payment.transaction_ref is None
                 and payment.fulfillment_reason == "PROVIDER_REFERENCE_CONFLICT"
                 and detail.get("reference") == txn
-                and not mismatch
+                and ((not mismatch and "collected" not in detail) or detail.get("collected") == str(amount))
             ):
-                return payment, True, False
-            open_case(db, payment.id, "ADDITIONAL_COLLECTION", txn, {"amount": str(amount)})
-            payment.updated_at = now()
+                return payment, True, mismatch
+            entry = {"txn": txn, "amount": str(amount)}
+            extras = list(detail.get("extra_collections") or [])
+            if entry in extras:
+                return payment, True, mismatch
+            open_case(
+                db,
+                payment.id,
+                "ADDITIONAL_COLLECTION",
+                txn,
+                {"amount": str(amount), "extra_collections": [*extras, entry]},
+            )
             db.flush()
             return payment, False, mismatch
 
@@ -205,7 +222,10 @@ def record(db, params):
             payment.fulfillment_outcome = "REJECTED"
             payment.fulfillment_reason = "PROVIDER_REFERENCE_CONFLICT"
             payment.fulfillment_updated_at = stamp
-            open_case(db, payment.id, "PROVIDER_REFERENCE_CONFLICT", txn)
+            conflict_detail = (
+                {"expected": str(payment.amount), "collected": str(amount)} if mismatch else None
+            )
+            open_case(db, payment.id, "PROVIDER_REFERENCE_CONFLICT", txn, conflict_detail)
         else:
             existing_paid = db.scalar(
                 select(Payment.id)
