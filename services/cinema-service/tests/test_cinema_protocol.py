@@ -140,7 +140,7 @@ def test_api_auth_synchronous_price_update_and_open_validation(cinema_store):
         ai_headers={"X-Service-Key":os.environ["AI_SERVICE_KEY"]}
         assert client.post('/internal/v1/theaters/matches',headers=ai_headers,json={"message":"CGV"}).status_code==200
         assert client.get('/internal/v1/migration/state',headers=ai_headers).status_code==403
-        assert client.post('/internal/v1/reporting/snapshots',headers=ai_headers).status_code==403
+        assert client.get('/internal/v1/reports/summary?start_date=2026-01-01&end_date=2026-01-01',headers=ai_headers).status_code==403
 
 
 @pytest.fixture
