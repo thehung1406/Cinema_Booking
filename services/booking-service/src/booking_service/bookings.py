@@ -5,10 +5,10 @@ from sqlalchemy import text
 from sqlmodel import select
 
 from .booking_repo import BookingRepository
-from .checkout import create_checkout, digest
+from .checkout import digest
 from .clients import contact
 from .food import FoodService
-from .models import Booking, Idempotency, SeatStatus, Ticket
+from .models import Booking, SeatStatus, Ticket
 from .reservations import (
     RedisUnavailableError,
     _to_ms,
@@ -21,7 +21,7 @@ from .schemas.booking import BookingResponse
 
 
 def _replay(db, user_id, key, request_hash, *, explicit=False):
-    old = db.get(Idempotency, (user_id, key))
+    old = db.exec(select(Booking).where(Booking.user_id == user_id, Booking.idempotency_key == key)).first()
     if old is None:
         return None
     if old.request_hash != request_hash:
@@ -31,12 +31,12 @@ def _replay(db, user_id, key, request_hash, *, explicit=False):
             else "Lượt giữ ghế đã checkout với nội dung khác"
         )
         raise HTTPException(409, detail)
-    return old.response
+    return creation_response(db, old)
 
 
 def _ticket_lines(config, ids):
     seats = {seat["id"]: seat for seat in config.snapshot["seats"]}
-    return [dict(seat_id=seat_id, price=Decimal(seats[seat_id]["price"])) for seat_id in ids]
+    return [dict(seat_id=seat_id, seat_name=seats[seat_id]["seat_name"], seat_type=seats[seat_id]["seat_type"], price=Decimal(seats[seat_id]["price"])) for seat_id in ids]
 
 
 def _amount(request, ticket_lines, food_total):
@@ -46,13 +46,13 @@ def _amount(request, ticket_lines, food_total):
     return total
 
 
-def _require_redis_holds(showtime_id, user_id, ids, sales_version, *, expected_expires_at=None):
+def _require_redis_holds(showtime_id, user_id, ids, configuration_digest, *, expected_expires_at=None):
     try:
         expires_at = verify_user_holds(
             showtime_id,
             user_id,
             ids,
-            sales_version,
+            configuration_digest,
             expected_expires_at=expected_expires_at,
             require_exact_set=True,
         )
@@ -83,6 +83,7 @@ def create(db, request, user_id, key=None):
         )
     )
     failure = None
+    config = None
     preflight_expires_at = None
     replay_key = key
     try:
@@ -91,7 +92,7 @@ def create(db, request, user_id, key=None):
             if response is not None:
                 return response
         config = configuration(db, showtime_id)
-        preflight_expires_at = _require_redis_holds(showtime_id, user_id, ids, config.sales_version)
+        preflight_expires_at = _require_redis_holds(showtime_id, user_id, ids, config.digest())
         replay_key = key or f"hold:{showtime_id}:{_to_ms(preflight_expires_at)}"
         response = _replay(db, user_id, replay_key, request_hash)
         if response is not None:
@@ -144,6 +145,7 @@ def create(db, request, user_id, key=None):
             food_total,
             customer,
             failure,
+            config,
         )
     finally:
         if db.in_transaction():
@@ -163,6 +165,7 @@ def _complete_checkout(
     food_total,
     customer,
     failure,
+    config,
 ):
     if key:
         db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,2))"), {"key": f"{user_id}:{key}"})
@@ -170,7 +173,8 @@ def _complete_checkout(
         if response is not None:
             return response
     showtime_id = request.showtimeId
-    config = configuration(db, showtime_id, lock=True)
+    from .sales import lock_showtime
+    lock_showtime(db, showtime_id)
     if replay_key:
         response = _replay(db, user_id, replay_key, request_hash)
         if response is not None:
@@ -195,7 +199,7 @@ def _complete_checkout(
         showtime_id,
         user_id,
         ids,
-        config.sales_version,
+        config.digest(),
         expected_expires_at=preflight_expires_at,
     )
     if expires_at <= now():
@@ -215,7 +219,13 @@ def _complete_checkout(
     booking = Booking(
         user_id=user_id,
         showtime_id=request.showtimeId,
-        sales_version=config.sales_version,
+        film_id=config.film_id, theater_id=config.theater_id,
+        theater_name=config.theater.name, room_name=config.room.name,
+        show_date=config.show_date, start_time=config.start_time,
+        idempotency_key=replay_key, request_hash=request_hash,
+        checkout_digest=digest(dict(user_id=user_id, showtime_id=showtime_id,
+            configuration=config.snapshot, seats=ticket_lines, foods=lines,
+            total=total, expires_at=expires_at, customer=vars(customer))),
         catalog_film_snapshot=config.snapshot["film"],
         total_amount=total,
         payment_method=request.paymentMethod,
@@ -230,23 +240,9 @@ def _complete_checkout(
         db.add(Ticket(booking_id=booking.id, **seat))
     db.flush()
     FoodService.save(db, booking.id, lines)
-    create_checkout(db, booking)
     from .events import checkout_event
     checkout_event(db, booking, "CheckoutCreated.v1")
-    response = BookingResponse(
-        bookingId=booking.id,
-        userId=user_id,
-        showtimeId=booking.showtime_id,
-        bookingDate=booking.booking_date,
-        totalAmount=booking.total_amount,
-        paymentMethod=booking.payment_method,
-        paymentStatus=booking.payment_status,
-        bookingStatus=booking.booking_status,
-        seats=ticket_lines,
-        foodItems=FoodService.for_bookings(db, [booking.id]).get(booking.id, []),
-    ).model_dump(mode="json")
-    response.update(bookingVersion=1, expiresAt=booking.expires_at.isoformat())
-    db.add(Idempotency(user_id=user_id, key=replay_key, request_hash=request_hash, booking_id=booking.id, response=response))
+    response = creation_response(db, booking)
     db.commit()
     return response
 
@@ -260,10 +256,20 @@ def cancel(db, booking_id, status):
     if booking.booking_status != "PENDING":
         raise HTTPException(409, "Chỉ có thể hủy đơn đang chờ xử lý")
 
-    from .payments import release_booking
+    from .reservations import release_booking
 
     booking.booking_status = "CANCELLED"
     booking.payment_status = status
     release_booking(db, booking)
     db.commit()
     return BookingRepository.get_booking_with_details(db, booking.id)
+
+
+def creation_response(db, booking):
+    tickets = db.exec(select(Ticket).where(Ticket.booking_id == booking.id).order_by(Ticket.id)).all()
+    response = BookingResponse(bookingId=booking.id, userId=booking.user_id, showtimeId=booking.showtime_id,
+        bookingDate=booking.booking_date, totalAmount=booking.total_amount, paymentMethod=booking.payment_method,
+        paymentStatus="PENDING", bookingStatus="PENDING", seats=[dict(seat_id=t.seat_id, price=t.price) for t in tickets],
+        foodItems=FoodService.for_bookings(db,[booking.id]).get(booking.id,[])).model_dump(mode='json')
+    response.update(bookingVersion=booking.booking_version, expiresAt=booking.expires_at.isoformat())
+    return response

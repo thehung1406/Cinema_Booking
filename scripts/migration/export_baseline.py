@@ -131,8 +131,7 @@ def main():
     from cinema_service.main import create_app as cinema_app
     from cinema_service.config import Settings as CinemaSettings
     from cinema_service.models import Base as CinemaBase
-    from booking_service.models import SalesBase
-    from booking_service.schemas.sales import ImportSales, OpenSales
+    from cinema_platform.sales_contracts import SalesRead
 
     write_json(
         ROOT / "contracts/openapi/cinema.v1.json",
@@ -142,7 +141,6 @@ def main():
     )
     for label, metadata in [
         ("cinema", CinemaBase.metadata),
-        ("booking-sales", SalesBase.metadata),
     ]:
         write_json(
             ROOT / f"docs/migration/{label}-owned-schema.json",
@@ -158,16 +156,11 @@ def main():
                 for t in metadata.sorted_tables
             ],
         )
-    for label, model in [("import", ImportSales), ("open", OpenSales)]:
-        write_json(
-            ROOT / f"contracts/cinema-sales/v1/{label}.schema.json",
-            model.model_json_schema(),
-        )
+    write_json(ROOT / 'contracts/cinema-sales/v1/read.schema.json', SalesRead.model_json_schema())
     from booking_service.main import create_app as booking_app
     from booking_service.config import Settings as BookingSettings
     from booking_service.models import (
         Model as BookingModel,
-        SalesBase as BookingSalesBase,
     )
 
     write_json(
@@ -186,14 +179,13 @@ def main():
                     f"{fk.parent.name} -> {fk.target_fullname}" for fk in t.foreign_keys
                 ),
             }
-            for metadata in [BookingModel.metadata, BookingSalesBase.metadata]
+            for metadata in [BookingModel.metadata]
             for t in metadata.sorted_tables
         ],
     )
     from payment_service.main import create_app as payment_app
     from payment_service.config import Settings as PaymentSettings
     from payment_service.models import Base as PaymentBase
-    from booking_service.models.payment_saga import SagaBase
     from cinema_platform.payment_contracts import Captured, BookingResult, CheckoutFact
 
     write_json(
@@ -204,7 +196,6 @@ def main():
     )
     for label, metadata in [
         ("payment", PaymentBase.metadata),
-        ("booking-payment", SagaBase.metadata),
     ]:
         write_json(
             ROOT / f"docs/migration/{label}-owned-schema.json",

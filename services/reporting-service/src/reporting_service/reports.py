@@ -8,8 +8,7 @@ from sqlalchemy import select, text
 from .config import SOURCES
 from .models import SourceState, now
 
-# Current sales configs carry is_current='true'. Historical bookings join their own config
-# instead, so a config update does not move past sales between reports.
+# Cinema config supplies current capacity; stored Booking fields scope historical revenue.
 _CURRENT_CONFIGS = """
 WITH current_configs AS (
     SELECT fact->'payload' AS payload
@@ -43,7 +42,7 @@ def _config_scope(filters):
 
     return (
         f"""
-        source = 'booking' AND kind = 'config' AND deleted IS FALSE
+        source = 'cinema' AND kind = 'config' AND deleted IS FALSE
         AND fact->'payload'->>'status' <> 'CANCELLED'
         AND (fact->'payload'->>'show_date') COLLATE "C" BETWEEN :start_date AND :end_date
         {' '.join(predicates)}
@@ -76,33 +75,23 @@ def _current_slots(db, config_scope, parameters):
 
 
 def _eligible_bookings(db, config_scope, parameters):
-    # Extract the film ID once per config. The payload may contain thousands
-    # of seats, and materialization keeps that JSON out of the sales join.
-    # Keep the indexed booking and payment lookups correlated to their keys.
+    booking_scope = config_scope.replace("source = 'cinema' AND kind = 'config'",
+                                         "source = 'booking' AND kind = 'booking'").replace(
+                                         "AND fact->'payload'->>'status' <> 'CANCELLED'", "")
     statement = text(f"""
-        WITH matched_configs AS MATERIALIZED (
-            SELECT key, fact->'payload'->>'film_id' AS film_id
-            FROM report_facts
-            WHERE {config_scope}
+        WITH matched_bookings AS MATERIALIZED (
+            SELECT fact FROM report_facts WHERE {booking_scope}
+              AND fact->'payload'->>'booking_status' = 'CONFIRMED'
+              AND fact->'payload'->>'payment_status' = 'PAID'
         )
-        SELECT CAST(c.film_id AS integer) AS film_id,
+        SELECT CAST(b.fact->'payload'->>'film_id' AS integer) AS film_id,
                CAST(b.fact->'payload'->>'id' AS integer) AS booking_id,
                b.fact->'payload'->>'showtime_id' AS showtime_id,
                b.fact->'payload'->>'total_amount' AS total_amount,
                b.fact->'payload'->'seats' AS seats,
-               b.fact->'payload'->'film_title' AS booking_title,
-               f.fact->'payload'->'title' AS catalog_title
-        FROM matched_configs AS c
-        JOIN LATERAL (
-            SELECT fact
-            FROM report_facts
-            WHERE source = 'booking' AND kind = 'booking' AND deleted IS FALSE
-              AND ((fact->'payload'->>'showtime_id') || ':' ||
-                   (fact->'payload'->>'sales_version')) = c.key
-              AND fact->'payload'->>'booking_status' = 'CONFIRMED'
-              AND fact->'payload'->>'payment_status' = 'PAID'
-            OFFSET 0
-        ) AS b ON TRUE
+               b.fact->'payload'->>'film_title' AS booking_title,
+               f.fact->'payload'->>'title' AS catalog_title
+        FROM matched_bookings AS b
         JOIN LATERAL (
             SELECT 1
             FROM report_facts AS p
@@ -119,7 +108,7 @@ def _eligible_bookings(db, config_scope, parameters):
         ) AS paid ON TRUE
         LEFT JOIN report_facts AS f
           ON f.source = 'catalog' AND f.kind = 'film' AND f.deleted IS FALSE
-         AND f.key = c.film_id
+         AND f.key = b.fact->'payload'->>'film_id'
     """)
     return db.execute(statement, parameters, execution_options={"yield_per": 256})
 

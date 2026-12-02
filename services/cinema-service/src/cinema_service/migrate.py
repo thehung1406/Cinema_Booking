@@ -142,35 +142,19 @@ def transfer(source,target,*,apply=False,frozen=False):
 
 
 def bootstrap(source,target,clients):
-    from fastapi import HTTPException
+    """No publication handshake remains; initialize valid copied shows locally."""
     from sqlalchemy.orm import Session
     from .models import Showtime
-    from .service import may_open, mutate, snapshot as sales_snapshot
-    # No customer writes may be active; fill the migration reference for legacy rows
-    # inserted between schema upgrade and freeze. Financial facts remain untouched.
-    with source.begin() as conn:
-        owner=conn.execute(text("SELECT owner FROM domain_ownership WHERE domain='cinema' FOR UPDATE")).scalar_one()
-        if owner!="maintenance": raise ValueError("Bootstrap requires maintenance ownership")
-        if conn.execute(text("SELECT count(*) FROM seat_status WHERE status='HOLD' AND hold_expired_at>CURRENT_TIMESTAMP")).scalar_one(): raise ValueError("Wait for holds to drain")
-        if conn.execute(text("SELECT count(*) FROM bookings WHERE booking_status='PENDING' AND COALESCE(expires_at,booking_date+interval '10 minutes')>CURRENT_TIMESTAMP")).scalar_one(): raise ValueError("Wait for pending checkout")
-        conn.execute(text("UPDATE bookings SET sales_version=1 WHERE sales_version IS NULL"))
-        conn.execute(text("UPDATE seat_status SET sales_version=1,status=CASE WHEN status='HOLD' THEN 'AVAILABLE' ELSE status END,hold_by_user_id=NULL,hold_expired_at=NULL WHERE sales_version IS NULL"))
+    from .service import snapshot as sales_snapshot, may_open
+    with source.connect() as conn:
+        if conn.execute(text("SELECT owner FROM domain_ownership WHERE domain='cinema'")).scalar_one()!='maintenance':
+            raise ValueError('Bootstrap requires maintenance ownership')
     with Session(target) as db:
-        ids=list(db.scalars(select(Showtime.id).order_by(Showtime.id)))
-    for show_id in ids:
-        with Session(target) as db:
-            show = db.get(Showtime, show_id)
-            room_id = show.room_id
-            if show.sales_acknowledged and (
-                show.sales_state == "OPEN"
-                or (show.sales_state == "CLOSED" and not may_open(sales_snapshot(db, show, show.sales_version)))
-            ):
-                continue
-        try:
-            mutate(target, clients, "PUBLISH", {}, room_id, show_id, allow_deleted=True)
-        except HTTPException as exc:
-            raise ValueError(f"Bootstrap publication incomplete for showtime {show_id}: {exc.detail}") from exc
-    return len(ids)
+        shows=list(db.scalars(select(Showtime).order_by(Showtime.id)))
+        for show in shows:
+            show.sales_state='OPEN' if may_open(sales_snapshot(db,show)) else 'CLOSED'
+        db.commit()
+        return len(shows)
 
 
 def main():

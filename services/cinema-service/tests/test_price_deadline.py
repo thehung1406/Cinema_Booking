@@ -66,43 +66,29 @@ def test_price_deadline_cancels_slow_booking_call_before_commit(cinema_store, ur
         result = client.put(url, json=body, headers={price_deadline.HEADER: str(time() + 1)})
 
     assert result.status_code == 503, result.text
-    assert calls == ["close", "state"]
+    assert calls == ["state"]
     assert cancelled == ["state"]
     with Session(cinema_store) as db:
         assert db.get(SeatType, 1).base_price == 75000
         show = db.get(Showtime, 1)
-        assert (show.sales_state, show.sales_version) == ("CLOSED", 0)
+        assert show.sales_state == "CLOSED"
 
 
-def test_committed_price_can_be_published_after_deadline(cinema_store, monkeypatch):
+def test_expired_booking_state_budget_cannot_commit_price(cinema_store,monkeypatch):
     seed(cinema_store)
-    now = 0
-    monkeypatch.setattr(price_deadline, "monotonic", lambda: now)
-
-    class SlowInstall(Peer):
-        def install(self, payload, epoch):
-            nonlocal now
-            super().install(payload, epoch)
-            now += 29
-
-    app = app_with_identity(cinema_store)
-    with TestClient(app, headers=AUTH) as client:
-        peer = app.state.clients = SlowInstall()
-        changed = client.put(
-            "/admin/prices/1", json={"room_id": 1, "name": "Standard", "base_price": 90000}
-        )
-        assert changed.status_code == 503, changed.text
-        assert "Giá đã được lưu" in changed.json()["detail"]
-        assert peer.calls == ["close", "state", "import"]
-        with Session(cinema_store) as db:
-            show = db.get(Showtime, 1)
-            assert db.get(SeatType, 1).base_price == 90000
-            assert (show.sales_version, show.sales_state) == (1, "CLOSED")
-
-        published = client.post("/admin/showtimes/1/sales/publish")
-        assert published.status_code == 200, published.text
-        assert published.json()["sales_version"] == 1
-        assert peer.calls[-1] == "open"
+    now=[0]
+    monkeypatch.setattr(price_deadline,'monotonic',lambda:now[0])
+    class SlowState(Peer):
+        def state(self,*args,**kwargs):
+            result=super().state(*args,**kwargs)
+            now[0]+=29
+            return result
+    app=app_with_identity(cinema_store)
+    with TestClient(app,headers=AUTH) as client:
+        app.state.clients=SlowState()
+        result=client.put('/admin/prices/1',json={'room_id':1,'name':'Standard','base_price':90000})
+        assert result.status_code==503
+    with Session(cinema_store) as db: assert db.get(SeatType,1).base_price==75000
 
 
 def test_room_lock_wait_honors_price_deadline(cinema_store):

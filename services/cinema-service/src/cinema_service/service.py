@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import price_deadline
 from .clients import RemoteFailure
-from .contracts import SalesSnapshot
+from .contracts import SalesRead
 from .models import CinemaRoom, RoomType, Seat, SeatType, Showtime, Theater, utcnow
 from .schemas import PriceWrite, RoomWrite, SeatWrite, ShowtimeWrite
 
@@ -27,7 +27,7 @@ def local_now():
 
 
 def data(row):
-    hidden = {"control_epoch"} if isinstance(row, Showtime) else set()
+    hidden = set()
     if isinstance(row, (Seat, Showtime)):
         hidden.add("deleted_at")
     if isinstance(row, Showtime):
@@ -39,8 +39,6 @@ def data(row):
     }
     if isinstance(row, CinemaRoom):
         values["room_type"] = row.room_type
-    if isinstance(row, Showtime) and row.deleted_at and not row.sales_acknowledged:
-        values["deletion_pending"] = True
     return jsonable_encoder(values, custom_encoder={Decimal: str})
 
 
@@ -81,28 +79,12 @@ def delete_room_type(db, room_type_id):
     db.delete(item)
 
 
-def pending_showtime_deletion():
-    return and_(
-        Showtime.deleted_at.is_not(None),
-        Showtime.sales_version > 0,
-        Showtime.sales_acknowledged.is_(False),
-    )
-
-
 def room_shows(db, room_id, *, include_pending_deletions=False):
-    visible = Showtime.deleted_at.is_(None)
-    if include_pending_deletions:
-        visible = or_(visible, pending_showtime_deletion())
-    return list(
-        db.scalars(
-            select(Showtime)
-            .where(Showtime.room_id == room_id, visible)
-            .order_by(Showtime.id)
-        )
-    )
+    return list(db.scalars(select(Showtime).where(Showtime.room_id==room_id,
+        Showtime.deleted_at.is_(None)).order_by(Showtime.id)))
 
 
-def snapshot(db, show, version):
+def snapshot(db, show):
     room = get(db, CinemaRoom, show.room_id, allow_deleted=show.deleted_at is not None)
     theater = get(db, Theater, room.theater_id)
     rows = db.execute(
@@ -111,9 +93,9 @@ def snapshot(db, show, version):
         .where(Seat.room_id == room.id, Seat.deleted_at.is_(None))
         .order_by(Seat.id)
     ).all()
-    return SalesSnapshot(
+    return SalesRead(
         showtime_id=show.id,
-        sales_version=version,
+        is_open=show.sales_state == "OPEN",
         film_id=show.film_id,
         format_id=show.format_id,
         film=show.catalog_film_snapshot,
@@ -391,8 +373,7 @@ def _lock_room_rows(db, room_ids):
 
 @contextmanager
 def _room_locks(db, room_ids):
-    # Session locks cover the durable close and publication commits. Row locks
-    # also protect local reads and writes against other Cinema DB transactions.
+    # Shared sales reads and configuration writes use the same room namespace.
     acquired = []
     try:
         for room_id in room_ids:
@@ -410,31 +391,12 @@ def _room_locks(db, room_ids):
             db.commit()
 
 
-def _close_shows(db, clients, shows, room_ids):
-    for show in shows:
-        price_deadline.remaining()
-        # Persist this fencing token before sending it. Later shows keep their
-        # current sales state until their own Booking close is attempted.
-        show.control_epoch += 1
-        show.sales_state = "CLOSING"
-        db.commit()
-        _lock_room_rows(db, room_ids)
-        clients.close(show.id, show.control_epoch)
-        show.sales_state = "CLOSED"
-        db.commit()
-        _lock_room_rows(db, room_ids)
-
-
 def _check_booking_state(clients, shows, kind, target_id):
     state = None
     seat_edit = kind in {"SEAT_UPDATE", "SEAT_DELETE"}
     for show in shows:
         price_deadline.remaining()
         state = clients.state(show.id, target_id if seat_edit else None)
-        if state["is_open"] or (
-            state["sales_version"] is not None and state["epoch"] != show.control_epoch
-        ):
-            raise RemoteFailure(503, "Booking chưa xác nhận đóng bán")
         if state["live_holds"] or state["pending_bookings"]:
             raise HTTPException(409, "Còn hold hoặc đơn đang xử lý")
         if kind in {"SHOW_UPDATE", "SHOW_DELETE"} and state["bookings"]:
@@ -444,78 +406,6 @@ def _check_booking_state(clients, shows, kind, target_id):
         ):
             raise HTTPException(409, "Ghế đã có đơn/vé; không thể sửa hoặc xóa")
     return state
-
-
-def _new_versions(shows):
-    for show in shows:
-        show.sales_version += 1
-        show.sales_acknowledged = False
-        show.sales_state = "CLOSED"
-
-
-def _sales_snapshot(db, show):
-    try:
-        return snapshot(db, show, show.sales_version)
-    except (ValidationError, TypeError) as exc:
-        raise RemoteFailure(503, "Cấu hình bán vé Cinema không hợp lệ") from exc
-
-
-def _publish(db, clients, show, *, payload=None, digest=None, explicit_open=False):
-    price_deadline.remaining()
-    payload = payload if payload is not None else _sales_snapshot(db, show)
-    wire = payload.model_dump(mode="json")
-    if explicit_open and not may_open(payload):
-        raise HTTPException(409, "Suất không có cấu hình có thể mở bán")
-    if not show.sales_acknowledged:
-        price_deadline.remaining()
-        show.control_epoch += 1
-        db.commit()
-        clients.install(wire, show.control_epoch)
-        show.sales_acknowledged = True
-        db.commit()
-    if may_open(payload):
-        price_deadline.remaining()
-        show.control_epoch += 1
-        show.sales_state = "PUBLISHING"
-        db.commit()
-        if digest is not None and digest != payload.digest():
-            clients.open(wire, show.control_epoch, digest=digest)
-        else:
-            clients.open(wire, show.control_epoch)
-        show.sales_state = "OPEN"
-        db.commit()
-    elif explicit_open:
-        raise HTTPException(409, "Suất không còn có thể mở bán")
-
-
-def _sales_action(db, clients, show, kind, state):
-    if not show.sales_version:
-        _new_versions([show])
-        db.commit()
-    payload = _sales_snapshot(db, show)
-    digest = (
-        state.get("digest") if state["sales_version"] == show.sales_version else None
-    )
-    if show.sales_acknowledged and state["sales_version"] != show.sales_version:
-        show.sales_acknowledged = False
-        db.commit()
-    if digest is not None and digest != payload.digest():
-        if kind == "PUBLISH":
-            # An older Cinema release could freeze a payload whose digest is
-            # different from the one rebuilt from today's configuration.
-            # Publish canonical facts under a new version in that case.
-            _new_versions([show])
-            db.commit()
-            payload = _sales_snapshot(db, show)
-            digest = None
-        elif not show.sales_acknowledged:
-            raise HTTPException(
-                409, "Cấu hình cũ không khớp; cần Công bố lại suất chiếu"
-            )
-    _publish(
-        db, clients, show, payload=payload, digest=digest, explicit_open=kind == "OPEN"
-    )
-    return data(show)
 
 
 def _apply_mutation(db, kind, body, room_id, target_id, *, room_type, film_snapshot):
@@ -572,7 +462,7 @@ def _showtime(db, show_id, allow_deleted):
 def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=False):
     try:
         with _configuration_session(engine) as db:
-            allow_deleted = allow_deleted or kind == "PUBLISH"
+            allow_deleted = False
             if room_id is None and kind.startswith("PRICE"):
                 room_id = get(db, SeatType, target_id).room_id
             targets_show = kind in SALES_ACTIONS or kind in {
@@ -592,25 +482,21 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                         raise HTTPException(409, "Phòng chiếu đã thay đổi")
                     if kind != "SHOW_UPDATE" and show.room_id != room_id:
                         raise HTTPException(404, "Lịch không thuộc phòng")
-                    if kind == "OPEN" and not show.sales_version:
-                        raise HTTPException(409, "Suất chưa có cấu hình có thể mở bán")
                     shows = [show]
                 elif kind == "SHOW_CREATE":
                     shows = []
                 else:
                     shows = room_shows(db, room_id, include_pending_deletions=True)
 
-                room_type = None
-                # A deleted show's publication can be replayed even after
-                # the room itself has also been soft-deleted.
-                if kind != "PUBLISH" or show.deleted_at is None:
-                    room_type = validate_local(db, kind, body, room_id, target_id)
-                _close_shows(db, clients, shows, room_ids)
-                if kind == "CLOSE":
-                    return data(show)
-                state = _check_booking_state(clients, shows, kind, target_id)
+                room_type = validate_local(db, kind, body, room_id, target_id)
                 if kind in SALES_ACTIONS:
-                    return _sales_action(db, clients, show, kind, state)
+                    if kind != 'CLOSE' and not may_open(snapshot(db,show)):
+                        raise HTTPException(409, 'Suất không có cấu hình có thể mở bán')
+                    show.sales_state = 'CLOSED' if kind == 'CLOSE' else 'OPEN'
+                    price_deadline.remaining()
+                    db.commit()
+                    return data(show)
+                _check_booking_state(clients, shows, kind, target_id)
 
                 film_snapshot = None
                 if kind in {"SHOW_CREATE", "SHOW_UPDATE"}:
@@ -625,19 +511,14 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                     room_type=room_type,
                     film_snapshot=film_snapshot,
                 )
-                if kind == "SHOW_CREATE":
-                    shows = [item]
-                _new_versions(shows)
+                if kind == 'SHOW_CREATE':
+                    item.sales_state='OPEN' if may_open(snapshot(db,item)) else 'CLOSED'
+                for affected in shows:
+                    if affected.deleted_at is not None or not may_open(snapshot(db,affected)):
+                        affected.sales_state='CLOSED'
                 price_deadline.remaining()
                 db.commit()
 
-                try:
-                    for show in shows:
-                        _publish(db, clients, show)
-                except price_deadline.Expired as exc:
-                    raise HTTPException(
-                        503, "Giá đã được lưu; cần Công bố các suất chưa hoàn tất"
-                    ) from exc
                 if kind == "PRICE_DELETE":
                     return {"message": "Đã xóa loại ghế"}
                 if kind.endswith("_DELETE"):
@@ -677,14 +558,83 @@ def update_room_type(engine, clients, room_type_id, body):
                     for room_id in room_ids
                     for show in room_shows(db, room_id, include_pending_deletions=True)
                 ]
-                _close_shows(db, clients, shows, room_ids)
                 _check_booking_state(clients, shows, "ROOM_TYPE_UPDATE", None)
                 item.code = body.code
                 item.name = body.name
-                _new_versions(shows)
                 save_room_type(db, item)
-                for show in shows:
-                    _publish(db, clients, show)
                 return data(item)
     except RemoteFailure as exc:
         raise HTTPException(409 if exc.status == 409 else 503, str(exc)) from exc
+
+
+def read_sales(db, showtime_id):
+    """Share the room mutation lock, then reload to reject a concurrent room move."""
+    from .contracts import SalesRead
+    show = get(db, Showtime, showtime_id)
+    room_id = show.room_id
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    db.execute(text("SELECT pg_advisory_xact_lock_shared(:namespace, :id)"),
+               {"namespace": ROOM_LOCK_NAMESPACE, "id": room_id})
+    db.expire_all()
+    show = get(db, Showtime, showtime_id)
+    if show.room_id != room_id:
+        raise HTTPException(409, "Phòng chiếu đã thay đổi; vui lòng thử lại")
+    return snapshot(db, show)
+
+
+def future_sales_query(*, film_id=None, theater_id=None, show_date=None, evening=False,
+                       start_after=None, start_before=None):
+    now = local_now()
+    query = select(Showtime.id).join(CinemaRoom, CinemaRoom.id == Showtime.room_id).where(
+        Showtime.deleted_at.is_(None), CinemaRoom.deleted_at.is_(None),
+        CinemaRoom.status == "ACTIVE", Showtime.status == "ACTIVE", Showtime.sales_state == "OPEN",
+        or_(Showtime.show_date > now.date(),
+            and_(Showtime.show_date == now.date(), Showtime.start_time > now.time())))
+    if film_id is not None:
+        query = query.where(Showtime.film_id == film_id)
+    if theater_id is not None:
+        query = query.where(CinemaRoom.theater_id == theater_id)
+    if show_date is not None:
+        query = query.where(Showtime.show_date == show_date)
+    if evening:
+        query = query.where(Showtime.start_time >= time(18))
+    if start_after is not None:
+        query = query.where(Showtime.start_time >= start_after)
+    if start_before is not None:
+        query = query.where(Showtime.start_time <= start_before)
+    return query
+
+
+def candidate_films(db, *, theater_id=None, show_date=None, evening=False):
+    query = future_sales_query(theater_id=theater_id, show_date=show_date, evening=evening)
+    return list(db.scalars(query.with_only_columns(Showtime.film_id).distinct().order_by(Showtime.film_id)))
+
+
+def list_sales(db, *, film_id=None, theater_id=None, show_date=None, evening=False,
+               start_after=None, start_before=None, offset=0, limit=100):
+    query = future_sales_query(film_id=film_id, theater_id=theater_id, show_date=show_date,
+                               evening=evening, start_after=start_after, start_before=start_before)
+    ids = list(db.scalars(query.order_by(Showtime.show_date, Showtime.start_time, Showtime.id)
+                          .offset(offset).limit(limit + 1)))
+    db.rollback()
+    items = []
+    for show_id in ids[:limit]:
+        try:
+            item = read_sales(db, show_id)
+            db.rollback()
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code == 404:
+                continue
+            raise
+        if (item.is_open and may_open(item)
+            and (film_id is None or item.film_id==film_id)
+            and (theater_id is None or item.theater_id==theater_id)
+            and (show_date is None or item.show_date==show_date)
+            and (not evening or item.start_time>=time(18))
+            and (start_after is None or item.start_time>=start_after)
+            and (start_before is None or item.start_time<=start_before)):
+            items.append(item.model_dump(mode="json"))
+    items.sort(key=lambda item:(item['show_date'],item['start_time'],item['showtime_id']))
+    return dict(items=items, has_more=len(ids) > limit,
+                next_offset=offset + limit if len(ids) > limit else None)

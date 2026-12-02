@@ -15,7 +15,6 @@ from cinema_service.models import Theater,CinemaRoom,RoomType,SeatType,Seat,Show
 from cinema_service import service
 from cinema_service.clients import Clients,RemoteFailure
 from cinema_service.config import Settings
-from cinema_service.contracts import SalesSnapshot
 from cinema_service.main import create_app
 
 
@@ -34,43 +33,17 @@ def seed(engine):
 
 class Peer:
     def __init__(self):
-        self.calls = []
-        self.snapshots = []
-        self.epoch = 0
-        self.installed = None
-        self.is_open = False
-        self.holds = self.pending = self.bookings = self.refs = 0
-        self.lose_import_ack = False
+        self.calls=[]
+        self.holds=self.pending=self.bookings=self.refs=0
+    def state(self,show_id,seat_id=None):
+        self.calls.append('state')
+        return dict(live_holds=self.holds,pending_bookings=self.pending,bookings=self.bookings,
+                    seat_references=self.refs,booked_seat_ids=[1] if self.refs else [])
 
-    def close(self, show_id, epoch):
-        self.calls.append("close")
-        assert epoch > self.epoch
-        self.epoch, self.is_open = epoch, False
 
-    def state(self, show_id, seat_id=None):
-        self.calls.append("state")
-        return dict(epoch=self.epoch, is_open=self.is_open,
-                    sales_version=self.installed.sales_version if self.installed else 0,
-                    digest=self.installed.digest() if self.installed else None,
-                    live_holds=self.holds, pending_bookings=self.pending, bookings=self.bookings,
-                    seat_references=self.refs, booked_seat_ids=[1] if self.refs else [])
-
-    def install(self, payload, epoch):
-        self.calls.append("import")
-        assert not self.is_open
-        snapshot = SalesSnapshot.model_validate(payload)
-        if self.installed and self.installed.sales_version == snapshot.sales_version:
-            assert self.installed.digest() == snapshot.digest()
-        self.installed = snapshot
-        self.snapshots.append(payload)
-        if self.lose_import_ack:
-            raise RemoteFailure(503, "Lost import ACK")
-
-    def open(self, payload, epoch, *, digest=None):
-        self.calls.append("open")
-        assert self.installed.sales_version == payload["sales_version"]
-        assert self.installed.digest() == (digest or SalesSnapshot.model_validate(payload).digest())
-        self.epoch, self.is_open = epoch, True
+def current_snapshot(engine,show_id=1):
+    with Session(engine) as db:
+        return service.read_sales(db,show_id).model_dump(mode='json')
 
 
 def mutate(engine, peer, kind, body=None, target_id=1):
@@ -85,36 +58,21 @@ def test_close_precedes_conflict_and_price_is_unchanged(cinema_store, counter):
     with pytest.raises(HTTPException) as error:
         mutate(cinema_store, peer, "PRICE_UPDATE", dict(room_id=1, name="Standard", base_price="90000"))
     assert error.value.status_code == 409
-    assert peer.calls == ["close", "state"]
+    assert peer.calls == ["state"]
     with Session(cinema_store) as db:
         assert db.get(SeatType, 1).base_price == 75000
-        assert db.get(Showtime, 1).sales_version == 0
+        assert db.get(Showtime, 1).sales_state == "CLOSED"
 
 
-@pytest.mark.parametrize("recovery", ["OPEN", "PUBLISH"])
-def test_lost_import_ack_recovers_same_committed_price_and_version(cinema_store, recovery):
+def test_booking_state_outage_rolls_back_local_mutation(cinema_store):
     seed(cinema_store)
-    peer = Peer()
-    mutate(cinema_store, peer, "PUBLISH")
-    peer.calls.clear()
-    peer.lose_import_ack = True
-    with pytest.raises(HTTPException) as error:
-        mutate(cinema_store, peer, "PRICE_UPDATE", dict(room_id=1, name="Standard", base_price="90000"))
-    assert error.value.status_code == 503
-    assert peer.calls == ["close", "state", "import"]
-    assert not peer.is_open
-    with Session(cinema_store) as db:
-        show = db.get(Showtime, 1)
-        assert db.get(SeatType, 1).base_price == 90000
-        assert (show.sales_version, show.sales_acknowledged, show.sales_state) == (2, False, "CLOSED")
-    peer.lose_import_ack = False
-    mutate(cinema_store, peer, recovery)
-    assert peer.calls[-4:] == ["close", "state", "import", "open"]
-    assert peer.snapshots[-1] == peer.snapshots[-2]
-    assert peer.snapshots[-1]["seats"][0]["price"] == "90000.00"
-    with Session(cinema_store) as db:
-        show = db.get(Showtime, 1)
-        assert (show.sales_version, show.sales_acknowledged, show.sales_state) == (2, True, "OPEN")
+    class Unavailable(Peer):
+        def state(self,*args,**kwargs): raise RemoteFailure(503,'unavailable')
+    with pytest.raises(HTTPException) as exc:
+        mutate(cinema_store,Unavailable(),'PRICE_UPDATE',dict(room_id=1,name='Standard',base_price='90000'))
+    assert exc.value.status_code==503
+    with Session(cinema_store) as db: assert db.get(SeatType,1).base_price==75000
+
 
 
 @pytest.mark.parametrize("kind", ["SEAT_UPDATE", "SEAT_DELETE"])
@@ -125,7 +83,7 @@ def test_referenced_seat_cannot_be_changed(cinema_store, kind):
     with pytest.raises(HTTPException) as error:
         mutate(cinema_store, peer, kind, dict(seat_name="A1", seat_type_id=1, status="INACTIVE"))
     assert error.value.status_code == 409
-    assert peer.calls == ["close", "state"]
+    assert peer.calls == ["state"]
     with Session(cinema_store) as db:
         seat = db.get(Seat, 1)
         assert seat.status == "ACTIVE" and seat.deleted_at is None
@@ -135,14 +93,14 @@ def test_seat_delete_frees_name_and_capacity_but_preserves_old_id(cinema_store):
     seed(cinema_store)
     peer = Peer()
     mutate(cinema_store, peer, "SEAT_DELETE")
-    assert peer.snapshots[-1]["seats"] == []
+    assert current_snapshot(cinema_store)["seats"] == []
     for kind, expected in [("SEAT_DELETE", 404), ("PRICE_DELETE", 409)]:
         with pytest.raises(HTTPException) as error:
             mutate(cinema_store, peer, kind)
         assert error.value.status_code == expected
     result = mutate(cinema_store, peer, "SEAT_CREATE", dict(seat_name="A1", seat_type_id=1), None)
     assert result["id"] != 1
-    assert peer.snapshots[-1]["seats"][0]["id"] == result["id"]
+    assert current_snapshot(cinema_store)["seats"][0]["id"] == result["id"]
     with Session(cinema_store) as db:
         assert db.get(Seat, 1).deleted_at is not None
 
@@ -173,7 +131,7 @@ def test_api_auth_synchronous_price_update_and_open_validation(cinema_store):
         assert client.get('/admin/rooms').status_code==401
         headers={"Authorization":"Bearer test"}
         assert client.get('/admin/rooms',headers=headers).status_code==200
-        assert client.post('/admin/showtimes/1/sales/open',headers=headers).status_code==409
+        assert client.post('/admin/showtimes/1/sales/open',headers=headers).status_code==200
         app.state.clients = Peer()
         result=client.put('/admin/prices/1',headers=headers,json=dict(room_id=1,name="Standard",base_price=90000))
         assert result.status_code == 200 and result.json()["id"] == 1
@@ -223,8 +181,7 @@ def test_close_sales_succeeds_with_outstanding_booking_work(
 
     assert response.status_code == 200, response.json()
     assert response.json()["sales_state"] == "CLOSED"
-    assert peer.calls == ["close"]
-    assert not peer.is_open
+    assert peer.calls == []
     assert getattr(peer, counter) == 1
 
 
@@ -327,7 +284,7 @@ def test_room_types_for_room_writes_and_publications(cinema_store, cinema_admin_
     assert client.get("/cinema-rooms/theater/1").json()[0]["room_type"] == "VIP"
     assert client.get(path).json()["items"][0]["room_type_id"] == room_type_id
     assert client.get("/admin/catalog").json()["rooms"][0]["room_type"] == "VIP"
-    published = client.app.state.clients.snapshots[-1]
+    published = current_snapshot(cinema_store)
     assert published["room"]["room_type"] == "VIP"
     assert "room_type_id" not in published["room"]
 
@@ -369,10 +326,10 @@ def test_room_type_delete_serializes_with_room_update(cinema_store, cinema_admin
 @pytest.mark.parametrize("reply",[{"acknowledged":True},{"acknowledged":False},{"acknowledged":True,"epoch":2,"digest":"bad","sales_version":1}])
 def test_missing_or_incorrect_ack_never_passes(cinema_store,reply):
     seed(cinema_store)
-    with Session(cinema_store) as db: payload=service.snapshot(db,db.get(Showtime,1),1).model_dump(mode="json")
+    with Session(cinema_store) as db: payload=service.snapshot(db,db.get(Showtime,1)).model_dump(mode="json")
     settings=Settings()
     with httpx.Client(transport=httpx.MockTransport(lambda r:httpx.Response(200,json=reply))) as http:
-        with pytest.raises(RemoteFailure): Clients(settings,http).install(payload,2)
+        with pytest.raises(RemoteFailure): Clients(settings,http).state(1)
 
 
 def test_database_enforces_intra_room_type(cinema_store):
@@ -444,9 +401,9 @@ def test_showtime_create_and_update_validate_catalog_and_publish(cinema_store):
         assert show is not None
         assert show.catalog_film_snapshot["id"] == 102
         assert show.catalog_film_snapshot["format_name"] == "IMAX"
-        assert (show.sales_state, show.sales_version) == ("OPEN", 1)
-        assert peer.snapshots[-1]["film"]["format_name"] == "IMAX"
-        assert "catalog_binding_id" not in peer.snapshots[-1]
+        assert show.sales_state == "OPEN"
+        assert current_snapshot(cinema_store,created["id"])["film"]["format_name"] == "IMAX"
+        assert "catalog_binding_id" not in current_snapshot(cinema_store,created["id"])
 
         update_body = dict(
             film_id=102,
@@ -460,7 +417,7 @@ def test_showtime_create_and_update_validate_catalog_and_publish(cinema_store):
         db.expire_all()
         updated = db.get(Showtime, result["id"])
         assert updated.catalog_film_snapshot["format_name"] == "2D"
-        assert (updated.sales_state, updated.sales_version) == ("OPEN", 2)
+        assert updated.sales_state == "OPEN"
     assert peer.catalog_calls == [
         ("POST", "/films/batch", {"ids": [102], "include_retired": False}),
         ("POST", "/films/batch", {"ids": [102], "include_retired": False}),
@@ -802,41 +759,24 @@ def test_order_history_guards_showtime_mutations(cinema_store, kind):
     with pytest.raises(HTTPException) as error:
         mutate(cinema_store, peer, kind, body)
     assert error.value.status_code == 409
-    assert peer.calls == ["close", "state"]
+    assert peer.calls == ["state"]
     with Session(cinema_store) as db:
         show = db.get(Showtime, 1)
-        assert show.deleted_at is None and show.sales_version == 0
+        assert show.deleted_at is None
 
 
-def test_open_uses_acknowledged_booking_digest_after_schema_upgrade(cinema_store):
+def test_open_uses_local_configuration_without_publication_ack(cinema_store):
     seed(cinema_store)
-    with Session(cinema_store) as db:
-        show = db.get(Showtime, 1)
-        show.sales_acknowledged, show.sales_version = True, 1
-        legacy = service.snapshot(db, show, 1).model_dump(mode="json")
-        legacy["room"]["room_type"] = None
-        db.commit()
-    peer = Peer()
-    peer.installed = SalesSnapshot.model_validate(legacy)
-    mutate(cinema_store, peer, "OPEN")
-    assert peer.calls == ["close", "state", "open"]
-    assert peer.is_open
+    peer=Peer()
+    assert mutate(cinema_store,peer,'OPEN')['sales_state']=='OPEN'
+    assert peer.calls==[]
+    assert mutate(cinema_store,peer,'PUBLISH')['sales_state']=='OPEN'
+    assert peer.calls==[]
 
-def test_can_finish_publishing_a_deleted_show_after_lost_ack(cinema_store, cinema_admin_client):
+
+def test_deleted_show_cannot_be_published_again(cinema_store):
     seed(cinema_store)
-    client, identity, _ = cinema_admin_client
-    identity["permissions"].append("showtimes.manage")
-    peer = client.app.state.clients
-    path = "/admin/showtimes/1"
-    assert client.post(path + "/sales/publish").status_code == 200
-    peer.lose_import_ack = True
-    assert client.delete(path).status_code == 503
-    assert not peer.is_open
-    pending, = client.get("/admin/showtimes").json()["items"]
-    assert pending["id"] == 1 and pending["deletion_pending"]
-    peer.lose_import_ack = False
-    assert client.post(path + "/sales/open").status_code == 404
-    assert client.post(path + "/sales/publish").status_code == 200
-    assert peer.snapshots[-2] == peer.snapshots[-1]
-    assert peer.snapshots[-1]["status"] == "CANCELLED" and not peer.is_open
-    assert client.get("/admin/showtimes").json()["items"] == []
+    peer=Peer()
+    mutate(cinema_store,peer,'SHOW_DELETE')
+    with pytest.raises(HTTPException) as exc: mutate(cinema_store,peer,'PUBLISH')
+    assert exc.value.status_code==404

@@ -30,14 +30,10 @@ def booking_confirmed(db, booking, payment_id, *, include_public=True):
     detail = BookingRepository.get_booking_with_details(db, booking.id)
     if detail is None:
         raise ValueError("Confirmed booking snapshot is unavailable")
-    from .sales import configuration
-    from types import SimpleNamespace
-    show=configuration(db,booking.showtime_id,booking.sales_version)
-    room=SimpleNamespace(theater_id=show.theater_id)
     public = {
         "booking_id": booking.id, "payment_id": payment_id,
-        "showtime_id": booking.showtime_id, "film_id": show.film_id,
-        "theater_id": room.theater_id, "show_date": str(show.show_date),
+        "showtime_id": booking.showtime_id, "film_id": booking.film_id,
+        "theater_id": booking.theater_id, "show_date": str(booking.show_date),
         "total_amount": str(booking.total_amount), "currency": "VND",
         "seat_count": len(detail["seats"]), "film_title": detail["filmTitle"],
         "theater_name": detail["theaterName"],
@@ -68,5 +64,5 @@ def checkout_event(db,booking,kind):
     from .checkout import require_checkout
     checkout=require_checkout(db,booking)
     data=dict(booking_id=booking.id,booking_version=checkout.booking_version,
-        amount=str(checkout.amount),currency=checkout.currency,deadline=checkout.deadline.isoformat(),showtime_id=booking.showtime_id,sales_version=booking.sales_version)
+        amount=str(checkout.amount),currency=checkout.currency,deadline=checkout.deadline.isoformat(),showtime_id=booking.showtime_id)
     enqueue(db,EventEnvelope(event_id=uuid5(NAMESPACE_URL,f"cinema:booking:{booking.id}:{kind}"),event_type=kind,producer="booking",aggregate_id=f"booking:{booking.id}",aggregate_version=checkout.booking_version,correlation_id=f"booking:{booking.id}",data=data),"public")

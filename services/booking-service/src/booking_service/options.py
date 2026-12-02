@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from .reservations import availability, now
-from .sales import future_query
+from .sales import future_configs
 
 
 def fold(text):
@@ -26,10 +26,10 @@ def discover(db, body):
     today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
     if body.show_date < today:
         raise HTTPException(422, "Vui lòng chọn ngày hiện tại hoặc tương lai")
-    query = future_query(body.film_id, body.theater_id, body.show_date)
+    query = future_configs(body.film_id, body.theater_id, body.show_date)
     result, matched = [], 0
     # Iterate in showtime order. Stop only after enough *eligible* items, not before budget/availability filters.
-    for config in db.scalars(query.execution_options(yield_per=100)):
+    for config in query:
         film, theater = config.snapshot["film"], config.snapshot["theater"]
         filters = [(body.film_name, film.get("title")), (body.theater_name, theater.get("name")),
                    (body.genre, film.get("genre")),
@@ -44,7 +44,7 @@ def discover(db, body):
             continue
         if body.start_before and config.start_time > body.start_before:
             continue
-        statuses = availability(db, config.showtime_id)
+        statuses = availability(db, config.showtime_id, config=config)
         available = {seat["seat_id"] for seat in statuses if seat["status"] == "AVAILABLE"}
         prices = sorted(Decimal(str(seat["price"])) for seat in config.snapshot["seats"]
                         if seat["id"] in available and seat["status"] == "ACTIVE")
@@ -59,7 +59,7 @@ def discover(db, body):
             continue
         if len(result) == body.limit:
             return dict(items=result, has_more=True, next_offset=body.offset+body.limit, as_of=now())
-        result.append(dict(showtime_id=config.showtime_id, sales_version=config.sales_version,
+        result.append(dict(showtime_id=config.showtime_id,
             film_id=config.film_id, film_title=film["title"], image=film.get("image"),
             genre=film.get("genre"), duration_minutes=film.get("duration_minutes"),
             language=film.get("language"), rating=film.get("rating"),

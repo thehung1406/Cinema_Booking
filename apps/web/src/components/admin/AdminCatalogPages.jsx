@@ -45,10 +45,10 @@ function EntityPage({ resource, title, description, createLabel, columns, defaul
       </div>
       <DataTable columns={columns(data)} rows={list.data?.items} loading={list.loading || catalog.loading}
         error={list.error || catalog.error} reload={reload} actions={(row) => <>
-          {actions?.(row, list.reload)}{!row.deletion_pending && <>
+          {actions?.(row, list.reload)}
             <button onClick={() => setEditor(row)}>Sửa</button>
             <button className="admin-danger" onClick={() => setDeleting(row)}>Xóa</button>
-          </>}</>} />
+          </>} />
       <Pagination total={list.data?.total} offset={offset} onChange={setOffset} />
     </section>
     {editor && <Editor title={editor.id ? `Cập nhật ${title.toLowerCase()}` : createLabel} initial={pick(editor, defaults(data))}
@@ -150,11 +150,8 @@ function SalesAction({ row, onChanged, onError }) {
     }
   };
   const open = row.sales_state === "OPEN";
-  const neverPublished = row.sales_version === 0;
-  const needsPublication = row.deletion_pending || neverPublished || row.sales_acknowledged === false;
   return <>
-    {needsPublication && <button disabled={busy} onClick={() => submit("publish")}>{neverPublished ? "Công bố" : "Công bố lại"}</button>}
-    {!row.deletion_pending && (open || (!neverPublished && row.status === "ACTIVE")) && <button disabled={busy} onClick={() => submit(open ? "close" : "open")}>
+    {(open || row.status === "ACTIVE") && <button disabled={busy} onClick={() => submit(open ? "close" : "open")}>
       {open ? "Đóng nhận hold" : "Mở nhận hold"}
     </button>}
   </>;
@@ -174,8 +171,8 @@ export function ShowtimesPage() {
       { key: "show_date", label: "Ngày chiếu", render: (row) => formatDate(row.show_date) },
       { key: "start_time", label: "Giờ chiếu", render: (row) => `${row.start_time.slice(0, 5)} – ${row.end_time.slice(0, 5)}` },
       { key: "format_id", label: "Định dạng", render: (row) => lookup(catalog.formats, row.format_id)?.name },
-      { key: "sales_state", label: "Nhận giữ ghế", render: (row) => <>{row.sales_state === "OPEN" ? "Đang mở" : "Đang đóng"}<small>{row.sales_version === 0 ? "Chưa công bố" : `Phiên bản ${row.sales_version || "—"}`}</small></> },
-      { key: "status", label: "Trạng thái", render: (row) => <span className="admin-badge">{row.deletion_pending ? "Đã hủy · Chờ công bố" : ({ ACTIVE: "Hoạt động", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy" }[row.status] || row.status)}</span> },
+      { key: "sales_state", label: "Nhận giữ ghế", render: (row) => row.sales_state === "OPEN" ? "Đang mở" : "Đang đóng" },
+      { key: "status", label: "Trạng thái", render: (row) => <span className="admin-badge">{({ ACTIVE: "Hoạt động", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy" }[row.status] || row.status)}</span> },
     ]}
     filters={(extra, set, catalog) => <>
       <Field label="Phim" value={extra.film_id || ""} onChange={(event) => set("film_id", event.target.value)}><option value="">Tất cả phim</option>{options(catalog.films, "title")}</Field>

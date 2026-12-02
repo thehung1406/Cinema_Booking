@@ -1,12 +1,13 @@
 """Typed, fixed-origin read-only allowlist. Never forwards SQL or model-generated calls."""
 
-from datetime import datetime
+from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
 import httpx
 import time
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from cinema_platform.sales_contracts import SalesRead
 from .rag import folded
 from .schemas import ToolCall
 
@@ -44,6 +45,7 @@ class ReadSession:
     def __init__(self, http, settings):
         self.http, self.settings = http, settings
         self.context_cache = {}
+        self.sales_cache = {}
         self.deadline = time.monotonic() + 20
 
     def call(self,origin,method,path,**kwargs):
@@ -62,6 +64,16 @@ class ReadSession:
             response.raise_for_status();return response.json()
         except (httpx.HTTPError,ValueError) as exc:raise HTTPException(503,'Không thể tra cứu dữ liệu owner') from exc
 
+    def sales(self,showtime_id):
+        if showtime_id not in self.sales_cache:
+            try:
+                item=SalesRead.model_validate(self.call(self.settings.cinema_origin,'GET',f'/internal/v1/sales/{showtime_id}'))
+                if item.showtime_id!=showtime_id: raise ValueError('Wrong showtime')
+            except ValueError as exc:
+                raise HTTPException(503,'Invalid Cinema sales facts') from exc
+            self.sales_cache[showtime_id]=item
+        return self.sales_cache[showtime_id]
+
     def direct(self,path,payload):
         from datetime import datetime,date
         from zoneinfo import ZoneInfo
@@ -73,11 +85,38 @@ class ReadSession:
             if film==[]:raise HTTPException(422,'Phim không tồn tại')
             theater=self.call(cfg.cinema_origin,'GET',f"/theaters/{payload['theater_id']}") if payload.get('theater_id') else None
             if payload.get('show_date') and date.fromisoformat(payload['show_date'])<datetime.now(ZoneInfo('Asia/Ho_Chi_Minh')).date():raise HTTPException(422,'Vui lòng chọn ngày hiện tại hoặc tương lai')
-            if payload.get('showtime_id'):self.call(cfg.booking_origin,'POST','/internal/v1/booking-read/context',json=payload)
+            if payload.get('showtime_id'):
+                show=self.sales(payload['showtime_id'])
+                if (payload.get('film_id') and payload['film_id']!=show.film_id) or (payload.get('theater_id') and payload['theater_id']!=show.theater_id) or (payload.get('show_date') and str(payload['show_date'])!=show.show_date.isoformat()):
+                    raise HTTPException(422,'Suất không khớp ngữ cảnh')
             return dict(film_name=film[0]['title'] if film else None,theater_name=theater['name'] if theater else None)
         if path!='tool':raise ValueError('Unsupported AI read')
         call=payload['call'];context=call.get('context') or {};name=call['name'];self.direct('context',context)
-        if name in {'get_showtimes','get_ticket_prices','get_seat_availability'}:return self.call(cfg.booking_origin,'POST','/internal/v1/booking-read/tool',json=payload)
+        if name=='get_showtimes':
+            if not all(context.get(k) for k in ('film_id','theater_id','show_date')):
+                raise HTTPException(422,'Thiếu tham số công cụ')
+            page=self.call(cfg.cinema_origin,'GET','/internal/v1/sales',params={
+                **{k:context[k] for k in ('film_id','theater_id','show_date')},
+                'evening':str(bool(payload.get('evening'))).lower(),
+                **({'start_after':context['start_after']} if context.get('start_after') else {}),'limit':20})
+            try:
+                shows=[SalesRead.model_validate(row) for row in page['items']]
+                if len(shows)>20: raise ValueError('Too many shows')
+            except (KeyError,TypeError,ValueError) as exc:
+                raise HTTPException(503,'Invalid Cinema showtime list') from exc
+            return [dict(id=f'showtime:{show.id}',title=f'Suất {show.start_time:%H:%M}',
+                text=f'{show.show_date:%d/%m/%Y}, {show.start_time:%H:%M}, định dạng {show.format}, mã suất {show.id}.',
+                url=f'/seat-selection/{show.id}',kind='live') for show in shows if show.is_open]
+        if name=='get_ticket_prices':
+            if not context.get('showtime_id'): raise HTTPException(422,'Thiếu suất chiếu')
+            show=self.sales(context['showtime_id'])
+            if not show.accepts_new_booking: return []
+            prices={seat.seat_type_id:seat for seat in show.seats if seat.status=='ACTIVE'}
+            return [dict(id=f'price:{identifier}',title=seat.seat_type,
+                text=f'Suất {show.id}, ghế {seat.seat_type}: {seat.price:,.0f} VND.',
+                url=f'/seat-selection/{show.id}',kind='live') for identifier,seat in sorted(prices.items())]
+        if name=='get_seat_availability':
+            return self.call(cfg.booking_origin,'POST','/internal/v1/booking-read/tool',json=payload)
         if name=='search_films':
             rows=films([context['film_id']]) if context.get('film_id') else self.call(cfg.catalog_origin,'POST','/internal/v1/films/search',json={'q':call.get('query','').strip(),'limit':8}) if call.get('query','').strip() else []
             return [dict(id=f"film:{f['id']}",title=f['title'],text=f"{f['title']}. Thể loại: {f.get('genre') or 'chưa cập nhật'}. {f.get('description') or 'Chưa có mô tả.'}",url=f"/movie/{f['id']}",kind='film') for f in rows]

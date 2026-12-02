@@ -242,11 +242,11 @@ services:
         required: true
     environment:
       BOOKING_CATALOG_ORIGIN: http://catalog-service:8085
+      BOOKING_CINEMA_ORIGIN: http://cinema-service:8086
       BOOKING_DATABASE_URL: postgresql+psycopg2://booking_owner:${BOOKING_DB_PASSWORD}@booking-db:5432/cinema_booking
       BOOKING_IDENTITY_ORIGIN: http://identity-service:8084
       BOOKING_SERVICE_KEY: ${BOOKING_SERVICE_KEY}
       BOOKING_WRITES_ENABLED: ${BOOKING_WRITES_ENABLED:-false}
-      BOOKING_PAYMENT_STORAGE_OWNER: service
     networks:
       backend: null
     image: cinema-booking:local
@@ -272,7 +272,6 @@ services:
       BOOKING_AMQP_PAYMENT_CONSUMER_URL: amqp://booking-saga-consumer:${BROKER_BOOKING_CONSUMER_PASSWORD}@rabbitmq:5672/%2Fcinema-public
       BOOKING_DATABASE_URL: postgresql+psycopg2://booking_owner:${BOOKING_DB_PASSWORD}@booking-db:5432/cinema_booking
       BOOKING_REDIS_URL: ${BOOKING_REDIS_URL:-redis://booking-redis:6379/0}
-      BOOKING_PAYMENT_STORAGE_OWNER: service
       BOOKING_WRITES_ENABLED: ${BOOKING_WRITES_ENABLED:-false}
     networks:
       backend: null
@@ -315,13 +314,13 @@ services:
         required: true
     environment:
       BOOKING_CATALOG_ORIGIN: http://catalog-service:8085
+      BOOKING_CINEMA_ORIGIN: http://cinema-service:8086
       BOOKING_DATABASE_URL: postgresql+psycopg2://booking_owner:${BOOKING_DB_PASSWORD}@booking-db:5432/cinema_booking
       BOOKING_REDIS_URL: ${BOOKING_REDIS_URL:-redis://booking-redis:6379/0}
       BOOKING_IDENTITY_ORIGIN: http://identity-service:8084
       BOOKING_SERVICE_KEY: ${BOOKING_SERVICE_KEY}
       BOOKING_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       BOOKING_WRITES_ENABLED: ${BOOKING_WRITES_ENABLED:-false}
-      BOOKING_PAYMENT_STORAGE_OWNER: service
     healthcheck:
       interval: 10s
       retries: 5
@@ -497,7 +496,7 @@ services:
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner:${CINEMA_DB_PASSWORD}@cinema-db:5432/cinema_cinema
       CINEMA_IDENTITY_ORIGIN: http://identity-service:8084
       CINEMA_SERVICE_KEY: ${CINEMA_SERVICE_KEY}
-      CINEMA_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
+      CINEMA_CALLER_KEY_HASHES: '{"booking":"${BOOKING_SERVICE_KEY_SHA256}","ai":"${AI_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","reporting":"${REPORTING_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
       CINEMA_WRITES_ENABLED: ${CINEMA_WRITES_ENABLED:-false}
     healthcheck:
       interval: 10s

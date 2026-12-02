@@ -20,7 +20,7 @@ $taskReceiverCallers = @{
     AI = @('ai','operator')
     BOOKING = @('ai','booking','cinema','payment','review','reporting','operator')
     CATALOG = @('ai','booking','catalog','cinema','review','reporting','operator')
-    CINEMA = @('ai','cinema','reporting','operator')
+    CINEMA = @('ai','booking','catalog','cinema','reporting','operator')
     IDENTITY = @('ai','booking','catalog','cinema','identity','notification','payment','review','reporting','operator')
     NOTIFICATION = @('operator')
     PAYMENT = @('payment','reporting','operator')
@@ -35,8 +35,6 @@ foreach ($taskDomain in $taskDomains) {
     }
 }
 $env:AI_REDIS_URL = 'redis://127.0.0.1:6379/0'
-$env:BOOKING_TMN_CODE = 'isolated-test-merchant'
-$env:BOOKING_HASH_SECRET = 'isolated-test-payment-key'
 $env:SOURCE_SCHEMA_DATABASE_URL = "postgresql+psycopg2://cinema_test_owner@127.0.0.1:$Port/cinema_source_test"
 $env:TEST_POSTGRES_URL = $env:SOURCE_SCHEMA_DATABASE_URL
 $taskPaths = @($taskRoot, (Join-Path $taskRoot 'pipelines'))

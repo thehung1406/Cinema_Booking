@@ -9,8 +9,7 @@ from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 import pytest
-from booking_service.models.payment_saga import PaymentReceipt
-from booking_service.schemas.sales import SalesSnapshot
+from booking_service.legacy_sales import SalesSnapshot
 from payment_service.models import Payment
 from payment_service.migrate import transfer
 
@@ -72,9 +71,9 @@ def test_real_legacy_boundary_upgrade_and_payment_copy_preserve_all_original_fac
         conn.execute(text("SELECT setval(pg_get_serial_sequence('tickets','id'), 2, true)"))
         conn.execute(text("SELECT setval(pg_get_serial_sequence('payments','id'), 1, true)"))
 
-    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "head")
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "booking_009")
     with Session(booking_store) as db:
-        assert db.get(PaymentReceipt, 1).outcome == "CONFIRMED"
+        assert db.execute(text("SELECT outcome FROM booking_payment_receipts WHERE payment_id=1")).scalar_one() == "CONFIRMED"
     with pytest.raises(ValueError):
         transfer(booking_store, payment_store, apply=True, frozen=False)
     with pytest.raises(ValueError):
@@ -317,7 +316,7 @@ def test_transfer_preserves_mixed_status_and_outcome_rows(booking_store, payment
         for tbl in ("reservations", "bookings", "booking_details", "tickets", "seat_status", "payments"):
             conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))
 
-    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "head")
+    command.upgrade(Config(str(Path(__file__).resolve().parents[2] / "booking-service/alembic.ini")), "booking_009")
     with booking_store.begin() as conn:
         conn.execute(text("UPDATE payment_ownership SET owner='maintenance'"))
         conn.execute(text("ALTER TABLE booking_payment_receipts DISABLE TRIGGER USER"))
@@ -333,3 +332,23 @@ def test_transfer_preserves_mixed_status_and_outcome_rows(booking_store, payment
         assert p2.status == "PAID" and p2.fulfillment_outcome == "CONFIRMED" and p2.reconciliation_status is None
         assert p3.status == "PAID" and p3.fulfillment_outcome == "REJECTED"
         assert (p3.reconciliation_status, p3.reconciliation_reason) == ("OPEN", "LEGACY_RECONCILIATION_REQUIRED")
+
+
+def test_importer_uses_legacy_source_credential(monkeypatch, tmp_path):
+    import httpx
+    import sys
+    from payment_service import migrate
+    source_key = 'booking-source-' + 'x' * 32
+    monkeypatch.setenv('PAYMENT_SOURCE_SERVICE_KEY', source_key)
+    monkeypatch.setenv('PAYMENT_SOURCE_DATABASE_URL', 'sqlite://')
+    manifest = tmp_path / 'copy.json'
+    monkeypatch.setattr(sys, 'argv', ['migrate', '--manifest', str(manifest)])
+    factory = httpx.Client
+    def source(request):
+        if request.url.path == '/internal/v1/migration/state' and request.url.host != 'payment-service':
+            return httpx.Response(200 if request.headers['X-Service-Key'] == source_key else 403, json={'writes_enabled': False})
+        return httpx.Response(200, json={'writes_enabled': False})
+    monkeypatch.setattr(migrate.httpx, 'Client', lambda **kw: factory(transport=httpx.MockTransport(source), **kw))
+    monkeypatch.setattr(migrate, 'transfer', lambda *a, **kw: {'verified': kw['frozen']})
+    migrate.main()
+    assert json.loads(manifest.read_text()) == {'verified': True}

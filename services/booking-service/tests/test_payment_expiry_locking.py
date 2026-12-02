@@ -6,8 +6,8 @@ from sqlmodel import Session
 
 from booking_service import bookings, payment_saga, reservations
 from booking_service.config import settings
-from booking_service.models import Booking, Checkout, SeatStatus, Ticket
-from booking_service.models.payment_saga import PaymentReceipt
+from booking_service.models import Booking, SeatStatus, Ticket
+from booking_service.checkout import require_checkout
 from booking_support import run_during_expiry
 from cinema_platform.events import EventEnvelope, OutboxRecord
 from cinema_platform.payment_contracts import Captured
@@ -17,14 +17,12 @@ from test_booking import ready, request
 @pytest.mark.parametrize("expired", [True, False], ids=["expired", "active"])
 def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
     monkeypatch.setattr(settings, "hold_seconds", 600)
-    with ready.begin() as conn:
-        conn.execute(text("UPDATE payment_ownership SET owner='service' WHERE id=1"))
 
     with Session(ready) as db:
         reservations.hold(db, 1, [1, 2], 1)
         order = bookings.create(db, request(), 1, "expiry-capture")
         booking_id = order["bookingId"]
-        checkout = db.get(Checkout, booking_id)
+        checkout = require_checkout(db,db.get(Booking,booking_id))
         deadline = checkout.deadline
         captured = Captured(
             payment_id=1,
@@ -84,7 +82,7 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
         else:
             assert set(seats) == {1, 2}
             assert all(s.status == "BOOKED" and s.version == 1 for s in seats.values())
-        assert reservations.count_live_holds(1, [1, 2]) == 0
+        assert reservations.count_live_holds(1) == 0
         tickets = db.execute(
             select(Ticket.seat_id, Ticket.status)
             .where(Ticket.booking_id == booking_id)
@@ -92,9 +90,6 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
         ).all()
         assert tickets == expected_tickets
 
-        receipt = db.scalars(select(PaymentReceipt).where(PaymentReceipt.booking_id == booking_id)).one()
-        assert (receipt.payment_id, receipt.amount) == (captured.payment_id, captured.amount)
-        assert (receipt.outcome, receipt.reason) == (outcome, reason)
         result = db.scalars(
             select(OutboxRecord).where(
                 OutboxRecord.aggregate_id == capture.aggregate_id,
@@ -102,7 +97,7 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
             )
         ).one()
         assert result.destination == "public"
-        assert result.payload["data"] == receipt.result == {
+        assert result.payload["data"] == {
             "payment_id": captured.payment_id,
             "booking_id": booking_id,
             "booking_version": captured.booking_version,
@@ -154,9 +149,10 @@ def test_release_waits_for_showtime_lock(ready):
                 pytest.fail("release() did not wait for showtime lock")
             checkout_db.add(
                 Booking(
+                    film_id=101,theater_id=1,theater_name="Cinema",room_name="Room",show_date=__import__("datetime").date.today(),start_time=__import__("datetime").time(18),checkout_digest="a"*64,
                     user_id=1,
                     showtime_id=1,
-                    sales_version=1,
+
                     total_amount=Decimal("75000.00"),
                     payment_method="Online",
                     booking_status="PENDING",
@@ -167,4 +163,4 @@ def test_release_waits_for_showtime_lock(ready):
         with pytest.raises(HTTPException) as exc:
             worker.result(timeout=20)
         assert exc.value.status_code == 409
-    assert reservations.count_live_holds(1, [1]) == 1
+    assert reservations.count_live_holds(1) == 1

@@ -7,13 +7,14 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'services/booking-service/tests'))
 sys.path.insert(0,str(ROOT/'services/catalog-service/tests'))
 from booking_support import booking_store
-from test_booking import ready,request,params
+from test_booking import ready,request
 from catalog_support import catalog_store,catalog_settings,catalog_client,HEADERS
-from booking_service.models import Booking,Checkout
+from booking_service.models import Booking
 from booking_service import reservations,bookings,catalog
 from booking_service.schemas.food import FoodSelection
-from booking_service.payment_repo import PaymentRepository
-from booking_service.payments import PaymentService
+from booking_service.payment_saga import receive
+from booking_service.checkout import require_checkout
+from test_four_table_runtime import capture
 from booking_service.booking_repo import BookingRepository
 
 
@@ -31,14 +32,14 @@ def test_booking_keeps_combo_snapshot_after_menu_edit(ready,catalog_client,monke
         body.foodItems=[FoodSelection(food_item_id=3,quantity=2)]
         created=bookings.create(db,body,1,'real-quote')
         booking=db.get(Booking,created['bookingId'])
-        snapshot=db.get(Checkout,booking.id).snapshot
-        assert snapshot['food_items'][0]['unit_price']=='25000.00'
+        snapshot={'food_items':BookingRepository.get_booking_with_details(db,booking.id)['foodItems']}
+        assert snapshot['food_items'][0]['unit_price']==25000
         assert len(snapshot['food_items'][0]['components'])==2
         changed=catalog_client.put('/admin/food-items/3',headers=HEADERS,json=dict(name='Renamed combo',category='COMBO',price='99000.00',components=[dict(food_item_id=1,quantity=1),dict(food_item_id=2,quantity=2)]))
         assert changed.status_code==200,changed.text
-        payment=PaymentRepository.create_attempt(db,booking)
+        payment=capture(booking.id,require_checkout(db,booking))
         monkeypatch.setattr(catalog,'call',lambda *a,**kw:(_ for _ in ()).throw(AssertionError('Callback/history cannot call Catalog')))
-        assert PaymentService.confirm_vnpay_payment(db,booking.id,'00',params(payment))['status']=='success'
+        receive(db,payment); db.commit()
         history=BookingRepository.get_booking_with_details(db,booking.id)
         assert history['foodItems'][0]['unit_price']==25000 and history['totalAmount']==200000
         assert history['foodItems'][0]['name']=='Combo'

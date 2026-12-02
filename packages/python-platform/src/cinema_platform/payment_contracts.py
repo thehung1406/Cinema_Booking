@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
-from pydantic import BaseModel,ConfigDict,Field,AwareDatetime
+from pydantic import BaseModel,ConfigDict,Field,AwareDatetime,model_validator
 
 class CheckoutFact(BaseModel):
     model_config=ConfigDict(extra='ignore')
@@ -47,4 +47,8 @@ class CheckoutChanged(BaseModel):
     currency:Literal['VND']
     deadline:AwareDatetime
     showtime_id:int=Field(gt=0)
-    sales_version:int=Field(gt=0)
+    @model_validator(mode='before')
+    @classmethod
+    def legacy_version(cls,value):
+        if isinstance(value,dict): return {k:v for k,v in value.items() if k!='sales_version'}
+        return value

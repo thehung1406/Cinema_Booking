@@ -170,12 +170,15 @@ def main():
     parser.add_argument("--manifest", default="/tmp/payment-copy.json")
     args = parser.parse_args()
     cfg = Settings()
+    source_key = os.environ.get("PAYMENT_SOURCE_SERVICE_KEY", "")
+    if len(source_key) < 32:
+        raise ValueError("PAYMENT_SOURCE_SERVICE_KEY must authorize booking or operator on the legacy source")
     with httpx.Client(timeout=5, trust_env=False, headers={"X-Service-Key": cfg.service_key}) as http:
-        src = http.get(cfg.booking_origin + "/internal/v1/payment-ownership")
+        src = http.get(cfg.booking_origin + "/internal/v1/migration/state", headers={"X-Service-Key": source_key})
         src.raise_for_status()
         dst = http.get("http://payment-service:8088/internal/v1/migration/state")
         dst.raise_for_status()
-        frozen = src.json()["owner"] == "maintenance" and not dst.json()["writes_enabled"]
+        frozen = not src.json()["writes_enabled"] and not dst.json()["writes_enabled"]
     result = transfer(
         create_engine(os.environ["PAYMENT_SOURCE_DATABASE_URL"]),
         create_engine(cfg.database_url),

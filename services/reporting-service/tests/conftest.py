@@ -20,7 +20,7 @@ payment_store = runpy.run_path(str(base / "payment-service/tests/conftest.py"))[
 
 
 @pytest.fixture
-def reporting_store(monkeypatch):
+def reporting_store(monkeypatch,request):
     url = os.environ.get("REPORTING_DATABASE_URL", "")
     if "test" not in url:
         pytest.skip("Isolated Reporting DB required")
@@ -35,7 +35,7 @@ def reporting_store(monkeypatch):
     engine = create_engine(url)
     try:
         command.upgrade(
-            Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), "head"
+            Config(str(Path(__file__).resolve().parents[1] / "alembic.ini")), getattr(request,"param","head")
         )
         yield engine
     finally:

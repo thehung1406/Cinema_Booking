@@ -19,7 +19,6 @@ def recommend(reader, context):
     class Card(BaseModel):
         model_config = ConfigDict(extra="ignore")
         showtime_id: int = Field(gt=0)
-        sales_version: int = Field(gt=0)
         film_id: int = Field(gt=0)
         film_title: str
         theater_id: int = Field(gt=0)
