@@ -45,10 +45,6 @@ class Publisher:
 
     def __call__(self, destination: str, event: EventEnvelope):
         routing_key = event.event_type
-        if event.event_type in {
-            "ReportFactChanged.v1", "ReportCheckpoint.v1", "ReportHeartbeat.v1"
-        }:
-            routing_key += "." + event.producer
         try:
             self._channel(destination).basic_publish(
                 exchange=PUBLIC_EXCHANGE if destination == "public" else PRIVATE_EXCHANGE,

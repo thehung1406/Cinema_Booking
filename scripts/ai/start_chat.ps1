@@ -14,7 +14,7 @@ function Test-ChatEndpoint([string]$Uri) {
 }
 Push-Location $taskRoot
 try {
-    $taskServices = @('gateway','identity-service','catalog-service','cinema-service','booking-service','review-service','ai-service','payment-service','reporting-service')
+    $taskServices = @('gateway','identity-service','catalog-service','cinema-service','booking-service','review-service','ai-service','payment-service')
     if ($Build) {
         & docker compose -p backend --env-file .env.microservices build @taskServices
         if ($LASTEXITCODE -ne 0) { throw 'Owner image build failed.' }

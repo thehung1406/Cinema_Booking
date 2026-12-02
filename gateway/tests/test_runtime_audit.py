@@ -43,9 +43,9 @@ def configuration():
 
 def test_runtime_audit_rejects_foreign_credentials_without_printing_values():
     config = configuration()
-    assert runtime.audit(config)["independent_domains"] == 9
-    config["services"]["reporting-service"]["environment"][
-        "REPORTING_DATABASE_URL"
+    assert runtime.audit(config)["independent_domains"] == 8
+    config["services"]["payment-service"]["environment"][
+        "PAYMENT_DATABASE_URL"
     ] = "postgresql://booking_owner:do-not-print-private-value@booking-db/booking"
     with pytest.raises(ValueError) as error:
         runtime.audit(config)
@@ -64,9 +64,9 @@ def test_runtime_audit_rejects_api_worker_builds_overwriting_the_same_tag():
             "target": "api",
         },
     )
-    config["services"]["review-report-source"] = copy.deepcopy(api)
-    del config["services"]["review-report-source"]["build"]["target"]
+    config["services"]["review-worker"] = copy.deepcopy(api)
+    del config["services"]["review-worker"]["build"]["target"]
     with pytest.raises(ValueError, match="conflicting build targets"):
         runtime.audit(config)
-    config["services"]["review-report-source"]["build"]["target"] = "api"
+    config["services"]["review-worker"]["build"]["target"] = "api"
     assert runtime.audit(config)["verified"]

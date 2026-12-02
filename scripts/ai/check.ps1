@@ -5,8 +5,8 @@ $taskPython = Join-Path $taskRoot '.local\ai-venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $taskPython)) { throw 'Create .local/ai-venv first; see docs/AI_RUNBOOK.md' }
 $env:PYTHONUTF8 = '1'
 if ($WithBroker) { & (Join-Path $PSScriptRoot 'prepare_test_broker.ps1') }
-$taskDomains = @('AI','REVIEW','CATALOG','CINEMA','BOOKING','PAYMENT','IDENTITY','NOTIFICATION','REPORTING')
-$taskCallers = $taskDomains + @('OPERATOR')
+$taskDomains = @('AI','REVIEW','CATALOG','CINEMA','BOOKING','PAYMENT','IDENTITY','NOTIFICATION')
+$taskCallers = $taskDomains + @('GATEWAY','OPERATOR')
 $taskHashes = @{}
 $sha256 = [System.Security.Cryptography.SHA256]::Create()
 foreach ($taskCaller in $taskCallers) {
@@ -18,13 +18,13 @@ foreach ($taskCaller in $taskCallers) {
 $sha256.Dispose()
 $taskReceiverCallers = @{
     AI = @('ai','operator')
-    BOOKING = @('ai','booking','cinema','payment','review','reporting','operator')
-    CATALOG = @('ai','booking','catalog','cinema','review','reporting','operator')
-    CINEMA = @('ai','booking','catalog','cinema','reporting','operator')
-    IDENTITY = @('ai','booking','catalog','cinema','identity','notification','payment','review','reporting','operator')
+    BOOKING = @('ai','booking','cinema','payment','review','gateway','operator')
+    CATALOG = @('ai','booking','catalog','cinema','review','gateway','operator')
+    CINEMA = @('ai','booking','catalog','cinema','gateway','operator')
+    IDENTITY = @('ai','booking','catalog','cinema','identity','notification','payment','review','gateway','operator')
     NOTIFICATION = @('operator')
-    PAYMENT = @('payment','reporting','operator')
-    REVIEW = @('ai','review','reporting','operator')
+    PAYMENT = @('payment','operator')
+    REVIEW = @('ai','review','gateway','operator')
 }
 foreach ($taskDomain in $taskDomains) {
     [Environment]::SetEnvironmentVariable($taskDomain+'_DATABASE_URL', "postgresql+psycopg2://cinema_test_owner@127.0.0.1:$Port/cinema_"+$taskDomain.ToLower()+'_test', 'Process')
@@ -38,7 +38,7 @@ $env:AI_REDIS_URL = 'redis://127.0.0.1:6379/0'
 $env:SOURCE_SCHEMA_DATABASE_URL = "postgresql+psycopg2://cinema_test_owner@127.0.0.1:$Port/cinema_source_test"
 $env:TEST_POSTGRES_URL = $env:SOURCE_SCHEMA_DATABASE_URL
 $taskPaths = @($taskRoot, (Join-Path $taskRoot 'pipelines'))
-foreach ($taskDomain in @('ai','review','catalog','cinema','booking','identity','payment','reporting','notification')) {
+foreach ($taskDomain in @('ai','review','catalog','cinema','booking','identity','payment','notification')) {
     $taskPaths += Join-Path $taskRoot ('services/'+$taskDomain+'-service/tests')
 }
 $env:PYTHONPATH = $taskPaths -join ';'

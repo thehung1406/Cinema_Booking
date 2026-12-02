@@ -9,7 +9,7 @@ from cinema_platform.events import EventEnvelope
 
 def event(event_type="BookingConfirmed.v1"):
     return EventEnvelope(
-        event_type=event_type, producer="reporting-source:booking", aggregate_id="booking:1",
+        event_type=event_type, producer="booking", aggregate_id="booking:1",
         aggregate_version=1, correlation_id="booking:1", data={},
     )
 
@@ -29,16 +29,14 @@ def channel():
     return value
 
 
-@pytest.mark.parametrize(
-    "reporting_type", ["ReportFactChanged.v1", "ReportCheckpoint.v1", "ReportHeartbeat.v1"]
-)
-def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, reporting_type):
+@pytest.mark.parametrize("public_type", ["BookingConfirmed.v1", "PaymentCaptured.v1"])
+def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, public_type):
     public_channel, private_channel = channel(), channel()
     public, private = connection(public_channel), connection(private_channel)
     connect = Mock(side_effect=[public, private])
     monkeypatch.setattr(broker, "connect", connect)
     publisher = broker.Publisher("public-url", "notification-url")
-    fact = event(reporting_type)
+    fact = event(public_type)
     email = event("BookingConfirmationEmailRequested.v1")
 
     publisher("public", fact)
@@ -48,7 +46,7 @@ def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, repor
 
     assert connect.call_args_list == [call("public-url"), call("notification-url")]
     for transport, publishing_channel, envelope, exchange, routing_key in [
-        (public, public_channel, fact, broker.PUBLIC_EXCHANGE, f"{reporting_type}.reporting-source:booking"),
+        (public, public_channel, fact, broker.PUBLIC_EXCHANGE, public_type),
         (private, private_channel, email, broker.PRIVATE_EXCHANGE, email.event_type),
     ]:
         transport.channel.assert_called_once_with()

@@ -17,18 +17,18 @@ CALLERS = (
     "notification",
     "payment",
     "review",
-    "reporting",
+    "gateway",
     "operator",
 )
 EXPECTED_RECEIVER_CALLERS = {
     "AI_CALLER_KEY_HASHES": {"ai", "operator"},
-    "BOOKING_CALLER_KEY_HASHES": {"ai", "booking", "cinema", "payment", "review", "reporting", "operator"},
-    "CATALOG_CALLER_KEY_HASHES": {"ai", "booking", "catalog", "cinema", "review", "reporting", "operator"},
-    "CINEMA_CALLER_KEY_HASHES": {"booking", "ai", "catalog", "cinema", "reporting", "operator"},
+    "BOOKING_CALLER_KEY_HASHES": {"ai", "booking", "cinema", "payment", "review", "gateway", "operator"},
+    "CATALOG_CALLER_KEY_HASHES": {"ai", "booking", "catalog", "cinema", "review", "gateway", "operator"},
+    "CINEMA_CALLER_KEY_HASHES": {"booking", "ai", "catalog", "cinema", "gateway", "operator"},
     "IDENTITY_CALLER_KEY_HASHES": set(CALLERS),
     "NOTIFICATION_CALLER_KEY_HASHES": {"operator"},
-    "PAYMENT_CALLER_KEY_HASHES": {"payment", "reporting", "operator"},
-    "REVIEW_CALLER_KEY_HASHES": {"ai", "review", "reporting", "operator"},
+    "PAYMENT_CALLER_KEY_HASHES": {"payment", "operator"},
+    "REVIEW_CALLER_KEY_HASHES": {"ai", "review", "gateway", "operator"},
 }
 
 

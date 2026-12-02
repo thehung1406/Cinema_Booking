@@ -222,42 +222,6 @@ def main():
         ROOT / "contracts/payment/v1/checkout.schema.json",
         CheckoutFact.model_json_schema(),
     )
-    from reporting_service.main import create_app as reporting_app
-    from reporting_service.config import Settings as ReportingSettings
-    from reporting_service.models import Base as ReportingBase
-    from cinema_platform.reporting import Checkpoint, Fact, Heartbeat
-
-    write_json(
-        ROOT / "contracts/openapi/reporting.v1.json",
-        reporting_app(
-            ReportingSettings(
-                database_url="sqlite:///./contract-reporting-not-opened.db"
-            )
-        ).openapi(),
-    )
-    write_json(
-        ROOT / "contracts/events/v1/ReportFactChanged.schema.json",
-        Fact.model_json_schema(),
-    )
-    write_json(
-        ROOT / "contracts/events/v1/ReportCheckpoint.schema.json",
-        Checkpoint.model_json_schema(),
-    )
-    write_json(
-        ROOT / "contracts/events/v1/ReportHeartbeat.schema.json",
-        Heartbeat.model_json_schema(),
-    )
-    write_json(
-        ROOT / "docs/migration/reporting-owned-schema.json",
-        [
-            {
-                "table": t.name,
-                "columns": [c.name for c in t.columns],
-                "foreign_keys": [],
-            }
-            for t in ReportingBase.metadata.sorted_tables
-        ],
-    )
     print(
         "Exported current owner API/event/schema contracts; historical baselines unchanged; no database connection."
     )

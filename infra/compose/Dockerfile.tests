@@ -7,5 +7,4 @@ RUN pip install --no-cache-dir torch==2.10.0 --index-url https://download.pytorc
 RUN pip install --no-cache-dir pytest==9.0.3 redis==7.1.0 rapidfuzz==3.14.3 scikit-learn==1.9.0 \
     /opt/python-platform /opt/services/notification-service /opt/services/ai-service \
     /opt/services/review-service /opt/services/identity-service /opt/services/catalog-service \
-    /opt/services/cinema-service /opt/services/booking-service /opt/services/payment-service \
-    /opt/services/reporting-service
+    /opt/services/cinema-service /opt/services/booking-service /opt/services/payment-service

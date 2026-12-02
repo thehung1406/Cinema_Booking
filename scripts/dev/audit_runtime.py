@@ -13,7 +13,6 @@ OWNERS = {
     "review",
     "ai",
     "notification",
-    "reporting",
 }
 
 
@@ -86,7 +85,6 @@ def audit(config):
         "payment",
         "review",
         "ai",
-        "reporting",
     }:
         issues.append("gateway: incomplete domain cutover")
     for domain in ["ai", "review"]:
@@ -111,7 +109,7 @@ def audit(config):
         raise ValueError("; ".join(issues))
     return dict(
         verified=True,
-        independent_domains=9,
+        independent_domains=8,
         services=len(services),
         legacy_runtime=False,
         foreign_db_credentials=0,

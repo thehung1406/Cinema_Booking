@@ -23,7 +23,7 @@ def main():
         result = subprocess.run([
             sys.executable, "-m", "pytest", "tests/contracts", "pipelines/tests", "tests/ai", "gateway/tests", "tests/integration",
             "packages/python-platform/tests", "services/notification-service/tests",
-            "services/ai-service/tests", "services/review-service/tests", "services/identity-service/tests", "services/catalog-service/tests", "services/cinema-service/tests", "services/booking-service/tests", "services/payment-service/tests", "services/reporting-service/tests",
+            "services/ai-service/tests", "services/review-service/tests", "services/identity-service/tests", "services/catalog-service/tests", "services/cinema-service/tests", "services/booking-service/tests", "services/payment-service/tests",
             f"--rootdir={ROOT}",
             "-q", "--tb=short", f"--junitxml={fresh}",
         ], cwd=ROOT)
