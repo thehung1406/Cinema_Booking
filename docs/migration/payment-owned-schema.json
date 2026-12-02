@@ -1,21 +1,5 @@
 [
   {
-    "table": "payment_checkouts",
-    "columns": [
-      "booking_id",
-      "booking_version",
-      "user_id",
-      "amount",
-      "currency",
-      "deadline",
-      "digest",
-      "payment_method",
-      "booking_date",
-      "primary_payment_id"
-    ],
-    "foreign_keys": []
-  },
-  {
     "table": "payments",
     "columns": [
       "id",
@@ -30,56 +14,18 @@
       "paid_at",
       "created_at",
       "updated_at",
-      "checkout_version"
+      "checkout_version",
+      "user_id",
+      "checkout_digest",
+      "deadline",
+      "booking_date",
+      "fulfillment_outcome",
+      "fulfillment_reason",
+      "fulfillment_updated_at",
+      "reconciliation_status",
+      "reconciliation_reason",
+      "reconciliation_detail"
     ],
-    "foreign_keys": [
-      "booking_id -> payment_checkouts.booking_id",
-      "checkout_version -> payment_checkouts.booking_version"
-    ]
-  },
-  {
-    "table": "payment_fulfillments",
-    "columns": [
-      "payment_id",
-      "outcome",
-      "reason",
-      "updated_at"
-    ],
-    "foreign_keys": [
-      "payment_id -> payments.id"
-    ]
-  },
-  {
-    "table": "payment_reconciliation",
-    "columns": [
-      "id",
-      "payment_id",
-      "reason",
-      "reference",
-      "status",
-      "detail",
-      "created_at",
-      "updated_at"
-    ],
-    "foreign_keys": [
-      "payment_id -> payments.id"
-    ]
-  },
-  {
-    "table": "provider_results",
-    "columns": [
-      "id",
-      "payment_id",
-      "amount",
-      "transaction_ref",
-      "response_code",
-      "transaction_status",
-      "success",
-      "origin",
-      "received_at"
-    ],
-    "foreign_keys": [
-      "payment_id -> payments.id"
-    ]
+    "foreign_keys": []
   }
 ]

@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from pydantic import BaseModel, Field
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -26,7 +26,7 @@ from ..dependencies import (
     require_permission,
 )
 
-from ..models import Payment, Case, Checkout, Fulfillment
+from ..models import Payment
 
 from .. import clients, service
 
@@ -46,7 +46,7 @@ def create_router(app, engine, settings):
     def ready():
         try:
             with engine.connect() as conn:
-                conn.execute(text("SELECT 1 FROM payment_reconciliation LIMIT 0"))
+                conn.execute(text("SELECT 1 FROM payments LIMIT 0"))
         except SQLAlchemyError:
             return JSONResponse(
                 dict(status="not_ready", service="payment"), status_code=503
@@ -216,9 +216,7 @@ def create_router(app, engine, settings):
             fact = clients.checkout(booking_id)
             if fact.user_id != user.id:
                 raise HTTPException(403, "Bạn không có quyền xem giao dịch")
-            service.register(db, fact)
-            db.commit()
-            data = service.view(db, booking_id, user.id)
+            return service.view_from_fact(fact)
         return data
 
     @router.get("/admin/payment-reconciliation")
@@ -228,43 +226,39 @@ def create_router(app, engine, settings):
         offset: int = Query(0, ge=0),
         limit: int = Query(50, ge=1, le=200),
     ):
-        from sqlalchemy import func
-        from sqlalchemy import and_
-
         query = (
-            select(Case, Payment, Checkout, Fulfillment)
-            .join(Payment, Payment.id == Case.payment_id)
-            .join(
-                Checkout,
-                and_(
-                    Checkout.booking_id == Payment.booking_id,
-                    Checkout.booking_version == Payment.checkout_version,
-                ),
-            )
-            .outerjoin(Fulfillment, Fulfillment.payment_id == Payment.id)
-            .where(Case.status == "OPEN")
-            .order_by(Case.created_at, Case.id)
+            select(Payment)
+            .where(Payment.reconciliation_status == "OPEN")
+            .order_by(Payment.created_at, Payment.id)
         )
         items = []
-        for row, payment, checkout, fulfillment in db.execute(
-            query.offset(offset).limit(limit)
-        ):
+        for payment in db.scalars(query.offset(offset).limit(limit)):
+            detail = payment.reconciliation_detail or {}
             items.append(
                 {
-                    **{c.name: getattr(row, c.name) for c in Case.__table__.columns},
+                    "id": str(payment.id),
+                    "payment_id": payment.id,
                     "booking_id": payment.booking_id,
+                    "reason": payment.reconciliation_reason,
+                    "reference": detail.get("reference", ""),
+                    "status": payment.reconciliation_status,
+                    "detail": detail,
+                    "created_at": payment.created_at,
+                    "updated_at": payment.updated_at,
                     "expected_amount": str(payment.amount),
                     "currency": payment.currency,
                     "merchant_ref": payment.merchant_ref,
                     "transaction_ref": payment.transaction_ref,
                     "provider_status": payment.status,
-                    "confirmation": fulfillment.outcome if fulfillment else "PENDING",
+                    "confirmation": payment.fulfillment_outcome or "PENDING",
                 }
             )
         return dict(
             items=items,
             total=db.scalar(
-                select(func.count()).select_from(Case).where(Case.status == "OPEN")
+                select(func.count())
+                .select_from(Payment)
+                .where(Payment.reconciliation_status == "OPEN")
             ),
         )
 
@@ -284,13 +278,17 @@ def create_router(app, engine, settings):
 
         if not body.reason.strip():
             raise HTTPException(422, "Lý do kiểm tra không được để trống")
-        case = db.get(Case, case_id)
-        if case is None:
+        if not case_id.isdigit() or int(case_id) <= 0:
             raise HTTPException(404, "Không có hồ sơ")
-        service.lock(db, db.get(Payment, case.payment_id).booking_id)
-        queued = retry_capture(db, case.payment_id)
+        payment = db.get(Payment, int(case_id))
+        if payment is None or payment.reconciliation_status is None:
+            raise HTTPException(404, "Không có hồ sơ")
+        service.lock(db, payment.booking_id)
+        queued = retry_capture(db, payment.id)
         db.add(
-            ReplayAudit(record_id=case_id, actor=f"user:{user.id}", reason=body.reason)
+            ReplayAudit(
+                record_id=str(payment.id), actor=f"user:{user.id}", reason=body.reason
+            )
         )
         db.commit()
         return dict(
