@@ -41,10 +41,9 @@ def normalize_snapshot(payload):
     return payload
 
 
-class SalesSnapshot(BaseModel):
+class _SalesFacts(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: int = Field(gt=0)
-    sales_version: int = Field(gt=0)
     film_id: int = Field(gt=0)
     format_id: int = Field(gt=0)
     film: dict
@@ -71,6 +70,26 @@ class SalesSnapshot(BaseModel):
 
     def digest(self):
         data = json.dumps(self.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        return sha256(data.encode()).hexdigest()
+
+
+class SalesSnapshot(_SalesFacts):
+    sales_version: int = Field(gt=0)
+
+
+class SalesRead(_SalesFacts):
+    is_open: bool
+
+    @model_validator(mode="after")
+    def canonical_seats(self):
+        self.seats = sorted(self.seats, key=lambda seat: seat.id)
+        for seat in self.seats:
+            seat.price = seat.price.quantize(Decimal("0.01"))
+        return self
+
+    def digest(self):
+        data = json.dumps(self.model_dump(mode="json", exclude={"is_open"}),
+                          sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return sha256(data.encode()).hexdigest()
 
 

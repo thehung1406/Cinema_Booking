@@ -1,6 +1,6 @@
 """HTTP routes and request dependencies for this owner. App lifecycle stays in main."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from zoneinfo import ZoneInfo
 
@@ -686,6 +686,24 @@ def create_router(app, engine, settings, logger):
         price_id: int, user=Depends(require("seat_types.manage"))
     ):
         return mutate("PRICE_DELETE", {}, target_id=price_id)
+
+    @router.get("/internal/v1/sales", dependencies=[allow("booking", "ai")], include_in_schema=False)
+    def sales_list(film_id: int | None = Query(None, gt=0),
+                   theater_id: int | None = Query(None, gt=0), show_date: date | None = None,
+                   evening: bool = False, start_after: time | None = None, start_before: time | None = None,
+                   offset: int = Query(0, ge=0, le=10000), limit: int = Query(100, ge=1, le=200),
+                   db=Depends(database)):
+        if any(value and value.tzinfo for value in (start_after, start_before)):
+            raise HTTPException(422, "Giờ xem phải dùng giờ địa phương")
+        if start_after and start_before and start_after > start_before:
+            raise HTTPException(422, "Khoảng giờ không hợp lệ")
+        return service.list_sales(db, film_id=film_id, theater_id=theater_id, show_date=show_date,
+                                  evening=evening, start_after=start_after, start_before=start_before,
+                                  offset=offset, limit=limit)
+
+    @router.get("/internal/v1/sales/{showtime_id}", dependencies=[allow("booking", "ai")], include_in_schema=False)
+    def sales_detail(showtime_id: int, db=Depends(database)):
+        return service.read_sales(db, showtime_id).model_dump(mode="json")
 
     class MatchRequest(BaseModel):
         message: str = Field(max_length=2000)

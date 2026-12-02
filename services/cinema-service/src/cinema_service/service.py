@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -688,3 +688,59 @@ def update_room_type(engine, clients, room_type_id, body):
                 return data(item)
     except RemoteFailure as exc:
         raise HTTPException(409 if exc.status == 409 else 503, str(exc)) from exc
+
+
+def read_sales(db, showtime_id):
+    """Share the room mutation lock, then reload to reject a concurrent room move."""
+    from .contracts import SalesRead
+    show = get(db, Showtime, showtime_id)
+    room_id = show.room_id
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    db.execute(text("SELECT pg_advisory_xact_lock_shared(:namespace, :id)"),
+               {"namespace": ROOM_LOCK_NAMESPACE, "id": room_id})
+    db.expire_all()
+    show = get(db, Showtime, showtime_id)
+    if show.room_id != room_id:
+        raise HTTPException(409, "Phòng chiếu đã thay đổi; vui lòng thử lại")
+    payload = snapshot(db, show, max(show.sales_version, 1)).model_dump(mode="json")
+    payload.pop("sales_version")
+    return SalesRead.model_validate({**payload, "is_open": show.sales_state == "OPEN"})
+
+
+def list_sales(db, *, film_id=None, theater_id=None, show_date=None, evening=False,
+               start_after=None, start_before=None, offset=0, limit=100):
+    now = local_now()
+    query = select(Showtime.id).join(CinemaRoom, CinemaRoom.id == Showtime.room_id).where(
+        Showtime.deleted_at.is_(None), CinemaRoom.deleted_at.is_(None),
+        CinemaRoom.status == "ACTIVE", Showtime.status == "ACTIVE", Showtime.sales_state == "OPEN",
+        or_(Showtime.show_date > now.date(),
+            and_(Showtime.show_date == now.date(), Showtime.start_time > now.time())))
+    if film_id is not None:
+        query = query.where(Showtime.film_id == film_id)
+    if theater_id is not None:
+        query = query.where(CinemaRoom.theater_id == theater_id)
+    if show_date is not None:
+        query = query.where(Showtime.show_date == show_date)
+    if evening:
+        query = query.where(Showtime.start_time >= time(18))
+    if start_after is not None:
+        query = query.where(Showtime.start_time >= start_after)
+    if start_before is not None:
+        query = query.where(Showtime.start_time <= start_before)
+    ids = list(db.scalars(query.order_by(Showtime.show_date, Showtime.start_time, Showtime.id)
+                          .offset(offset).limit(limit + 1)))
+    db.rollback()
+    items = []
+    for show_id in ids[:limit]:
+        try:
+            item = read_sales(db, show_id)
+            db.rollback()
+        except HTTPException as exc:
+            db.rollback()
+            if exc.status_code == 404:
+                continue
+            raise
+        if item.is_open and may_open(item):
+            items.append(item.model_dump(mode="json"))
+    return dict(items=items, has_more=len(ids) > limit,
+                next_offset=offset + limit if len(ids) > limit else None)
