@@ -1,6 +1,8 @@
 from collections import defaultdict
 from copy import deepcopy
+import re
 
+from cinema_platform.broker import OPTIONAL_PUBLIC_EVENTS
 from scripts.dev.prepare_messaging import definitions, merge_definitions
 
 
@@ -23,6 +25,19 @@ def test_public_exchange_routes_only_saga_events_and_has_no_reporting_topology()
     assert public["PaymentCaptured.v1"] == ["booking.payment.v1"]
     for event in ("CheckoutCreated.v1", "BookingExpired.v1", "PaymentBookingResult.v1"):
         assert public[event] == ["payment.booking.v1"]
+
+    permitted_events = set()
+    for topic in proposed["topic_permissions"]:
+        if topic["vhost"] == "/cinema-public" and topic["exchange"] == "cinema.events.v1":
+            match = re.fullmatch(r"\^\(([^)]+)\)\\\.v1\$", topic["write"])
+            assert match is not None, f"Unexpected topic write regex: {topic['write']}"
+            for kind in match.group(1).split("|"):
+                event_type = f"{kind}.v1"
+                assert re.fullmatch(topic["write"], event_type)
+                permitted_events.add(event_type)
+    assert permitted_events
+    for event_type in permitted_events:
+        assert event_type in public or event_type in OPTIONAL_PUBLIC_EVENTS
 
     assert not any("reporting" in q["name"] for q in proposed["queues"])
     assert not any("reporting" in u["name"] for u in proposed["users"])

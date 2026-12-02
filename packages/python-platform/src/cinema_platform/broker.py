@@ -9,6 +9,13 @@ PRIVATE_EXCHANGE = "cinema.notifications.v1"
 EMAIL_QUEUE = "notification.email.v1"
 DEAD_QUEUE = "notification.email.dead.v1"
 
+# Public domain fact broadcasts without a required subscriber after #120; saga/notification events stay mandatory=True.
+OPTIONAL_PUBLIC_EVENTS = frozenset({
+    "BookingConfirmed.v1",
+    "ReviewChanged.v1",
+    "ReviewSentimentUpdated.v1",
+})
+
 
 def connect(url):
     params = pika.URLParameters(url)
@@ -45,12 +52,13 @@ class Publisher:
 
     def __call__(self, destination: str, event: EventEnvelope):
         routing_key = event.event_type
+        mandatory = not (destination == "public" and event.event_type in OPTIONAL_PUBLIC_EVENTS)
         try:
             self._channel(destination).basic_publish(
                 exchange=PUBLIC_EXCHANGE if destination == "public" else PRIVATE_EXCHANGE,
                 routing_key=routing_key,
                 body=event.model_dump_json().encode(),
-                mandatory=True,
+                mandatory=mandatory,
                 properties=pika.BasicProperties(
                     content_type="application/json", delivery_mode=2,
                     message_id=str(event.event_id), type=event.event_type,

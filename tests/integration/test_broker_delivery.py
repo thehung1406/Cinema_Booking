@@ -143,3 +143,22 @@ def test_separate_source_db_outbox_to_running_consumer_dispatcher_and_smtp(broke
         with source_root.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         source_root.dispose()
+
+
+def test_optional_public_domain_event_succeeds_without_subscriber_on_real_broker():
+    operator_url = os.environ.get("TEST_AMQP_OPERATOR_PUBLIC", "")
+    if "rabbitmq-test" not in operator_url:
+        pytest.skip("Isolated RabbitMQ test credentials required")
+    event = EventEnvelope(
+        event_type="BookingConfirmed.v1",
+        producer="booking",
+        aggregate_id=f"booking:{uuid4().int % 1_000_000_000}",
+        aggregate_version=1,
+        correlation_id=str(uuid4()),
+        data={"booking_id": 1},
+    )
+    publisher = Publisher(os.environ["AMQP_PUBLIC_URL"], os.environ["AMQP_NOTIFICATION_URL"])
+    try:
+        publisher("public", event)
+    finally:
+        publisher.close()

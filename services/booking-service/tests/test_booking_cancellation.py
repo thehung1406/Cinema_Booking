@@ -69,6 +69,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
 
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
+        show_date = booking.show_date
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", payment_status)
         assert reservations.count_live_holds(1) == 0
         assert db.scalar(select(SeatStatus)) is None
@@ -82,7 +83,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     with TestClient(app) as client:
         summary = client.get(
             "/internal/v1/reports/summary",
-            params={"start_date": "2020-01-01", "end_date": "2020-12-31"},
+            params={"start_date": show_date.isoformat(), "end_date": show_date.isoformat()},
             headers={"X-Service-Key": gw_key},
         )
         assert summary.status_code == 200

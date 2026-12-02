@@ -29,8 +29,16 @@ def channel():
     return value
 
 
-@pytest.mark.parametrize("public_type", ["BookingConfirmed.v1", "PaymentCaptured.v1"])
-def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, public_type):
+@pytest.mark.parametrize(
+    ("public_type", "expected_mandatory"),
+    [
+        ("PaymentCaptured.v1", True),
+        ("BookingConfirmed.v1", False),
+        ("ReviewChanged.v1", False),
+        ("ReviewSentimentUpdated.v1", False),
+    ],
+)
+def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, public_type, expected_mandatory):
     public_channel, private_channel = channel(), channel()
     public, private = connection(public_channel), connection(private_channel)
     connect = Mock(side_effect=[public, private])
@@ -45,16 +53,16 @@ def test_publisher_reuses_one_confirm_channel_per_destination(monkeypatch, publi
     publisher("notification", email)
 
     assert connect.call_args_list == [call("public-url"), call("notification-url")]
-    for transport, publishing_channel, envelope, exchange, routing_key in [
-        (public, public_channel, fact, broker.PUBLIC_EXCHANGE, public_type),
-        (private, private_channel, email, broker.PRIVATE_EXCHANGE, email.event_type),
+    for transport, publishing_channel, envelope, exchange, routing_key, mandatory in [
+        (public, public_channel, fact, broker.PUBLIC_EXCHANGE, public_type, expected_mandatory),
+        (private, private_channel, email, broker.PRIVATE_EXCHANGE, email.event_type, True),
     ]:
         transport.channel.assert_called_once_with()
         publishing_channel.confirm_delivery.assert_called_once_with()
         assert publishing_channel.basic_publish.call_count == 2
         sent = publishing_channel.basic_publish.call_args.kwargs
         assert sent["exchange"] == exchange and sent["routing_key"] == routing_key
-        assert sent["mandatory"] is True and EventEnvelope.model_validate_json(sent["body"]) == envelope
+        assert sent["mandatory"] is mandatory and EventEnvelope.model_validate_json(sent["body"]) == envelope
         properties = sent["properties"]
         assert properties.content_type == "application/json" and properties.delivery_mode == 2
         assert properties.message_id == str(envelope.event_id) and properties.type == envelope.event_type

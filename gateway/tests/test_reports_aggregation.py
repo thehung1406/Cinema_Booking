@@ -205,3 +205,55 @@ def test_reports_catalog_chunking_and_stale_fallback_and_core_503():
         for critical in ("booking", "cinema", "review"):
             fail_host["name"] = critical
             assert client.get("/api/admin/reports?start_date=2026-11-01&end_date=2026-11-02", headers=auth).status_code == 503
+
+
+def test_reports_theater_filter_batches_review_film_ids_over_10000():
+    review_batches = []
+    fail_second_batch = {"enabled": False}
+
+    async def transport(request: httpx.Request):
+        if request.url.host == "identity":
+            return httpx.Response(200, json={"user_id": 1, "role": "ADMIN", "is_active": True, "permissions": ["reports.view"]})
+        if request.url.host == "booking":
+            return httpx.Response(200, json={"by_film": [], "occupied_seats_by_showtime": {}})
+        if request.url.host == "cinema":
+            return httpx.Response(200, json={
+                "seat_slots": 0,
+                "film_ids": list(range(1, 10_002)) + [1],
+                "room_active_seats": {},
+                "showtimes": [],
+            })
+        if request.url.host == "review":
+            body = json.loads(request.content.decode())
+            if len(body["film_ids"]) > 10_000:
+                return httpx.Response(422, json={"detail": "too many film_ids"})
+            review_batches.append(len(body["film_ids"]))
+            if len(body["film_ids"]) == 10_000:
+                return httpx.Response(200, json={"positive": 2, "neutral": 1, "negative": 0, "total": 4, "pending": 1, "coverage": 75.0})
+            if fail_second_batch["enabled"]:
+                return httpx.Response(503, json={"detail": "down"})
+            return httpx.Response(200, json={"positive": 1, "neutral": 0, "negative": 1, "total": 2, "pending": 0, "coverage": 100.0})
+        raise AssertionError(f"Unexpected host: {request.url.host}")
+
+    auth = {"Authorization": "Bearer token"}
+    with TestClient(create_app(_settings(), transport=httpx.MockTransport(transport))) as client:
+        res = client.get("/api/admin/reports?start_date=2026-11-01&end_date=2026-11-02&theater_id=5", headers=auth)
+        assert res.status_code == 200, res.text
+        assert review_batches == [10_000, 1]
+        assert res.json()["sentiments"] == {
+            "positive": 3,
+            "neutral": 1,
+            "negative": 1,
+            "total": 6,
+            "pending": 1,
+            "coverage": 83.33,
+        }
+
+        review_batches.clear()
+        csv_res = client.get("/api/admin/reports.csv?start_date=2026-11-01&end_date=2026-11-02&theater_id=5", headers=auth)
+        assert csv_res.status_code == 200
+        assert review_batches == [10_000, 1]
+
+        fail_second_batch["enabled"] = True
+        failed = client.get("/api/admin/reports?start_date=2026-11-01&end_date=2026-11-02&theater_id=5", headers=auth)
+        assert failed.status_code == 503

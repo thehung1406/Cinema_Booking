@@ -21,4 +21,4 @@
 
 ## Dọn broker từ bản trước `#120`
 
-Trên môi trường từng chạy `reporting-service`, sau khi nâng cấp `definitions.json` từ `python scripts/dev/prepare_messaging.py`, operator xóa hai queue cũ `reporting.bootstrap.v1` và `reporting.dead.v1` trên vhost `/cinema-public` nếu không còn nhu cầu lưu trữ.
+Trên môi trường từng chạy `reporting-service`, `rabbitmqctl import_definitions` không tự thu hồi các user, policy hay queue đã có sẵn trên broker. Sau khi cập nhật `definitions.json` bằng `python scripts/dev/prepare_messaging.py` và triển khai lại stack qua `compose.yml`, operator cần import definitions và xóa tường minh 6 user `reporting-consumer` / `reporting-publisher-*`, policy `reporting-bootstrap-dlx` và hai queue `reporting.bootstrap.v1`, `reporting.dead.v1` trên `/cinema-public` theo các lệnh ở mục nâng cấp trong [final-runtime.md](final-runtime.md#nâng-cấp-từ-bản-trước-120-bỏ-reporting-service).

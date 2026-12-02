@@ -30,10 +30,37 @@ Xác nhận 8 API healthy và gateway `/health/ready`. Web tại http://127.0.0.
 
 ## Nâng cấp từ bản trước `#120` (bỏ `reporting-service`)
 
-1. Build image mới theo `compose.yml` (8 service) và chạy `python scripts/dev/prepare_messaging.py` để tạo `GATEWAY_SERVICE_KEY` cùng `definitions.json` đã bỏ queue/user/binding của Reporting.
-2. Dừng các container cũ (`reporting-service`, `reporting-worker`, `reporting-db`, `*-report-source`) nếu đang chạy từ bản trước.
-3. Chạy `alembic upgrade head` ở Booking (`booking_011`), Cinema (`cinema_010`), Catalog (`catalog_007`), Review (`review_006`) và Payment (`payment_007`) để gỡ trigger, view `reporting_export`, bảng `report_*` và bản ghi outbox reporting cũ.
-4. Nếu broker RabbitMQ cũ còn queue `reporting.bootstrap.v1` / `reporting.dead.v1`, operator có thể import `definitions.json` mới và xóa hai queue cũ trên broker quản trị.
+1. Chạy `python scripts/dev/prepare_messaging.py` để tạo `GATEWAY_SERVICE_KEY` / `GATEWAY_SERVICE_KEY_SHA256` cùng `infra/broker/.runtime/definitions.json` đã bỏ queue, user, permission, policy và binding của Reporting.
+2. Build image mới và triển khai lại toàn bộ stack 8 service (bao gồm `gateway`, các API, relay/worker và các job `*-migrate` chạy `alembic upgrade head` cho Booking `booking_011`, Cinema `cinema_010`, Catalog `catalog_007`, Review `review_006` và Payment `payment_007` để gỡ trigger, view `reporting_export`, bảng `report_*` và bản ghi outbox reporting cũ):
+
+```powershell
+docker compose --env-file .env.microservices -f compose.yml build
+docker compose --env-file .env.microservices -f compose.yml up -d
+```
+
+   Không dùng `--remove-orphans` nếu vẫn giữ container archive để đối soát/rollback.
+3. Sau khi `gateway` mới và 8 service đã lên thay thế bản cũ, dừng các container Reporting còn chạy từ bản trước (`reporting-service`, `reporting-worker`, `reporting-bootstrap`, `reporting-db`, `booking-report-source`, `payment-report-source`, `catalog-report-source`, `cinema-report-source`, `review-report-source`), ví dụ với project mặc định `backend`:
+
+```powershell
+docker stop backend-reporting-service-1 backend-reporting-worker-1 backend-reporting-db-1 backend-booking-report-source-1 backend-payment-report-source-1 backend-catalog-report-source-1 backend-cinema-report-source-1 backend-review-report-source-1
+```
+
+4. Trên broker RabbitMQ hiện hữu, import `definitions.json` mới và **thu hồi tường minh** tài khoản, policy và queue cũ (`import_definitions` chỉ thêm/cập nhật, không tự xóa user, policy hoặc queue đang tồn tại):
+
+```powershell
+docker compose --env-file .env.microservices -f compose.yml exec -T rabbitmq rabbitmqctl import_definitions /etc/rabbitmq/definitions.json
+foreach ($u in @("reporting-consumer","reporting-publisher-booking","reporting-publisher-payment","reporting-publisher-catalog","reporting-publisher-cinema","reporting-publisher-review")) {
+    docker compose --env-file .env.microservices -f compose.yml exec -T rabbitmq rabbitmqctl delete_user $u
+}
+docker compose --env-file .env.microservices -f compose.yml exec -T rabbitmq rabbitmqctl clear_policy -p /cinema-public reporting-bootstrap-dlx
+docker compose --env-file .env.microservices -f compose.yml exec -T rabbitmq rabbitmqctl delete_queue -p /cinema-public reporting.bootstrap.v1
+docker compose --env-file .env.microservices -f compose.yml exec -T rabbitmq rabbitmqctl delete_queue -p /cinema-public reporting.dead.v1
+```
+
+   Kiểm tra lại bằng `rabbitmqctl list_users`, `rabbitmqctl list_policies -p /cinema-public` và `rabbitmqctl list_queues -p /cinema-public` để chắc chắn không còn user `reporting-*`, policy `reporting-bootstrap-dlx` hay queue `reporting.*`.
+5. Xác minh sau nâng cấp:
+   - Chạy `python scripts/dev/audit_runtime.py` và kiểm tra 8 API cùng `gateway` (`/health/ready`) đều `healthy`.
+   - Gọi `GET /api/admin/reports?start_date=<YYYY-MM-DD>&end_date=<YYYY-MM-DD>` và `GET /api/admin/reports.csv?start_date=<YYYY-MM-DD>&end_date=<YYYY-MM-DD>` qua `gateway` với bearer token admin có quyền `reports.view`, xác nhận HTTP `200`, đúng cấu trúc báo cáo và không còn gọi `reporting-service`.
 
 ## Nâng cấp Booking bốn bảng và Cinema live reads
 

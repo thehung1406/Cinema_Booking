@@ -2,7 +2,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlmodel import Session
 
 from booking_service.config import Settings
@@ -226,3 +226,63 @@ def test_booking_reports_summary_auth_filters_and_aggregates(booking_store):
             ],
             "occupied_seats_by_showtime": {"10": [1, 2]},
         }
+
+
+def test_booking_reports_summary_uses_single_snapshot_across_queries(booking_store):
+    cfg = Settings(caller_key_hashes={"gateway": hash_service_key(GATEWAY_KEY)})
+    app = create_app(cfg, engine=booking_store)
+    gw_headers = {"X-Service-Key": GATEWAY_KEY}
+    params = {"start_date": "2026-11-01", "end_date": "2026-11-05"}
+    injected = {"done": False}
+
+    def commit_between_queries(conn, cursor, statement, parameters, context, executemany):
+        if injected["done"] or "WITH eligible AS" not in statement:
+            return
+        injected["done"] = True
+        with Session(booking_store) as concurrent_db:
+            _seed_booking(
+                concurrent_db,
+                user_id=99,
+                showtime_id=44,
+                film_id=505,
+                theater_id=301,
+                show_date=date(2026, 11, 2),
+                total_amount=Decimal("150000.00"),
+                booking_status="CONFIRMED",
+                payment_status="PAID",
+                accepted_payment_id=99,
+                film_title="Concurrent Snapshot Film",
+                seats=[(8, "BOOKED", "ISSUED")],
+            )
+            concurrent_db.commit()
+
+    with booking_store.begin() as conn:
+        for tbl in ("bookings", "tickets", "seat_status"):
+            conn.execute(text(f"ALTER TABLE {tbl} DISABLE TRIGGER USER"))
+    event.listen(booking_store, "after_cursor_execute", commit_between_queries)
+    try:
+        with TestClient(app) as client:
+            during = client.get("/internal/v1/reports/summary", params=params, headers=gw_headers)
+            assert during.status_code == 200, during.text
+            assert injected["done"] is True
+            assert during.json() == {"by_film": [], "occupied_seats_by_showtime": {}}
+
+            after = client.get("/internal/v1/reports/summary", params=params, headers=gw_headers)
+            assert after.status_code == 200, after.text
+            assert after.json() == {
+                "by_film": [
+                    {
+                        "film_id": 505,
+                        "revenue": "150000.00",
+                        "bookings": 1,
+                        "tickets": 1,
+                        "fallback_title": "Concurrent Snapshot Film",
+                    }
+                ],
+                "occupied_seats_by_showtime": {"44": [8]},
+            }
+    finally:
+        event.remove(booking_store, "after_cursor_execute", commit_between_queries)
+        with booking_store.begin() as conn:
+            for tbl in ("bookings", "tickets", "seat_status"):
+                conn.execute(text(f"ALTER TABLE {tbl} ENABLE TRIGGER USER"))

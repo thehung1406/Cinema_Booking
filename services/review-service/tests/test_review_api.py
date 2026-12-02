@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, select
-from sqlalchemy import func
+from sqlalchemy import event, func
 from cinema_platform.events import OutboxRecord
 from review_service.main import create_app
 from review_service.models import Review, ReviewSentiment, utcnow
@@ -190,3 +190,61 @@ def test_unreadable_demo_artifact_keeps_management_available(review_store, revie
         assert pending.status_code == 200 and pending.json()["demo_enabled"]
         demo = client.post("/reviews/sentiment/demo", headers=HEADERS, json={"content": "Phim rất hay"})
         assert demo.status_code == 503
+
+
+def test_report_sentiments_uses_single_query_and_counts_all_states(review_store, review_settings):
+    import os
+    from zoneinfo import ZoneInfo
+
+    now = utcnow()
+    local_day = now.astimezone(ZoneInfo("Asia/Ho_Chi_Minh")).date()
+    with Session(review_store) as db:
+        rows = [
+            Review(user_id=1, film_id=10, content="Rất hay", content_version=1, moderation_status="approved", is_deleted=False, created_at=now, updated_at=now),
+            Review(user_id=2, film_id=10, content="Bình thường", content_version=1, moderation_status="approved", is_deleted=False, created_at=now, updated_at=now),
+            Review(user_id=3, film_id=10, content="Tệ", content_version=1, moderation_status="approved", is_deleted=False, created_at=now, updated_at=now),
+            Review(user_id=4, film_id=10, content="Chờ phân tích", content_version=1, moderation_status="approved", is_deleted=False, created_at=now, updated_at=now),
+            Review(user_id=5, film_id=10, content="Lỗi phân tích", content_version=1, moderation_status="approved", is_deleted=False, created_at=now, updated_at=now),
+            Review(user_id=6, film_id=10, content="Đã sửa nội dung", content_version=2, moderation_status="approved", is_deleted=False, created_at=now, updated_at=now),
+            Review(user_id=7, film_id=10, content="Đã xóa", content_version=1, moderation_status="approved", is_deleted=True, created_at=now, updated_at=now),
+            Review(user_id=8, film_id=10, content="Bị ẩn", content_version=1, moderation_status="rejected", is_deleted=False, created_at=now, updated_at=now),
+        ]
+        db.add_all(rows)
+        db.flush()
+        db.add_all([
+            ReviewSentiment(review_id=rows[0].id, content_version=1, status="succeeded", label="positive", updated_at=now),
+            ReviewSentiment(review_id=rows[1].id, content_version=1, status="succeeded", label="neutral", updated_at=now),
+            ReviewSentiment(review_id=rows[2].id, content_version=1, status="succeeded", label="negative", updated_at=now),
+            ReviewSentiment(review_id=rows[3].id, content_version=1, status="pending", label=None, updated_at=now),
+            ReviewSentiment(review_id=rows[4].id, content_version=1, status="failed", label=None, updated_at=now),
+            ReviewSentiment(review_id=rows[5].id, content_version=1, status="succeeded", label="positive", updated_at=now),
+            ReviewSentiment(review_id=rows[6].id, content_version=1, status="succeeded", label="positive", updated_at=now),
+            ReviewSentiment(review_id=rows[7].id, content_version=1, status="succeeded", label="positive", updated_at=now),
+        ])
+        db.commit()
+
+    client, _ = client_for(review_store, review_settings)
+    gateway_headers = {"X-Service-Key": os.environ["GATEWAY_SERVICE_KEY"]}
+    body = {"start_date": local_day.isoformat(), "end_date": local_day.isoformat(), "film_ids": [10]}
+    statements = []
+
+    def record_sql(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    with client:
+        event.listen(review_store, "before_cursor_execute", record_sql)
+        try:
+            res = client.post("/internal/v1/report-sentiments", json=body, headers=gateway_headers)
+        finally:
+            event.remove(review_store, "before_cursor_execute", record_sql)
+
+    assert res.status_code == 200, res.text
+    assert len(statements) == 1
+    assert res.json() == {
+        "positive": 1,
+        "neutral": 1,
+        "negative": 1,
+        "total": 6,
+        "pending": 3,
+        "coverage": 50.0,
+    }

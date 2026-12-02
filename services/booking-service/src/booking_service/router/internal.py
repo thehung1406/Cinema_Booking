@@ -112,6 +112,7 @@ def reports_summary(
         predicates.append('AND b.theater_id = :theater_id')
         params['theater_id']=theater_id
     extra=' '.join(predicates)
+    db.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
     film_rows=db.execute(text(f"""
         WITH eligible AS (
             SELECT b.id, b.film_id, b.total_amount,

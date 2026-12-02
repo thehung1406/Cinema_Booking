@@ -12,6 +12,7 @@ from starlette.responses import JSONResponse, Response
 from .proxy import filtered_headers
 
 REPORT_OWNERS = ("identity", "booking", "cinema", "catalog", "review")
+REVIEW_FILM_BATCH_SIZE = 10_000
 _ZERO_SENTIMENTS = {"positive": 0, "neutral": 0, "negative": 0, "total": 0, "pending": 0, "coverage": 0}
 
 
@@ -135,6 +136,10 @@ async def admin_reports(request, settings, *, csv_export: bool = False):
     cinema_data = _parse_json_dict(replies1[1], ("seat_slots", "film_ids", "room_active_seats", "showtimes"))
     if booking_data is None or cinema_data is None:
         return JSONResponse({"detail": "Dữ liệu báo cáo tạm thời không khả dụng"}, status_code=503)
+    if not isinstance(cinema_data["film_ids"], list) or any(
+        type(fid) is not int or fid <= 0 for fid in cinema_data["film_ids"]
+    ):
+        return JSONResponse({"detail": "Dữ liệu báo cáo tạm thời không khả dụng"}, status_code=503)
 
     sentiments = None
     if filters.theater_id is None:
@@ -146,14 +151,22 @@ async def admin_reports(request, settings, *, csv_export: bool = False):
 
     wave2 = []
     need_theater_sentiments = filters.theater_id is not None and sentiments is None
+    review_batches = 0
     if need_theater_sentiments:
-        wave2.append(
-            client.post(
-                f"{settings.origin_for('review')}/internal/v1/report-sentiments",
-                json={"start_date": params["start_date"], "end_date": params["end_date"], "film_ids": cinema_data["film_ids"]},
-                headers=headers,
+        review_film_ids = sorted(set(cinema_data["film_ids"]))
+        for start in range(0, len(review_film_ids), REVIEW_FILM_BATCH_SIZE):
+            wave2.append(
+                client.post(
+                    f"{settings.origin_for('review')}/internal/v1/report-sentiments",
+                    json={
+                        "start_date": params["start_date"],
+                        "end_date": params["end_date"],
+                        "film_ids": review_film_ids[start:start + REVIEW_FILM_BATCH_SIZE],
+                    },
+                    headers=headers,
+                )
             )
-        )
+            review_batches += 1
     film_ids = sorted({int(row["film_id"]) for row in booking_data["by_film"]})
     for start in range(0, len(film_ids), 200):
         wave2.append(
@@ -165,16 +178,21 @@ async def admin_reports(request, settings, *, csv_export: bool = False):
         )
 
     replies2 = await asyncio.gather(*wave2, return_exceptions=True) if wave2 else []
-    idx = 0
     if need_theater_sentiments:
-        sentiments = _parse_json_dict(replies2[0], ("positive", "neutral", "negative", "total", "pending", "coverage"))
-        if sentiments is None:
-            return JSONResponse({"detail": "Dữ liệu đánh giá tạm thời không khả dụng"}, status_code=503)
-        idx = 1
+        totals = {"positive": 0, "neutral": 0, "negative": 0, "total": 0, "pending": 0}
+        for reply in replies2[:review_batches]:
+            part = _parse_json_dict(reply, ("positive", "neutral", "negative", "total", "pending", "coverage"))
+            if part is None:
+                return JSONResponse({"detail": "Dữ liệu đánh giá tạm thời không khả dụng"}, status_code=503)
+            for key in totals:
+                totals[key] += int(part[key])
+        analyzed = totals["positive"] + totals["neutral"] + totals["negative"]
+        totals["coverage"] = round(100 * analyzed / totals["total"], 2) if totals["total"] else 0
+        sentiments = totals
 
     catalog_titles: dict[int, str] = {}
     catalog_failed = False
-    for reply in replies2[idx:]:
+    for reply in replies2[review_batches:]:
         if isinstance(reply, Exception) or reply.status_code != 200:
             catalog_failed = True
             continue
