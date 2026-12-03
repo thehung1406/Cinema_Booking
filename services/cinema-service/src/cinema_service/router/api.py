@@ -712,6 +712,7 @@ def create_router(app, engine, settings, logger):
 
     class MatchRequest(BaseModel):
         message: str = Field(max_length=2000)
+        name: str = Field(default="", max_length=200)
 
     class TheaterSearch(BaseModel):
         q: str = Field(default="", max_length=200)
@@ -736,6 +737,8 @@ def create_router(app, engine, settings, logger):
         include_in_schema=False,
     )
     def theater_matches(body: MatchRequest, db=Depends(database)):
+        from difflib import SequenceMatcher
+        import re
         import unicodedata
 
         def folded(s):
@@ -745,11 +748,32 @@ def create_router(app, engine, settings, logger):
                 if unicodedata.category(c) != "Mn"
             )
 
-        return [
-            dict(id=t.id, name=t.name)
-            for t in db.scalars(select(Theater).where(Theater.deleted_at.is_(None)))
-            if len(folded(t.name)) > 2 and folded(t.name) in folded(body.message)
+        theaters = list(db.scalars(select(Theater).where(Theater.deleted_at.is_(None))))
+        message_folded = folded(body.message)
+        exact = [
+            dict(id=t.id, name=t.name, fuzzy=False)
+            for t in theaters
+            if len(folded(t.name)) > 2 and folded(t.name) in message_folded
         ]
+        if exact:
+            return exact
+        query = folded(body.name).strip()
+        if len(query) < 3 or query in {"rap", "cinema", "theater"}:
+            return []
+        pattern = r"(?<!\w)" + re.escape(query) + r"(?!\w)"
+        partial = [dict(id=t.id, name=t.name, fuzzy=False) for t in theaters if re.search(pattern, folded(t.name))]
+        if partial:
+            return partial
+        size = len(query.split())
+        scored = []
+        for t in theaters:
+            target = folded(t.name)
+            words = re.findall(r"\w+", target)
+            candidates = [target] + ([" ".join(words[i:i + size]) for i in range(len(words) - size + 1)] if 1 <= size <= len(words) else [])
+            score = max(SequenceMatcher(None, query, c).ratio() for c in candidates)
+            if score >= 0.75:
+                scored.append((t.id, t.name, score))
+        return [dict(id=tid, name=tname, fuzzy=True) for tid, tname, _ in sorted(scored, key=lambda x: -x[2])][:5]
 
     @router.get("/internal/v1/reports/summary", dependencies=[allow("gateway", "operator")], include_in_schema=False)
     def reports_summary(

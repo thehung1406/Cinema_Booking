@@ -60,6 +60,9 @@ def test_tool_observation_drives_the_next_action(client_factory, monkeypatch, co
         assert request.url.path == "/v1/responses"
         assert request.headers["Authorization"] == "Bearer fixture-token"
         body = json.loads(request.content)
+        if body.get("text", {}).get("format", {}).get("name") == "AssistantPlan":
+            plan_json = json.dumps({"intent": "react_lookup", "context": {"party_size": 2}})
+            return httpx.Response(200, json={"status": "completed", "output": [{"type": "message", "content": [{"type": "output_text", "text": plan_json}]}]})
         use_json = "tools" not in body
         if use_json:
             assert json_fallback
@@ -164,11 +167,15 @@ def test_react_looks_up_first_show_after_tomorrows_start_time(client_factory, mo
         observations.append('read prices')
         return httpx.Response(200,json=show(11,'20:15:00'))
 
+    from ai_service.schemas import AssistantPlan, PlannerContext
+
     steps = iter([
         llm.FunctionCall("get_showtimes", {}, [], "call_0"),
         llm.FunctionCall("get_seat_availability", {"showtime_id": 11}, [], "call_1"),
         llm.FunctionCall("get_ticket_prices", {"showtime_id": 11}, [], "call_2"),
     ])
+    monkeypatch.setattr(llm, "plan", lambda *args, **kwargs: AssistantPlan(
+        intent="react_lookup", context=PlannerContext(party_size=2, show_date=tomorrow, start_after=start_after)))
     monkeypatch.setattr(react_lookup, "function_step", lambda *args: next(steps))
     with client_factory(owner, llm_provider="openai", direct_reads_enabled=True) as client:
         response = client.post("/ai/chat", headers=HEADERS, json={
@@ -181,3 +188,49 @@ def test_react_looks_up_first_show_after_tomorrows_start_time(client_factory, mo
     assert "90,000 VND" in data["answer"]
     assert [source["id"] for source in data["sources"]] == ["showtime:11", "showtime:12", "price:1"]
     assert observations == ["read showtimes", "checked seats", "read prices"]
+
+
+def test_planner_can_trigger_react_lookup_without_preset_phrase(client_factory, monkeypatch):
+    from ai_service.schemas import AssistantPlan, PlannerContext
+
+    day = (date.today() + timedelta(days=3)).isoformat()
+    message = f"Kiểm tra giúp mình suất sớm nhất phim X ở rạp Y ngày {day} có đủ 2 chỗ không và báo giá, hết thì xem suất kế nhé."
+    assert not applies(folded(message))
+
+    def owner(request):
+        path = request.url.path
+        if path.endswith("/matches"):
+            return httpx.Response(200, json={"film_id": [{"id": 1, "name": "Phim X"}], "theater_id": [{"id": 2, "name": "Rạp Y"}]})
+        if path.endswith("/context"):
+            return httpx.Response(200, json={"film_name": "Phim X", "theater_name": "Rạp Y"})
+        if path.endswith("/available-count"):
+            return httpx.Response(200, json={"showtime_id": 11, "available_seats": 3})
+        call = json.loads(request.content)["call"]
+        if call["name"] == "get_showtimes":
+            return httpx.Response(200, json=[
+                {"id": "showtime:11", "title": "Suất 20:00", "text": "01/12/2030, 20:00, định dạng 2D, mã suất 11.",
+                 "url": "/seat-selection/11", "kind": "live"},
+                {"id": "showtime:12", "title": "Suất 21:30", "text": "01/12/2030, 21:30, định dạng 2D, mã suất 12.",
+                 "url": "/seat-selection/12", "kind": "live"},
+            ])
+        assert call["name"] == "get_ticket_prices"
+        return httpx.Response(200, json=[
+            {"id": "price:1", "title": "Ghế thường", "text": "Suất 11, ghế thường: 90,000 VND.", "url": "/seat-selection/11", "kind": "live"}
+        ])
+
+    monkeypatch.setattr(llm, "plan", lambda *args, **kwargs: AssistantPlan(
+        intent="react_lookup", context=PlannerContext(party_size=2)))
+    steps = iter([
+        llm.FunctionCall("get_showtimes", {}, [], "call_0"),
+        llm.FunctionCall("get_seat_availability", {"showtime_id": 11}, [], "call_1"),
+        llm.FunctionCall("get_ticket_prices", {"showtime_id": 11}, [], "call_2"),
+    ])
+    monkeypatch.setattr(react_lookup, "function_step", lambda *args: next(steps))
+    with client_factory(owner, llm_provider="openai", openai_api_key="fixture-token", react_lookup_enabled=True) as client:
+        response = client.post("/ai/chat", headers=HEADERS, json={"message": message})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["mode"] == "react_lookup" and data["status"] == "ok"
+    assert data["tool"] == "react_lookup"
+    assert "Suất đầu (20:00) còn 3 ghế trống" in data["answer"]
+    assert "Ghế thường: 90,000 VND." in data["answer"]

@@ -321,7 +321,8 @@ def test_ordinal_followups_use_the_latest_showtime_lookup(client_factory, monkey
         llm.FunctionCall("get_ticket_prices", {"showtime_id": 31}, [], "call_2"),
     ])
     monkeypatch.setattr(react_lookup, "function_step", lambda *args: next(actions))
-    monkeypatch.setattr(llm, "plan", lambda *args: AssistantPlan(intent="get_ticket_prices"))
+    planned = iter(["recommend", "react_lookup", "get_ticket_prices"])
+    monkeypatch.setattr(llm, "plan", lambda *args, **kwargs: AssistantPlan(intent=next(planned)))
     with client_factory(owner, llm_provider="openai" if conditional else "disabled", direct_reads_enabled=False) as client:
         def ask(message, **fields):
             return client.post("/ai/chat", headers=HEADERS, json={"message": message, **fields})

@@ -7,12 +7,8 @@ services:
       dockerfile: gateway/Dockerfile
     depends_on: {}
     environment:
-      GATEWAY_ENABLED_DOMAINS: '["ai", "review", "identity", "catalog", "cinema",
-        "booking", "payment"]'
-      GATEWAY_UPSTREAMS: '{"ai": "http://ai-service:8082", "review": "http://review-service:8083",
-        "identity": "http://identity-service:8084", "catalog": "http://catalog-service:8085",
-        "cinema": "http://cinema-service:8086", "booking": "http://booking-service:8087",
-        "payment": "http://payment-service:8088"}'
+      GATEWAY_ENABLED_DOMAINS: '["ai", "review", "identity", "catalog", "cinema", "booking", "payment"]'
+      GATEWAY_UPSTREAMS: '{"ai": "http://ai-service:8082", "review": "http://review-service:8083", "identity": "http://identity-service:8084", "catalog": "http://catalog-service:8085", "cinema": "http://cinema-service:8086", "booking": "http://booking-service:8087", "payment": "http://payment-service:8088"}'
       GATEWAY_REQUIRED_DOMAINS: '["identity","booking","payment"]'
       GATEWAY_LEGACY_ENABLED: 'false'
       GATEWAY_SERVICE_KEY: ${GATEWAY_SERVICE_KEY}
@@ -22,21 +18,20 @@ services:
       retries: 3
       start_period: 10s
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
       web-edge: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8080'
-      target: 8080
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8080'
+        target: 8080
     image: cinema-gateway:local
     restart: 'no'
   rabbitmq:
@@ -45,32 +40,32 @@ services:
       retries: 30
       start_period: 20s
       test:
-      - CMD
-      - rabbitmq-diagnostics
-      - -q
-      - ping
+        - CMD
+        - rabbitmq-diagnostics
+        - -q
+        - ping
       timeout: 5s
     hostname: cinema-rabbitmq
     image: rabbitmq:4.1-management
     networks:
       backend: null
     volumes:
-    - bind:
-        create_host_path: true
-      read_only: true
-      source: ./infra/broker/rabbitmq.conf
-      target: /etc/rabbitmq/rabbitmq.conf
-      type: bind
-    - bind:
-        create_host_path: true
-      read_only: true
-      source: ./infra/broker/.runtime/definitions.json
-      target: /etc/rabbitmq/definitions.json
-      type: bind
-    - source: rabbitdata
-      target: /var/lib/rabbitmq
-      type: volume
-      volume: {}
+      - bind:
+          create_host_path: true
+        read_only: true
+        source: ./infra/broker/rabbitmq.conf
+        target: /etc/rabbitmq/rabbitmq.conf
+        type: bind
+      - bind:
+          create_host_path: true
+        read_only: true
+        source: ./infra/broker/.runtime/definitions.json
+        target: /etc/rabbitmq/definitions.json
+        type: bind
+      - source: rabbitdata
+        target: /var/lib/rabbitmq
+        type: volume
+        volume: {}
     environment: {}
     restart: 'no'
   mailpit:
@@ -78,11 +73,11 @@ services:
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8025'
-      target: 8025
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8025'
+        target: 8025
     environment: {}
     restart: 'no'
   ai-redis:
@@ -90,9 +85,9 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD
-      - redis-cli
-      - ping
+        - CMD
+        - redis-cli
+        - ping
       timeout: 3s
     image: redis:7-alpine
     networks:
@@ -108,26 +103,26 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U ai_owner -d cinema_ai
+        - CMD-SHELL
+        - pg_isready -U ai_owner -d cinema_ai
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: aidata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: aidata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   ai-migrate:
     build:
       context: .
       dockerfile: services/ai-service/Dockerfile
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       ai-db:
         condition: service_healthy
@@ -178,20 +173,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8082'
-      target: 8082
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8082'
+        target: 8082
     image: cinema-ai:local
     restart: 'no'
   booking-db:
@@ -203,26 +197,26 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U booking_owner -d cinema_booking
+        - CMD-SHELL
+        - pg_isready -U booking_owner -d cinema_booking
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: bookingdata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: bookingdata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   booking-redis:
     healthcheck:
       interval: 3s
       retries: 20
       test:
-      - CMD
-      - redis-cli
-      - ping
+        - CMD
+        - redis-cli
+        - ping
       timeout: 3s
     image: redis:7-alpine
     networks:
@@ -234,9 +228,9 @@ services:
       context: .
       dockerfile: services/booking-service/Dockerfile
     command:
-    - python
-    - -m
-    - booking_service.initialize
+      - python
+      - -m
+      - booking_service.initialize
     depends_on:
       booking-db:
         condition: service_healthy
@@ -256,9 +250,9 @@ services:
       context: .
       dockerfile: services/booking-service/Dockerfile
     command:
-    - python
-    - -m
-    - booking_service.payment_consumer
+      - python
+      - -m
+      - booking_service.payment_consumer
     depends_on:
       booking-redis:
         condition: service_healthy
@@ -283,9 +277,9 @@ services:
       context: .
       dockerfile: services/booking-service/Dockerfile
     command:
-    - python
-    - -m
-    - booking_service.relay
+      - python
+      - -m
+      - booking_service.relay
     depends_on:
       booking-service:
         condition: service_healthy
@@ -326,20 +320,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8087/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8087/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8087'
-      target: 8087
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8087'
+        target: 8087
     image: cinema-booking:local
     restart: 'no'
   booking-worker:
@@ -347,9 +340,9 @@ services:
       context: .
       dockerfile: services/booking-service/Dockerfile
     command:
-    - python
-    - -m
-    - booking_service.worker
+      - python
+      - -m
+      - booking_service.worker
     depends_on:
       booking-service:
         condition: service_healthy
@@ -370,26 +363,26 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U catalog_owner -d cinema_catalog
+        - CMD-SHELL
+        - pg_isready -U catalog_owner -d cinema_catalog
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: catalogdata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: catalogdata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   catalog-migrate:
     build:
       context: .
       dockerfile: services/catalog-service/Dockerfile
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       catalog-db:
         condition: service_healthy
@@ -424,20 +417,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8085'
-      target: 8085
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8085'
+        target: 8085
     image: cinema-catalog:local
     restart: 'no'
   cinema-db:
@@ -449,26 +441,26 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U cinema_owner -d cinema_cinema
+        - CMD-SHELL
+        - pg_isready -U cinema_owner -d cinema_cinema
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: cinemadata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: cinemadata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   cinema-migrate:
     build:
       context: .
       dockerfile: services/cinema-service/Dockerfile
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       cinema-db:
         condition: service_healthy
@@ -503,20 +495,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8086/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8086/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8086'
-      target: 8086
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8086'
+        target: 8086
     image: cinema-cinema:local
     restart: 'no'
   identity-db:
@@ -528,26 +519,26 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U identity_owner -d cinema_identity
+        - CMD-SHELL
+        - pg_isready -U identity_owner -d cinema_identity
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: identitydata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: identitydata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   identity-migrate:
     build:
       context: .
       dockerfile: services/identity-service/Dockerfile
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       identity-db:
         condition: service_healthy
@@ -568,9 +559,9 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD
-      - redis-cli
-      - ping
+        - CMD
+        - redis-cli
+        - ping
       timeout: 3s
     image: redis:7-alpine
     networks:
@@ -594,7 +585,7 @@ services:
       IDENTITY_DATABASE_URL: postgresql+psycopg2://identity_owner:${IDENTITY_DB_PASSWORD}@identity-db:5432/cinema_identity
       IDENTITY_REDIS_URL: ${IDENTITY_REDIS_URL:-redis://identity-redis:6379/0}
       IDENTITY_REFRESH_COOKIE_PATH: ${IDENTITY_REFRESH_COOKIE_PATH:-/api/auth}
-      IDENTITY_REFRESH_COOKIE_SECURE: ${IDENTITY_REFRESH_COOKIE_SECURE:-true}
+      IDENTITY_REFRESH_COOKIE_SECURE: ${IDENTITY_REFRESH_COOKIE_SECURE:-false}
       IDENTITY_REFRESH_DAYS: ${IDENTITY_REFRESH_DAYS:-7}
       IDENTITY_SERVICE_KEY: ${IDENTITY_SERVICE_KEY}
       IDENTITY_CALLER_KEY_HASHES: '{"ai":"${AI_SERVICE_KEY_SHA256}","booking":"${BOOKING_SERVICE_KEY_SHA256}","catalog":"${CATALOG_SERVICE_KEY_SHA256}","cinema":"${CINEMA_SERVICE_KEY_SHA256}","identity":"${IDENTITY_SERVICE_KEY_SHA256}","notification":"${NOTIFICATION_SERVICE_KEY_SHA256}","payment":"${PAYMENT_SERVICE_KEY_SHA256}","review":"${REVIEW_SERVICE_KEY_SHA256}","gateway":"${GATEWAY_SERVICE_KEY_SHA256}","operator":"${OPERATOR_SERVICE_KEY_SHA256}"}'
@@ -604,20 +595,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8084'
-      target: 8084
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8084'
+        target: 8084
     image: cinema-identity:local
     restart: 'no'
   notification-api:
@@ -637,20 +627,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health/ready',
-        timeout=3)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health/ready', timeout=3)
       timeout: 5s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8081'
-      target: 8081
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8081'
+        target: 8081
     image: cinema-notification:local
     restart: 'no'
   notification-consumer:
@@ -658,10 +647,10 @@ services:
       context: .
       dockerfile: services/notification-service/Dockerfile
     command:
-    - python
-    - -m
-    - notification_service.worker
-    - consume
+      - python
+      - -m
+      - notification_service.worker
+      - consume
     depends_on:
       notification-migrate:
         condition: service_completed_successfully
@@ -687,27 +676,27 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U notification_owner -d cinema_notification
+        - CMD-SHELL
+        - pg_isready -U notification_owner -d cinema_notification
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: notificationdata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: notificationdata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   notification-dispatcher:
     build:
       context: .
       dockerfile: services/notification-service/Dockerfile
     command:
-    - python
-    - -m
-    - notification_service.worker
-    - dispatch
+      - python
+      - -m
+      - notification_service.worker
+      - dispatch
     depends_on:
       mailpit:
         condition: service_started
@@ -734,9 +723,9 @@ services:
       context: .
       dockerfile: services/notification-service/Dockerfile
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       notification-db:
         condition: service_healthy
@@ -757,26 +746,26 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U payment_owner -d cinema_payment
+        - CMD-SHELL
+        - pg_isready -U payment_owner -d cinema_payment
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: paymentdata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: paymentdata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   payment-migrate:
     build:
       context: .
       dockerfile: services/payment-service/Dockerfile
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       payment-db:
         condition: service_healthy
@@ -795,9 +784,9 @@ services:
       context: .
       dockerfile: services/payment-service/Dockerfile
     command:
-    - python
-    - -m
-    - payment_service.relay
+      - python
+      - -m
+      - payment_service.relay
     depends_on:
       payment-service:
         condition: service_healthy
@@ -836,20 +825,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8088/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8088'
-      target: 8088
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8088'
+        target: 8088
     image: cinema-payment:local
     restart: 'no'
   payment-worker:
@@ -857,9 +845,9 @@ services:
       context: .
       dockerfile: services/payment-service/Dockerfile
     command:
-    - python
-    - -m
-    - payment_service.worker
+      - python
+      - -m
+      - payment_service.worker
     depends_on:
       payment-service:
         condition: service_healthy
@@ -887,17 +875,17 @@ services:
       interval: 3s
       retries: 20
       test:
-      - CMD-SHELL
-      - pg_isready -U review_owner -d cinema_review
+        - CMD-SHELL
+        - pg_isready -U review_owner -d cinema_review
       timeout: 3s
     image: postgres:15-alpine
     networks:
       backend: null
     volumes:
-    - source: reviewdata
-      target: /var/lib/postgresql/data
-      type: volume
-      volume: {}
+      - source: reviewdata
+        target: /var/lib/postgresql/data
+        type: volume
+        volume: {}
     restart: 'no'
   review-migrate:
     build:
@@ -905,9 +893,9 @@ services:
       dockerfile: services/review-service/Dockerfile
       target: api
     command:
-    - alembic
-    - upgrade
-    - head
+      - alembic
+      - upgrade
+      - head
     depends_on:
       review-db:
         condition: service_healthy
@@ -931,9 +919,9 @@ services:
       dockerfile: services/review-service/Dockerfile
       target: api
     command:
-    - python
-    - -m
-    - review_service.relay
+      - python
+      - -m
+      - review_service.relay
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -974,20 +962,19 @@ services:
       interval: 10s
       retries: 5
       test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8083/health/ready',
-        timeout=5)
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8083/health/ready', timeout=5)
       timeout: 8s
     networks:
       backend: null
     ports:
-    - host_ip: 127.0.0.1
-      mode: ingress
-      protocol: tcp
-      published: '8083'
-      target: 8083
+      - host_ip: 127.0.0.1
+        mode: ingress
+        protocol: tcp
+        published: '8083'
+        target: 8083
     image: cinema-review:local
     restart: 'no'
   review-worker:
@@ -1010,12 +997,12 @@ services:
     networks:
       backend: null
     volumes:
-    - bind:
-        create_host_path: true
-      read_only: true
-      source: ./model-store
-      target: /models
-      type: bind
+      - bind:
+          create_host_path: true
+        read_only: true
+        source: ./model-store
+        target: /models
+        type: bind
     image: cinema-review-worker:local
     restart: 'no'
   web:
@@ -1024,7 +1011,7 @@ services:
       dockerfile: apps/web/Dockerfile
     image: cinema-web:local
     ports:
-    - 127.0.0.1:5173:80
+      - 127.0.0.1:5173:80
     depends_on:
       gateway:
         condition: service_healthy

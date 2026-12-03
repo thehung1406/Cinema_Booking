@@ -245,13 +245,9 @@ def create_router(app, engine, settings, logger):
         include_in_schema=False,
     )
     def matches(body: FilmMatch, db=Depends(database)):
-        from ..matching import title_mentioned
+        from ..matching import match_films
         rows = db.execute(select(Film.id, Film.title).where(Film.deleted_at.is_(None)))
-        return [
-            dict(id=i, name=name)
-            for i, name in rows
-            if title_mentioned(body.message, name)
-        ]
+        return match_films(list(rows), body.message, body.name)
 
     @router.post(
         "/internal/v1/food-quotes",

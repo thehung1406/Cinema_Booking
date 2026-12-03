@@ -19,6 +19,7 @@ FILM_LIST_LIMIT = 12
 class Entity(BaseModel):
     id: int = Field(gt=0)
     name: str
+    fuzzy: bool = False
 
 
 class Matches(BaseModel):
@@ -79,7 +80,7 @@ class ReadSession:
         from zoneinfo import ZoneInfo
         cfg=self.settings
         def films(ids):return self.call(cfg.catalog_origin,'POST','/internal/v1/films/batch',json={'ids':ids,'include_retired':False})
-        if path=='matches':return dict(film_id=self.call(cfg.catalog_origin,'POST','/internal/v1/films/matches',json=payload),theater_id=self.call(cfg.cinema_origin,'POST','/internal/v1/theaters/matches',json=payload))
+        if path=='matches':return dict(film_id=self.call(cfg.catalog_origin,'POST','/internal/v1/films/matches',json={'message':payload['message'],'name':payload.get('film_name','')}),theater_id=self.call(cfg.cinema_origin,'POST','/internal/v1/theaters/matches',json={'message':payload['message'],'name':payload.get('theater_name','')}))
         if path=='context':
             film=films([payload['film_id']]) if payload.get('film_id') else None
             if film==[]:raise HTTPException(422,'Phim không tồn tại')
@@ -150,9 +151,14 @@ class ReadSession:
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(503, "Không thể tra cứu dữ liệu rạp lúc này") from exc
 
-    def matches(self, message):
+    def matches(self, message, *, film_name="", theater_name=""):
+        payload = {"message": message}
+        if film_name:
+            payload["film_name"] = film_name
+        if theater_name:
+            payload["theater_name"] = theater_name
         try:
-            return Matches.model_validate(self.post("matches", {"message": message}))
+            return Matches.model_validate(self.post("matches", payload))
         except ValidationError as exc:
             raise HTTPException(503, "Invalid business evidence") from exc
 
@@ -252,6 +258,8 @@ def film_list_evidence(films):
     evidence = []
     for film in films[:FILM_LIST_LIMIT]:
         film_id = int(film["id"])
-        evidence.append(dict(id=f"film:{film_id}", title=film["title"], text=film["title"],
+        genre = (film.get("genre") or "").strip()
+        text = f"{film['title']} — Thể loại: {genre}" if genre else film["title"]
+        evidence.append(dict(id=f"film:{film_id}", title=film["title"], text=text,
                              url=f"/movie/{film_id}", kind="film"))
     return evidence, len(films) > FILM_LIST_LIMIT

@@ -58,7 +58,7 @@ GENRE_PHRASES = {
     "phim vien tuong": "Viễn tưởng", "phim tam ly": "Tâm lý", "phim phieu luu": "Phiêu lưu",
     "phim gia dinh": "Gia đình", "phim giat gan": "Giật gân",
 }
-GENRE_DISCOVERY = re.compile(rf"\b(?:{'|'.join(GENRE_PHRASES)}) (?:gi|nao)\b")
+GENRE_DISCOVERY = re.compile(rf"\b(?:{'|'.join(GENRE_PHRASES)}) (?:gi|nao|khong|hay khong)\b|\bco (?:{'|'.join(GENRE_PHRASES)})\b")
 FILM_LIST_PATTERN = (
     r"\b(?:danh sach|liet ke)(?: nhung| cac)? phim\b|\bphim (?:gi|nao)\b"
     r"|^\s*(?:(?:nhung|cac) )?phim (?:hien )?(?:dang chieu|sap chieu|sap ra mat)\b"
@@ -111,7 +111,7 @@ def detect_intent(message):
         return "get_showtimes"
     if is_filtered_film_discovery(text):
         return "recommend"
-    if re.search(FILM_LIST_PATTERN, text) or re.fullmatch(r"(?:hien tai |hien )?phim dang chieu[?!.\s]*", text):
+    if re.search(FILM_LIST_PATTERN, text) or GENRE_DISCOVERY.search(text) or re.fullmatch(r"(?:hien tai |hien )?phim dang chieu[?!.\s]*", text):
         if re.search(UPCOMING_FILM_PATTERN, text):
             return "get_upcoming_films"
         return "get_showing_films"
@@ -139,7 +139,7 @@ def is_film_education(text):
     )
 
 
-def infer_context(reader, message, context, _matched=None, _ambiguous=None):
+def infer_context(reader, message, context, _matched=None, _ambiguous=None, _suggestions=None):
     text = folded(message)
     today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
     if "ngay kia" in text:
@@ -162,15 +162,28 @@ def infer_context(reader, message, context, _matched=None, _ambiguous=None):
                 _matched.add("show_date")
         except ValueError:
             raise HTTPException(422, "Ngày không hợp lệ")
-    matches = reader.matches(message)
+    try:
+        matches = reader.matches(message, film_name=context.film_name, theater_name=context.theater_name)
+    except TypeError:
+        matches = reader.matches(message)
     for field in ("film_id", "theater_id"):
         rows = getattr(matches, field)
-        if len(rows) == 1:
-            setattr(context, field, rows[0].id)
+        exact = [row for row in rows if not getattr(row, "fuzzy", False)]
+        fuzzy = [row for row in rows if getattr(row, "fuzzy", False)]
+        if len(exact) == 1:
+            setattr(context, field, exact[0].id)
             if _matched is not None:
                 _matched.add(field)
-        elif len(rows) > 1 and _ambiguous is not None:
-            _ambiguous.add(field)
+        elif len(exact) > 1:
+            if _ambiguous is not None:
+                _ambiguous.add(field)
+            if _suggestions is not None:
+                _suggestions[field] = ([row.name for row in exact], False)
+        elif fuzzy:
+            if _ambiguous is not None:
+                _ambiguous.add(field)
+            if _suggestions is not None:
+                _suggestions[field] = ([row.name for row in fuzzy], True)
     match = re.search(SHOWTIME_PATTERN, text)
     if match:
         context.showtime_id = int(match[1])
@@ -289,6 +302,32 @@ def lookup_ordinal_in_scope(reader, context, ordinal, evening):
     return choices, None
 
 
+def _clarify_missing(missing, suggestions):
+    for field in missing:
+        if field in suggestions:
+            names, is_fuzzy = suggestions[field]
+            label = LABELS[field]
+            if is_fuzzy and len(names) == 1:
+                return f"Ý bạn là {label} {names[0]} phải không?"
+            return f"Bạn muốn chọn {label} nào: {', '.join(names)}?"
+    return "Bạn vui lòng chọn hoặc cung cấp " + ", ".join(LABELS[f] for f in missing) + " để mình tra cứu chính xác."
+
+
+def _execute_react_lookup(reader, config, message, context, message_text, party, inference_deadline, suggestions=None):
+    from . import react_lookup
+
+    needed = [name for name in SHOWTIME_SCOPE if not getattr(context, name)]
+    if not 1 <= party <= 20:
+        return react_lookup.LookupResult("Bạn muốn kiểm tra từ 1 đến 20 ghế cho bao nhiêu người?", "needs_clarification", [], []), False
+    if needed:
+        return react_lookup.LookupResult(_clarify_missing(needed, suggestions or {}), "needs_clarification", [], needed), False
+    context.party_size = party
+    result = react_lookup.run_lookup(reader, config, message, context, "toi nay" in message_text, party, inference_deadline)
+    if result is None and monotonic() >= inference_deadline:
+        return react_lookup.LookupResult("Chưa tra được dữ liệu trong thời gian cho phép. Bạn có thể thử lại.", "tool_unavailable", [], []), True
+    return result, True
+
+
 def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=None):
     inference_deadline = monotonic() + CHAT_INFERENCE_BUDGET
     if hasattr(reader, "deadline"):
@@ -315,7 +354,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     values = previous.get("context", {}) | submitted
     from .grounding import covers_specifics, explicit_questions
     message_text = folded(request.message)
-    deterministic = detect_intent(request.message)
+    deterministic = detect_intent(request.message) if config.llm_provider == "disabled" else None
     personal_lookup = deterministic == "get_my_booking"
     explicit_recommendation = deterministic == "recommend" and (
         BOOKING_REQUEST.search(message_text) or is_filtered_film_discovery(message_text)
@@ -336,15 +375,17 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     context = ToolContext.model_validate(values)
     if not personal_lookup:
         context = infer_preferences(request.message, context)
-    explicit_knowledge = any(word in message_text for word in (
-        "cach ", "chinh sach", "huong dan", "hoan tien", "doi ve", "huy ve", "thanh toan",
-        "giu ghe bao lau", "la gi", *VENUE_HOURS_TERMS,
-    ))
-    explicit_knowledge = explicit_knowledge or is_film_education(message_text) or (
-        deterministic == "knowledge" and bool(BOOKING_REQUEST.search(message_text))
-    )
+    explicit_knowledge = (
+        any(word in message_text for word in (
+            "cach ", "chinh sach", "huong dan", "hoan tien", "doi ve", "huy ve", "thanh toan",
+            "giu ghe bao lau", "la gi", *VENUE_HOURS_TERMS,
+        ))
+        or is_film_education(message_text)
+        or (deterministic == "knowledge" and bool(BOOKING_REQUEST.search(message_text)))
+    ) if config.llm_provider == "disabled" else False
     refining_recommendation = (
-        not listing and previous.get("active_recommendation") and not explicit_knowledge
+        config.llm_provider == "disabled"
+        and not listing and previous.get("active_recommendation") and not explicit_knowledge
         and (deterministic == "knowledge"
              or deterministic == "get_showtimes" and not any(
                  word in message_text for word in ("lich chieu", "suat chieu", "may gio")))
@@ -354,41 +395,8 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     proposed_intent, planner_mode = None, "retrieval_only"
     planned_listing_date = None
     agent_result, agent_context_ready = None, False
-    if config.react_lookup_enabled and config.llm_provider != "disabled" and not (personal_lookup or explicit_knowledge):
-        from . import react_lookup
-
-        if react_lookup.applies(message_text):
-            try:
-                context = infer_context(reader, request.message, context)
-                needed = [name for name in SHOWTIME_SCOPE if not getattr(context, name)]
-                party = react_lookup.party_size(message_text, context.party_size)
-                if not 1 <= party <= 20:
-                    agent_result = react_lookup.LookupResult("Bạn muốn kiểm tra từ 1 đến 20 ghế cho bao nhiêu người?", "needs_clarification", [], [])
-                elif needed:
-                    labels = ", ".join(LABELS[name] for name in needed)
-                    agent_result = react_lookup.LookupResult(f"Hãy chọn {labels} rồi gửi lại yêu cầu kiểm tra các suất.", "needs_clarification", [], needed)
-                else:
-                    context.party_size = party
-                    agent_context_ready = True
-                    agent_result = react_lookup.run_lookup(reader, config, request.message, context,
-                                                          "toi nay" in message_text, party, inference_deadline)
-                    if agent_result is None and monotonic() >= inference_deadline:
-                        agent_result = react_lookup.LookupResult("Chưa tra được dữ liệu trong thời gian cho phép. Bạn có thể thử lại.", "tool_unavailable", [], [])
-            except HTTPException:
-                agent_result = react_lookup.LookupResult("Chưa xác minh được phim, rạp hoặc ngày chiếu. Bạn có thể thử lại.", "tool_unavailable", [], [])
-
-    if agent_result is not None:
-        proposed_intent, planner_mode = "react_lookup", "react_lookup"
-    elif agent_context_ready:
-        proposed_intent, planner_mode = "get_showtimes", "react_fallback"
-    elif deterministic == "out_of_scope" or listing or personal_lookup or explicit_recommendation:
-        proposed_intent = deterministic
-    elif config.llm_provider == "openai" and deterministic == "knowledge" and explicit_knowledge:
-        proposed_intent = "knowledge"
-    elif refining_recommendation:
-        proposed_intent = "recommend"
-    elif deterministic in SHOWTIME_DETAIL_TOOLS and (context.showtime_id or explicit_showtime or ordinal is not None):
-        proposed_intent = deterministic
+    if config.llm_provider == "disabled":
+        pass
     elif config.llm_provider != "disabled":
         try:
             from .llm import plan
@@ -422,15 +430,8 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
             proposed_intent, planner_mode = proposed.intent, "model_planned"
         except Exception:
             planner_mode = "model_unavailable"
+            deterministic = detect_intent(request.message)
     preliminary = proposed_intent or deterministic
-    if not (agent_result is not None or agent_context_ready):
-        if config.llm_provider == "openai" and planner_mode == "model_planned":
-            if deterministic in {"out_of_scope", "get_my_booking"}:
-                preliminary = proposed_intent = deterministic
-        elif (deterministic in {"out_of_scope", "get_seat_availability", "get_ticket_prices", "get_positive_films"} or (
-                deterministic == "recommend" and preliminary == "search_films") or (
-                deterministic == "knowledge" and explicit_knowledge)):
-            preliminary = proposed_intent = deterministic
     is_listing = preliminary in {"get_showing_films", "get_upcoming_films"}
     is_personal = preliminary == "get_my_booking"
     if is_listing and not listing:
@@ -442,10 +443,11 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         preliminary not in {"knowledge", "out_of_scope", "get_my_booking"}
         or (bool(pending_tool) and preliminary == "knowledge" and not explicit_knowledge)
     )
-    matched_fields, ambiguous_fields = set(), set()
+    matched_fields, ambiguous_fields, entity_suggestions = set(), set(), {}
     # FAQ needs only the AI-owned approved KB; do not call Catalog/Cinema unnecessarily.
     if read_context:
-        context = infer_context(reader, request.message, context, _matched=matched_fields, _ambiguous=ambiguous_fields)
+        context = infer_context(reader, request.message, context, _matched=matched_fields,
+                                _ambiguous=ambiguous_fields, _suggestions=entity_suggestions)
     if not is_personal:
         context = infer_preferences(request.message, context)
     if (is_listing or is_personal or preliminary == "out_of_scope" or agent_result is not None or agent_context_ready
@@ -509,23 +511,39 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     status, mode = "ok", planner_mode
     cards, has_more = [], False
     private_order = None
+    if intent == "react_lookup" and agent_result is None:
+        if config.react_lookup_enabled and config.llm_provider != "disabled":
+            agent_result, ready = _execute_react_lookup(
+                reader, config, request.message, context, message_text, context.party_size, inference_deadline,
+                entity_suggestions,
+            )
+            if agent_result is not None:
+                mode = "react_lookup"
+            elif ready:
+                intent, mode = "get_showtimes", "react_fallback"
+        else:
+            intent = "get_showtimes"
     if agent_result is not None:
         answer, status, sources, missing = agent_result
     elif ordinal_notice is not None:
         answer, status, missing = ordinal_notice
     elif intent == "get_my_booking":
-        if booking is None:
+        try:
+            answer, status, private_order = run_tool(
+                reader, ToolCall(name="get_my_booking", context=context), evening, booking=booking, message=message_text
+            )
+        except HTTPException:
             answer, status = "Chưa thể tra đơn lúc này. Bạn có thể thử lại sau.", "tool_unavailable"
-        else:
-            answer, status, private_order = booking.get_my_booking(message_text)
     elif intent == "out_of_scope":
         answer = "Mình có thể tìm suất để bạn đặt vé trong chat hoặc kiểm tra trạng thái đơn của bạn. Giữ ghế, tạo đơn và thanh toán cần bạn xác nhận trên giao diện."
         status = "out_of_scope"
     elif intent in {"get_showing_films", "get_upcoming_films"}:
         try:
+            genre_note = f" thể loại {context.genre}" if context.genre else ""
             if intent == "get_upcoming_films":
                 sources, truncated = reader.upcoming_films(context)
-                lead, empty = "Các phim sắp chiếu", "Mình chưa tìm thấy phim sắp chiếu trong danh mục."
+                lead = f"Các phim{genre_note} sắp chiếu"
+                empty = f"Mình chưa tìm thấy phim{genre_note} sắp chiếu trong danh mục."
             else:
                 if re.search(r"\brap\s+\w+", message_text):
                     theaters = reader.matches(request.message).theater_id
@@ -538,12 +556,13 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 where = f" tại {theater}" if theater else ""
                 if context.show_date:
                     when = f"ngày {context.show_date:%d/%m/%Y}"
-                    lead = f"Các phim có suất chiếu sắp tới trong {when}{where}"
-                    empty = f"Mình chưa tìm thấy suất chiếu sắp tới trong {when}{where}."
+                    lead = f"Các phim{genre_note} có suất chiếu sắp tới trong {when}{where}"
+                    empty = f"Mình chưa tìm thấy suất chiếu sắp tới cho phim{genre_note} trong {when}{where}."
                 else:
-                    lead, empty = "Các phim đang chiếu", "Mình chưa tìm thấy phim đang chiếu trong danh mục."
+                    lead = f"Các phim{genre_note} đang chiếu"
+                    empty = f"Mình chưa tìm thấy phim{genre_note} đang chiếu trong danh mục."
             if sources:
-                answer = lead + ":\n" + "\n".join(f"• {source['title']}" for source in sources)
+                answer = lead + ":\n" + "\n".join(f"• {source['text']}" for source in sources)
                 if truncated:
                     answer += f"\n\nĐang hiển thị {len(sources)} phim đầu tiên."
             else:
@@ -611,10 +630,11 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         except Exception:
             answer, status = "Không thể tra cứu suất phù hợp lúc này. Bạn có thể đặt vé trực tiếp hoặc thử lại sau.", "tool_unavailable"
     else:
-        call = ToolCall(name=intent, context=context)
-        missing = ["film_id"] if intent == "search_films" and not context.film_id else missing_fields(call)
+        query = context.film_name.strip() if intent == "search_films" and not context.film_id else ""
+        call = ToolCall(name=intent, context=context, query=query)
+        missing = ["film_id"] if intent == "search_films" and not context.film_id and not query else missing_fields(call)
         if missing:
-            answer = "Bạn vui lòng chọn hoặc cung cấp " + ", ".join(LABELS[f] for f in missing) + " để mình tra cứu chính xác."
+            answer = _clarify_missing(missing, entity_suggestions)
             status = "needs_clarification"
         else:
             try:
@@ -629,6 +649,8 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 answer = "\n\n".join(s["text"] for s in sources) if sources else empty_answers[intent]
                 status = "ok" if sources else "no_results"
                 if mode == "react_fallback" and sources:
+                    from . import react_lookup
+
                     answer = "\n\n".join(react_lookup.showtime_description(source) for source in sources)
                     answer += "\n\nMình mới tìm được lịch chiếu. Hãy chọn suất để kiểm tra ghế và giá."
                     status = "partial"

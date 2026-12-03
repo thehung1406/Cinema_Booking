@@ -64,7 +64,16 @@ class ConversationDetail(ConversationRead):
 
 class ToolCall(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: Literal["search_films", "get_showtimes", "get_ticket_prices", "get_seat_availability", "get_positive_films"]
+    name: Literal[
+        "search_films",
+        "get_showtimes",
+        "get_ticket_prices",
+        "get_seat_availability",
+        "get_positive_films",
+        "get_showing_films",
+        "get_upcoming_films",
+        "get_my_booking",
+    ]
     context: ToolContext = Field(default_factory=ToolContext)
     query: str = Field(default="", max_length=200)
 
@@ -94,6 +103,7 @@ class AssistantPlan(BaseModel):
         "get_seat_availability",
         "get_positive_films",
         "get_my_booking",
+        "react_lookup",
         "out_of_scope",
     ]
     context: PlannerContext = Field(default_factory=PlannerContext)

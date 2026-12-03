@@ -44,10 +44,11 @@ def test_pending_lookup_with_planner(pending, context, reply, expected, monkeypa
     settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
                         llm_provider='openai', openai_api_key='test-key')
     cache, reader = FakeCache(), Reader()
-    monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(intent=chat.detect_intent(pending)))
+    monkeypatch.setattr(llm, 'plan', lambda _settings, message, *_args: AssistantPlan(intent=chat.detect_intent(message)))
     with Session(engine) as db:
         first = chat.chat(db, 1, ChatRequest(message=pending, context=ToolContext(**context)), cache, reader, settings)
-        monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(intent='search_films'))
+        monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(
+            intent='knowledge' if reply == 'Cách đặt vé?' else 'search_films'))
         second = chat.chat(db, 1, ChatRequest(message=reply, conversation_id=first['conversation_id']), cache, reader, settings)
         assert second['tool'] == expected
     engine.dispose()
@@ -57,7 +58,7 @@ def test_pending_lookup_with_planner(pending, context, reply, expected, monkeypa
     ('Giá vé mã suất 1?', 'get_ticket_prices'),
     ('Mã suất 1 còn ghế nào?', 'get_seat_availability'),
 ])
-def test_explicit_lookup_does_not_call_planner(message, expected, monkeypatch):
+def test_explicit_lookup_calls_planner_when_llm_enabled(message, expected, monkeypatch):
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
     settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
@@ -65,12 +66,12 @@ def test_explicit_lookup_does_not_call_planner(message, expected, monkeypatch):
     calls = []
     def planner(*args):
         calls.append(args)
-        return AssistantPlan(intent='search_films')
+        return AssistantPlan(intent=expected)
     monkeypatch.setattr(llm, 'plan', planner)
     with Session(engine) as db:
         result = chat.chat(db, 1, ChatRequest(message=message), FakeCache(), Reader(), settings)
     assert result['tool'] == expected and result['status'] == 'ok'
-    assert calls == []
+    assert len(calls) == 1
     engine.dispose()
 
 
@@ -198,19 +199,20 @@ def test_openai_llm_first_can_route_natural_showing_films_query(monkeypatch):
     engine.dispose()
 
 
-def test_openai_fast_path_skips_planner_for_explicit_policy_and_out_of_scope(monkeypatch):
+def test_openai_calls_planner_for_policy_and_out_of_scope(monkeypatch):
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)
     settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
                         writes_enabled=True, llm_provider='openai', openai_api_key='test-key')
     calls = []
-    monkeypatch.setattr(llm, 'plan', lambda *args: calls.append(args) or AssistantPlan(intent='search_films'))
+    intents = iter(['knowledge', 'out_of_scope'])
+    monkeypatch.setattr(llm, 'plan', lambda *args: calls.append(args) or AssistantPlan(intent=next(intents)))
     with Session(engine) as db:
         policy = chat.chat(db, 1, ChatRequest(message='Chính sách hoàn tiền thế nào?'), FakeCache(), Reader(), settings)
         oos = chat.chat(db, 1, ChatRequest(message='Đặt hộ tôi 2 vé tối nay'), FakeCache(), Reader(), settings)
     assert policy['tool'] is None
     assert oos['status'] == 'out_of_scope'
-    assert calls == []
+    assert len(calls) == 2
     engine.dispose()
 
 
@@ -355,7 +357,7 @@ def test_film_discovery_keeps_group_budget_through_date_followup(monkeypatch, me
     settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
                         llm_provider='openai', openai_api_key='test-key')
     reader, cache = RecommendationReader(), FakeCache()
-    monkeypatch.setattr(llm, 'plan', lambda *args, **kwargs: AssistantPlan(intent='get_showing_films'))
+    monkeypatch.setattr(llm, 'plan', lambda *args, **kwargs: AssistantPlan(intent='recommend'))
     with Session(engine) as db:
         first = chat.chat(db, 1, ChatRequest(message=message),
                           cache, reader, settings)
@@ -394,8 +396,11 @@ def test_model_listing_only_uses_dates_from_the_current_turn(message, planned_da
     settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
                         llm_provider='openai', openai_api_key='test-key')
     reader, cache = ListingReader(), FakeCache()
-    monkeypatch.setattr(llm, 'plan', lambda *args, **kwargs: AssistantPlan(
-        intent='get_showing_films', context=PlannerContext(show_date=planned_date)))
+    plans = iter([
+        AssistantPlan(intent='get_ticket_prices'),
+        AssistantPlan(intent='get_showing_films', context=PlannerContext(show_date=planned_date)),
+    ])
+    monkeypatch.setattr(llm, 'plan', lambda *args, **kwargs: next(plans))
     with Session(engine) as db:
         first = chat.chat(db, 1, ChatRequest(message='Giá vé mã suất 1?',
                           context=ToolContext(film_id=1, show_date=Reader.day)), cache, reader, settings)
@@ -414,3 +419,118 @@ def test_total_ticket_count_is_not_a_budget():
     context = chat.infer_preferences('Phim nào hợp cho tổng 2 người?', ToolContext())
     assert context.party_size == 2
     assert context.budget_amount is None
+
+
+@pytest.mark.parametrize('message,expected', [
+    ('Có phim hành động nào hay không?', 'get_showing_films'),
+    ('Có phim hành động không?', 'get_showing_films'),
+    ('Có phim hành động nào sắp chiếu không?', 'get_upcoming_films'),
+])
+def test_genre_discovery_routes_to_film_listing(message, expected):
+    assert chat.detect_intent(message) == expected
+
+
+def test_showing_films_includes_genre_and_supports_genre_followup():
+    from ai_service.read_client import film_list_evidence
+
+    films = [
+        {'id': 7, 'title': 'Mật Vụ', 'genre': 'Hành động'},
+        {'id': 8, 'title': 'Nhà Bà Nữ', 'genre': 'Tình cảm'},
+    ]
+    all_evidence, _ = film_list_evidence(films)
+    assert all_evidence[0]['text'] == 'Mật Vụ — Thể loại: Hành động'
+
+    class GenreListingReader(Reader):
+        def showing_films(self, context):
+            filtered = [f for f in films if not context.genre or context.genre in f['genre']]
+            return film_list_evidence(filtered)
+
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0', llm_provider='disabled')
+    cache, reader = FakeCache(), GenreListingReader()
+    with Session(engine) as db:
+        first = chat.chat(db, 1, ChatRequest(message='Những phim đang chiếu'), cache, reader, settings)
+        assert 'Mật Vụ — Thể loại: Hành động' in first['answer']
+        assert 'Nhà Bà Nữ — Thể loại: Tình cảm' in first['answer']
+        followup = chat.chat(db, 1, ChatRequest(message='Có phim hành động nào hay không?',
+                             conversation_id=first['conversation_id']), cache, reader, settings)
+    assert followup['tool'] == 'get_showing_films'
+    assert followup['context']['genre'] == 'Hành động'
+    assert 'Mật Vụ — Thể loại: Hành động' in followup['answer']
+    assert 'Nhà Bà Nữ' not in followup['answer']
+    engine.dispose()
+
+
+def test_listing_and_booking_tools_are_registered_in_tool_call():
+    from ai_service.schemas import ToolCall
+    from ai_service.tools import missing_fields, run_tool
+
+    class ToolReader(Reader):
+        def showing_films(self, context):
+            return ([{'id': 'film:1', 'title': 'A', 'text': 'A — Thể loại: Hài', 'url': '/movie/1', 'kind': 'film'}], False)
+
+        def upcoming_films(self, context):
+            return ([{'id': 'film:2', 'title': 'B', 'text': 'B — Thể loại: Hành động', 'url': '/movie/2', 'kind': 'film'}], False)
+
+    class FakeBooking:
+        def get_my_booking(self, message):
+            return 'Vé đã được phát hành.', 'ok', {'booking_id': 99}
+
+    reader = ToolReader()
+    for name in ('get_showing_films', 'get_upcoming_films', 'get_my_booking'):
+        call = ToolCall(name=name)
+        assert missing_fields(call) == []
+    assert run_tool(reader, ToolCall(name='get_showing_films'))[0]['id'] == 'film:1'
+    assert run_tool(reader, ToolCall(name='get_upcoming_films'))[0]['id'] == 'film:2'
+    assert run_tool(reader, ToolCall(name='get_my_booking'), booking=FakeBooking(), message='đơn #99')[1] == 'ok'
+
+
+def test_partial_and_fuzzy_entity_matching_in_chat(monkeypatch):
+    from ai_service.read_client import Matches
+    from ai_service.schemas import PlannerContext
+
+    class FuzzyReader(Reader):
+        def matches(self, message, *, film_name='', theater_name=''):
+            films = []
+            if film_name == 'Dune':
+                films = [dict(id=1, name='Dune: Phần Hai', fuzzy=False)]
+            elif film_name == 'Dunn':
+                films = [dict(id=1, name='Dune: Phần Hai', fuzzy=True)]
+            theaters = []
+            if theater_name == 'CGV':
+                theaters = [dict(id=1, name='CGV Vincom', fuzzy=False), dict(id=2, name='CGV Aeon', fuzzy=False)]
+            return Matches(film_id=films, theater_id=theaters)
+
+        def run(self, call, evening=False):
+            if call.name == 'search_films':
+                assert call.context.film_id == 1 or call.query == 'Dune'
+                return [dict(id='film:1', title='Dune: Phần Hai', text='Dune: Phần Hai.', url='/movie/1', kind='film')]
+            return super().run(call, evening)
+
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0',
+                        llm_provider='openai', openai_api_key='test-key')
+    cache, reader = FakeCache(), FuzzyReader()
+    with Session(engine) as db:
+        monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(
+            intent='get_showtimes', context=PlannerContext(film_name='Dune', theater_name='CGV', show_date=Reader.day)))
+        ambiguous = chat.chat(db, 1, ChatRequest(message='Lịch chiếu Dune ở CGV'), cache, reader, settings)
+        assert ambiguous['status'] == 'needs_clarification'
+        assert ambiguous['context']['film_id'] == 1
+        assert 'CGV Vincom' in ambiguous['answer'] and 'CGV Aeon' in ambiguous['answer']
+
+        monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(
+            intent='get_showtimes', context=PlannerContext(film_name='Dunn', show_date=Reader.day)))
+        fuzzy = chat.chat(db, 1, ChatRequest(message='Lịch chiếu Dunn'), cache, reader, settings)
+        assert fuzzy['status'] == 'needs_clarification'
+        assert fuzzy['context']['film_id'] is None
+        assert 'Ý bạn là phim Dune: Phần Hai phải không?' == fuzzy['answer']
+
+        monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(
+            intent='search_films', context=PlannerContext(film_name='Dune')))
+        search = chat.chat(db, 1, ChatRequest(message='Thông tin phim Dune'), cache, reader, settings)
+        assert search['status'] == 'ok'
+        assert 'Dune: Phần Hai' in search['answer']
+    engine.dispose()

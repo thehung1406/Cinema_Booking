@@ -102,6 +102,7 @@ class FilmSearch(BaseModel):
 
 class FilmMatch(BaseModel):
     message: str = Field(max_length=2000)
+    name: str = Field(default="", max_length=200)
 
 
 class ShowtimeReference(BaseModel):
