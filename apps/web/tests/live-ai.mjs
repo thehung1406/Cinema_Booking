@@ -1,4 +1,4 @@
-// Explicit opt-in: uses the actual local backend, Qwen and authorized DEMO data.
+// Explicit opt-in: uses the actual local backend, configured OpenAI model and authorized DEMO data.
 // Only holds/releases one DEMO seat. Does not create an order or call Payment.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

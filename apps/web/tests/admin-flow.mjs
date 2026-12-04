@@ -36,6 +36,7 @@ let stateAvailable = true;
 let reportStale = true;
 let reportTitle = "Phim #1";
 let catalogAvailable = true;
+let partialSeatSave = false;
 
 
 await page.route("**/*", async (route) => {
@@ -96,7 +97,9 @@ await page.route("**/*", async (route) => {
   if (status) { const employee = employees.find((item) => item.id === Number(status[1])); Object.assign(employee, body); return respond(employee); }
   if (path === "/admin/rooms/1/seats") {
     if (method === "GET") return respond({ room: rooms[0], seats, seat_types: prices });
-    const seat = { ...body, id: seats.length + 1, room_id: 1 }; seats.push(seat); return respond(seat, 201);
+    const seat = { ...body, id: seats.length + 1, room_id: 1 }; seats.push(seat);
+    if (partialSeatSave) return respond({ detail: { code: 'SEAT_INVENTORY_NOT_READY', message: 'Đồng bộ ghế chưa xong', showtime_id: 99, affected_showtime_ids: [99, 100] } }, 503);
+    return respond(seat, 201);
   }
   const docMatch = path.match(/^\/admin\/documents\/(\d+)(\/approval)?$/);
   if (docMatch) {
@@ -265,6 +268,16 @@ try {
   await page.getByLabel("Loại ghế *", { exact: true }).selectOption("1");
   await page.getByRole("button", { name: "Lưu thay đổi" }).click();
   await page.getByRole("button", { name: "Sửa ghế A2", exact: true }).waitFor();
+  partialSeatSave = true;
+  await page.getByRole('button', { name: 'Thêm ghế', exact: false }).click();
+  await page.getByLabel('Vị trí ghế *').fill('A3');
+  await page.getByLabel('Loại ghế *', { exact: true }).selectOption('1');
+  await page.getByRole('button', { name: 'Lưu thay đổi' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden', timeout: 2000 });
+  await page.getByRole('button', { name: 'Sửa ghế A3', exact: true }).waitFor();
+  await page.getByRole('status').filter({ hasText: '#99, #100' }).waitFor();
+  partialSeatSave = false;
+
 
   await page.getByRole("link", { name: "Lịch chiếu", exact: true }).click();
   await page.getByRole("button", { name: "Thêm suất chiếu", exact: false }).click();

@@ -9,13 +9,14 @@ import { BookingSteps, Button, PageState } from "./ui/Primitives";
 
 const categories = [["COMBO", "Combo"], ["POPCORN", "Bỏng"], ["DRINK", "Nước"]];
 const errorText = (error, fallback) => typeof error.response?.data?.detail === "string"
-  ? error.response.data.detail : fallback;
+  ? error.response.data.detail : error.response?.data?.detail?.message || fallback;
 
 export default function FoodSelection() {
   const { showtimeId } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
   const seatIds = useRef(location.state?.selectedSeatIds);
+  const originalHoldToken = useRef(location.state?.holdToken || null);
   const submitting = useRef(false);
   const [seats, setSeats] = useState([]);
   const [items, setItems] = useState([]);
@@ -29,19 +30,27 @@ export default function FoodSelection() {
   const [busy, setBusy] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState(Date.now());
-  const [pendingCheckout, setPendingCheckout] = useState(null);
+  const [pendingCheckout, setPendingCheckout] = useState(() => {
+    const user = getCurrentUser();
+    const state = location.state;
+    if (!user?.id || !state?.holdToken || !state.holdExpiredAt || !seatIds.current?.length) return null;
+    const scope = attemptScope(user.id, showtimeId, seatIds.current, state.holdExpiredAt, state.holdToken);
+    const pending = readAttempt(sessionStorage, scope);
+    return pending ? { ...pending, scope } : null;
+  });
   const holdExpiry = seats.find(s => s.hold_expired_at)?.hold_expired_at || "";
-  const checkoutScope = (user) => attemptScope(user.id, showtimeId, seatIds.current || [], holdExpiry);
+  const holdToken = seats.find(s => s.hold_token)?.hold_token || "";
+  const checkoutScope = (user) => attemptScope(user.id, showtimeId, seatIds.current || [], holdExpiry, holdToken);
   useEffect(() => {
     const user = getCurrentUser();
     if (!user?.id || !seats.length || !holdExpiry) return;
-    const scope = attemptScope(user.id, showtimeId, seatIds.current || [], holdExpiry);
+    const scope = attemptScope(user.id, showtimeId, seatIds.current || [], holdExpiry, holdToken);
     const pending = readAttempt(sessionStorage, scope);
     if (pending) {
       setPendingCheckout({ ...pending, scope });
       setQuantities(Object.fromEntries((pending.payload.foodItems || []).map((item) => [item.food_item_id, item.quantity])));
     }
-  }, [seats, showtimeId, holdExpiry]);
+  }, [seats, showtimeId, holdExpiry, holdToken]);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -59,7 +68,15 @@ export default function FoodSelection() {
         const r = await api.get(`/seats/showtime/${showtimeId}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (!seatIds.current) seatIds.current = r.data.filter(s => s.is_held_by_me).map(s => s.seat_id);
-        setSeats(r.data.filter(s => seatIds.current.includes(s.seat_id)));
+        const selected = r.data.filter(s => seatIds.current.includes(s.seat_id));
+        if (!originalHoldToken.current && selected.length && selected.every(s => s.is_held_by_me
+            && s.hold_token && s.hold_token === selected[0].hold_token)) originalHoldToken.current = selected[0].hold_token;
+        if (selected.some(s => s.hold_token && originalHoldToken.current && s.hold_token !== originalHoldToken.current)) {
+          setSeats([]);
+          setSeatError('Lượt giữ ghế đã thay đổi. Vui lòng chọn lại ghế.');
+          return;
+        }
+        setSeats(selected);
         setSeatError("");
       } catch (e) {
         if (e.code !== "ERR_CANCELED") setSeatError("Chưa xác minh được ghế đang giữ. Vui lòng thử lại.");
@@ -91,6 +108,7 @@ export default function FoodSelection() {
 
   const validSeats = seats.length > 0 && seats.length === seatIds.current?.length
     && seats.every(s => s.status === "HOLD" && s.is_held_by_me
+      && s.hold_token && s.hold_token === seats[0].hold_token
       && new Date(s.hold_expired_at).getTime() > now && Number.isFinite(Number(s.price)));
   const deadline = Math.min(...seats.map(s => new Date(s.hold_expired_at).getTime()));
   const seconds = Math.max(0, Math.floor((deadline - now) / 1000));
@@ -116,6 +134,7 @@ export default function FoodSelection() {
       submitted = pendingCheckout || {
         ...saveAttempt(sessionStorage, scope, {
           userId: user.id, showtimeId: Number(showtimeId), paymentMethod: "Online",
+          holdToken: seats[0].hold_token,
           totalAmount: ticketTotal + (skipFood ? 0 : foodTotal),
           seats: seats.map(s => ({ seat_id: s.seat_id, price: Number(s.price) })),
           foodItems: skipFood ? [] : selected.map(item => ({ food_item_id: item.id, quantity: quantities[item.id] })),

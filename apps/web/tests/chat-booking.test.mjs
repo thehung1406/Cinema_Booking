@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attemptScope } from '../src/services/checkoutAttempt.js';
-import { bookingCommand, checkoutPayload, seatIdsForCommand } from '../src/services/chatBooking.js';
+import { bookingCommand, checkoutPayload, seatIdsForCommand, showtimeAtClock } from '../src/services/chatBooking.js';
 
 test('recognizes ordinal and seat commands without intercepting general questions', () => {
   assert.deepEqual(bookingCommand('Suất thứ hai, ghế a5 A6'), { ordinal: 2, seatNames: ['A5', 'A6'] });
@@ -9,6 +9,45 @@ test('recognizes ordinal and seat commands without intercepting general question
   assert.deepEqual(bookingCommand('Ghế A5, A6'), { ordinal: null, seatNames: ['A5', 'A6'] });
   assert.equal(bookingCommand('Ghế A5 có giá bao nhiêu?'), null);
   assert.equal(bookingCommand('Xác nhận đặt vé'), null);
+});
+
+test('recognizes an explicit clock selection without capturing schedule or price questions', () => {
+  for (const message of ['tôi muốn xem suất 10 giờ', 'Mình chọn suất 10:00', 'suất 10h nhé']) {
+    assert.deepEqual(bookingCommand(message), { ordinal: null, clock: '10:00', seatNames: [] });
+  }
+  assert.deepEqual(bookingCommand('Chọn suất 14h30'), { ordinal: null, clock: '14:30', seatNames: [] });
+  for (const message of ['Giá vé suất 10 giờ', 'Suất 10 giờ còn ghế không?', 'Lịch chiếu sau 10 giờ',
+    'Tôi muốn xem sau 10 giờ', 'Chọn suất 25 giờ', 'Chọn suất 10:70', 'Chọn suất 10 giờ ngày mai']) {
+    assert.equal(bookingCommand(message), null, message);
+  }
+});
+
+const schedule = {
+  role: 'assistant', tool: 'get_showtimes', context: { party_size: 2 }, sources: [
+    { id: 'showtime:80', title: 'Suất 10:00', url: '/seat-selection/80' },
+    { id: 'showtime:83', title: 'Suất 14:00', url: '/seat-selection/83' },
+  ],
+};
+
+test('selects the clock from owner showtime sources rather than generated prose', () => {
+  const messages = [schedule, { role: 'user', answer: 'tôi muốn xem suất 10 giờ' }];
+  assert.deepEqual(showtimeAtClock(messages, '10:00'), { showtime_id: 80, party_size: 2 });
+  assert.deepEqual(showtimeAtClock(messages, '14:00'), { showtime_id: 83, party_size: 2 });
+  assert.equal(showtimeAtClock(messages, '20:00'), undefined);
+});
+
+test('clock selection uses the latest list and normalizes recommendation card times', () => {
+  const card = { showtime_id: 90, start_time: '10:00:00', party_size: 3, url: '/seat-selection/90' };
+  assert.deepEqual(showtimeAtClock([schedule, { cards: [card] }], '10:00'), card);
+  assert.equal(showtimeAtClock([schedule, { showtime_options: true, cards: [] }], '10:00'), undefined);
+});
+
+test('ambiguous clocks and invalid source links cannot choose a showtime', () => {
+  const ambiguous = { ...schedule, sources: [...schedule.sources,
+    { id: 'showtime:85', title: 'Suất 10:00', url: '/seat-selection/85' }] };
+  assert.equal(showtimeAtClock([ambiguous], '10:00'), undefined);
+  const invalid = { ...schedule, sources: [{ id: 'showtime:80', title: 'Suất 10:00', url: '/seat-selection/999' }] };
+  assert.equal(showtimeAtClock([invalid], '10:00'), undefined);
 });
 
 test('resolves seat names only to available seats of the selected showtime', () => {
@@ -23,10 +62,11 @@ test('resolves seat names only to available seats of the selected showtime', () 
 });
 
 test('checkout uses cents and an empty item list when food is skipped', () => {
-  const seats = [{ seat_id: 1, price: '10.20' }, { seat_id: 2, price: 20.35 }];
+  const hold_token = '00000000-0000-0000-0000-000000000001';
+  const seats = [{ seat_id: 1, price: '10.20', hold_token }, { seat_id: 2, price: 20.35, hold_token }];
   const body = checkoutPayload(11, seats, [{ id: 3, price: '5.15' }], { 3: 2 });
   assert.deepEqual(body, {
-    showtime_id: 11, total_amount: '40.85',
+    showtime_id: 11, hold_token, total_amount: '40.85',
     seats: [{ seat_id: 1, price: '10.20' }, { seat_id: 2, price: '20.35' }],
     food_items: [{ food_item_id: 3, quantity: 2 }],
   });

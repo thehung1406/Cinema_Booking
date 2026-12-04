@@ -57,7 +57,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       body = seatIds.map(id => ({
         seat_id: id, seat_name: `A${id + 1}`, price: 90000,
         status: held.includes(id) ? 'HOLD' : 'AVAILABLE', is_held_by_me: held.includes(id),
-        hold_expired_at: held.includes(id) ? expiry : null,
+        hold_expired_at: held.includes(id) ? expiry : null, hold_token: '00000000-0000-0000-0000-000000000001',
       }));
     }
     if (path === '/food-items') {
@@ -85,7 +85,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
           status = 503;
           body = { detail: 'Chưa nhận được kết quả giữ ghế' };
         } else {
-          body = held.map(id => ({ seat_id: id, seat_name: `A${id + 1}`, status: 'HOLD', hold_expired_at: expiry }));
+          body = held.map(id => ({ seat_id: id, seat_name: `A${id + 1}`, status: 'HOLD', hold_expired_at: expiry , hold_token: '00000000-0000-0000-0000-000000000001'}));
         }
       }
     }
@@ -158,6 +158,10 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     else {
       await chat.getByRole('button', { name: 'Đặt trong chat', exact: true }).nth(1).click();
       await chat.getByRole('button', { name: /^Ghế A5,/ }).click();
+      await page.waitForFunction(() => {
+        const seat = document.querySelector('.assistant-booking button[aria-pressed="true"]');
+        return seat && getComputedStyle(seat).backgroundColor === 'rgb(217, 45, 58)';
+      });
       assert.equal(await chat.getByRole('button', { name: /^Ghế A5,/ }).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(217, 45, 58)', 'Selected chat seat keeps its fill while hovered');
       await chat.getByRole('button', { name: /^Ghế A6,/ }).click();
       assert.equal(holds.length, 0);
@@ -182,7 +186,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     const chooseFood = booking.getByRole('button', { name: 'Chọn đồ ăn', exact: true });
     if (holdFailure === 'conflict') {
       await booking.getByRole('alert').filter({ hasText: 'Ghế đang được giữ hoặc đã bán' }).waitFor();
-      await booking.getByRole('group', { name: 'Ghế của suất chiếu' }).waitFor();
+      await booking.getByRole('region', { name: 'Sơ đồ ghế có thể cuộn ngang' }).waitFor();
       assert.equal(holds.length, 1);
       assert.equal(inventoryReads, 2);
       assert.equal(await pay.count(), 0);
@@ -209,9 +213,9 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
 
     if (releaseAction) {
       await booking.getByRole('button', { name: releaseAction, exact: true }).click();
-      if (releaseAction === 'Đổi ghế') await booking.getByRole('group', { name: 'Ghế của suất chiếu' }).waitFor();
+      if (releaseAction === 'Đổi ghế') await booking.getByRole('region', { name: 'Sơ đồ ghế có thể cuộn ngang' }).waitFor();
       else await booking.waitFor({ state: 'detached' });
-      assert.deepEqual(releases, [{ showtime_id: 11, seat_ids: [4, 5], hold_expired_at: expiry }]);
+      assert.deepEqual(releases, [{ showtime_id: 11, seat_ids: [4, 5], hold_expired_at: expiry , hold_token: '00000000-0000-0000-0000-000000000001'}]);
       assert.equal(holds.length, 1);
       return;
     }
@@ -222,7 +226,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
       assert.equal(await chooseFood.count(), 0);
       held = [];
       await booking.getByRole('button', { name: 'Cập nhật ghế' }).click();
-      await booking.getByRole('group', { name: 'Ghế của suất chiếu' }).waitFor();
+      await booking.getByRole('region', { name: 'Sơ đồ ghế có thể cuộn ngang' }).waitFor();
       assert.equal(holds.length, 1);
       return;
     }

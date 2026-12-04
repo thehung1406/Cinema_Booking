@@ -37,7 +37,7 @@ await context.route("**/*", async route => {
   } else if (path === "/seats/showtime/11") body = [{
     seat_id: 3, seat_name: "A3", seat_type: "VIP", price: 120000,
     status: "HOLD", is_held_by_me: true,
-    hold_expired_at: expired ? new Date(Date.now() - 10000).toISOString() : holdDeadline,
+    hold_expired_at: expired ? new Date(Date.now() - 10000).toISOString() : holdDeadline, hold_token: '00000000-0000-0000-0000-000000000001',
   }];
   else if (path === "/bookings" && req.method() === "POST") {
     const payload = req.postDataJSON(); calls.push(payload); attemptHeaders.push(req.headers()["idempotency-key"]);

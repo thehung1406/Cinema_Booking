@@ -1,4 +1,9 @@
 const zone = "Asia/Ho_Chi_Minh";
+export function formatSeatType(type) {
+  return ({ vip: 'VIP', premium: 'VIP', couple: 'Đôi', standard: 'Thường', normal: 'Thường' })[type?.toLowerCase()]
+    || type || 'Chưa cập nhật';
+}
+
 export function formatCurrency(value, maximumFractionDigits = 0) {
   if (
     value === null ||

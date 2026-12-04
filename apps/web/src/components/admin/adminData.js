@@ -4,7 +4,7 @@ import api from "../../config/api";
 export function errorText(error) {
   const detail = error.response?.data?.detail;
   if (Array.isArray(detail)) return detail.map((item) => `${item.loc?.at(-1) || "Dữ liệu"}: ${item.msg}`).join("; ");
-  return typeof detail === "string" ? detail : "Không thể kết nối máy chủ. Vui lòng thử lại.";
+  return typeof detail === "string" ? detail : detail?.message || "Không thể kết nối máy chủ. Vui lòng thử lại.";
 }
 
 export function useAdminData(path, params = {}) {

@@ -1,4 +1,6 @@
-# Chatbot đang chạy trên máy
+# Lịch sử demo chatbot trên máy
+
+**Runtime hiện tại (04/12/2026):** chatbot dùng OpenAI Responses API với `gpt-4.1-mini`. Nội dung demo ngày 03/11 bên dưới là lịch sử, không phải cấu hình model hiện hành. Thiết lập theo [AI_PORTABLE_SETUP.md](AI_PORTABLE_SETUP.md).
 
 Bạn cùng nhóm chạy môi trường mới theo [AI_PORTABLE_SETUP.md](AI_PORTABLE_SETUP.md). Các mốc dữ liệu và kết quả kiểm chứng bên dưới ghi lại môi trường demo đã vận hành trước đây.
 
