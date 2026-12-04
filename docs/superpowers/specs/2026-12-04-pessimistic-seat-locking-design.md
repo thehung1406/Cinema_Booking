@@ -1,6 +1,6 @@
 # Chuyển giữ ghế sang pessimistic locking
 
-Ngày: 04/12/2026. Trạng thái: đã duyệt và thực hiện code; chưa cutover database đang phục vụ. Kết quả thực thi: `docs/reports/2026-12-04-pessimistic-seat-locking.md`.
+Ngày: 04/12/2026. Trạng thái: đã duyệt, thực hiện code và cutover Docker local theo yêu cầu người dùng để test. Kết quả thực thi: `docs/reports/2026-12-04-pessimistic-seat-locking.md`.
 
 ## Yêu cầu đã chọn
 

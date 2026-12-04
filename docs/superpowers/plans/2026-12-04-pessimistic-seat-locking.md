@@ -1,6 +1,6 @@
 # Pessimistic Seat Locking Implementation Plan
 
-**Trạng thái thực thi:** Người dùng đã duyệt và yêu cầu triển khai ngày 04/12/2026. Code của Tasks 1–7 đã được thực hiện trên nhánh `codex/pessimistic-seat-locking`; xem kết quả kiểm tra và giới hạn tại `docs/reports/2026-12-04-pessimistic-seat-locking.md`. Checklist bên dưới lưu trình tự kế hoạch ban đầu; không phải biên bản triển khai database đang phục vụ. Cutover và rehearsal trên bản restore vẫn là điều kiện triển khai riêng.
+**Trạng thái thực thi:** Người dùng đã duyệt và yêu cầu triển khai ngày 04/12/2026. Code của Tasks 1–7 đã được thực hiện trên nhánh `codex/pessimistic-seat-locking`, merge vào main và chạy trên Docker local sau yêu cầu build/chạy để test. Đã backup, rehearsal restore, migrate và backfill local; xem biên bản tại `docs/reports/2026-12-04-pessimistic-seat-locking.md`. Checklist bên dưới lưu trình tự kế hoạch ban đầu.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

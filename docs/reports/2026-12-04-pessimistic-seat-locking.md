@@ -1,6 +1,6 @@
 # Kết quả chuyển giữ ghế sang pessimistic locking
 
-Ngày 04/12/2026. Thực hiện trên nhánh `codex/pessimistic-seat-locking`, đã merge local vào `main` theo yêu cầu người dùng (merge commit `c1cce75`). Chưa migrate database đang phục vụ hoặc push.
+Ngày 04/12/2026. Thực hiện trên nhánh `codex/pessimistic-seat-locking`, đã merge local vào `main` theo yêu cầu người dùng (merge commit `c1cce75`). Sau yêu cầu build và chạy để test, đã cutover Docker local sang bản mới; chưa push.
 
 ## Hành vi đã thay đổi
 
@@ -29,7 +29,7 @@ Nhóm cuối đạt **296 passed, 0 failed, 0 skipped**, 9 warnings, 287,91 giâ
 2. Giữ các file web/AI có thay đổi sẵn ở trạng thái chưa commit để tránh đưa công việc khác vào commit tính năng. Đổi lại cần kiểm tra diff khi tách commit hoặc merge; baseline diff được giữ trong scratch của kế hoạch.
 3. Chạy các test PostgreSQL tuần tự hoặc database riêng vì advisory lock dùng chung giữa các schema. Nếu giả định này sai có thể che lỗi concurrency; các test race chuyên biệt vẫn chạy và xác minh cạnh tranh thật.
 4. Backfill phải có tổng số suất/hash ID độc lập và kiểm tra cả API Booking đang frozen. Đổi lại cần phát hành CLI/Cinema/Booking đồng bộ; manifest hoặc freeze không khớp sẽ dừng thay vì áp dụng một phần.
-5. Chưa chạy cutover/rehearsal restore trên database đang phục vụ. Cần drain, backup và cửa sổ phát hành theo runbook; ứng dụng hiện tại chưa sử dụng code mới. Không tuyên bố tăng throughput vì vẫn giữ advisory lock theo suất cho các trigger hiện có.
+5. Ở giai đoạn hoàn thiện code, hoãn cutover để chờ yêu cầu chạy môi trường của người dùng. Sau yêu cầu đó đã thực hiện drain, backup, rehearsal restore và cutover Docker local như biên bản bên dưới. Không tuyên bố tăng throughput vì vẫn giữ advisory lock theo suất cho các trigger hiện có.
 
 ## Hai chi tiết nhỏ để sau
 
@@ -38,10 +38,24 @@ Nhóm cuối đạt **296 passed, 0 failed, 0 skipped**, 9 warnings, 287,91 giâ
 
 ## Điều kiện trước khi phát hành
 
-Làm theo `docs/runbooks/pessimistic-seat-locking.md`: rehearsal trên bản restore độc lập, drain hold/PENDING/events và đối soát payment, backup, đóng writers, schema012, dry-run/apply/verify inventory rồi phát hành đồng bộ caller. Sau migration không chạy binary Booking cũ trên schema mới. Chưa thực hiện các bước này trên hệ thống đang phục vụ.
+Làm theo `docs/runbooks/pessimistic-seat-locking.md`: rehearsal trên bản restore độc lập, drain hold/PENDING/events và đối soát payment, backup, đóng writers, schema012, dry-run/apply/verify inventory rồi phát hành đồng bộ caller. Sau migration không chạy binary Booking cũ trên schema mới. Phần bên dưới ghi việc áp dụng các bước này cho môi trường Docker local sau khi người dùng yêu cầu chạy để test.
 
 ## Kiểm tra sau merge local
 
 Đã fetch và tích hợp commit mới `4d796d8` của origin/main (sửa explicit film/showtime routing). Khôi phục local chat.py bằng cách giữ phần trình bày hội thoại/log hiện tại và ghép routing mới; các thay đổi tracked local khác được đối chiếu patch trước/sau và giữ nguyên. Web/AI đang chỉnh sửa vẫn chưa commit.
 
 Web chạy lại: 41 passed. Nhóm AI API, chat regressions, chat booking, hold-token, conversational replies và pessimistic holds/checkout/review chạy lại: **189 passed, 2 deselected**, 6 warnings, 40,32 giây. Hai test bị loại là các lỗi capture log AI đã tái hiện trước đó, tiếp tục thất bại trong lượt kiểm tra đầu sau merge; không thuộc thay đổi giữ ghế. Lượt đầu thiếu AI_REDIS_URL của harness, đã bổ sung cấu hình test và chạy lại; không dùng Redis cho Booking. Các lỗi định tuyến AI trước đó đã đạt sau khi lấy commit mới của main.
+
+## Đã chạy bản mới trên Docker local
+
+Người dùng yêu cầu chạy để test sau khi build bốn image Booking, Cinema, AI graph runtime và web. Đã giữ nguyên cấu hình graph và các dịch vụ/database không thuộc đợt thay đổi.
+
+- Trước cutover: PENDING booking = 0, Redis holds = 0, Booking outbox chưa publish = 0, PAID chưa có fulfillment = 0. Tạm dừng ingress và các writers liên quan, không ép hủy đơn còn hiệu lực.
+- Backup custom-format cho Booking, Cinema, Payment tại `.local/seat-lock-cutover-20261204/{booking,cinema,payment}.dump`. Thông tin checksum, image cũ, dấu vân tay lịch sử và log thao tác giữ cùng thư mục local được git-ignore; không commit dữ liệu hoặc credentials.
+- Restore backup Booking vào PostgreSQL độc lập và thử nâng lên booking_012 thành công; sau đó nâng database local lên booking_012. API Booking/Cinema mới được chạy đóng ghi trước khi seed.
+- Export có **754 suất**, **18.714 ghế**; thêm **18.667 row** còn thiếu. Apply hai lần trên bản restore và hai lần trên database local; dry-run cuối đều missing_seats = 0, booked_preserved = 5. Không xóa/reset row cũ.
+- Dấu vân tay đối chiếu sau backfill và sau smoke khớp cho bookings, tickets, food, inbox/outbox và toàn bộ 47 row ghế ban đầu. Bảo toàn 4 đơn CONFIRMED/PAID và 5 ghế BOOKED.
+- Khởi động image mới cho Booking API/worker/relay/payment-consumer, Cinema, AI và web; mở ghi trở lại, khởi động lại Payment/gateway. Redis riêng Booking đã dừng, giữ container/dữ liệu để phục hồi; AI/Identity Redis vẫn chạy.
+- Smoke qua web/gateway/API thật với tài khoản local test: bundle có token, đăng nhập, availability → HOLD kèm token/deadline tối đa 600s → release → giữ mới có token mới → token cũ nhả 0 ghế → release mới và AVAILABLE. Token không lộ cho người đọc ẩn danh. Dùng ghế mới backfill ở suất 62; không tạo booking hoặc payment, không để lại hold.
+
+Địa chỉ test: `http://localhost:5173`. Schema đã đổi, muốn quay lại binary cũ phải thực hiện quy trình phục hồi có đối soát; không chỉ đổi image về bản cũ.
