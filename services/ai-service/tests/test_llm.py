@@ -185,3 +185,69 @@ def test_acquire_slot_waits_for_release_and_rejects_after_timeout(monkeypatch):
             timer.join()
     finally:
         slots.release()
+
+
+def test_plan_forwards_recent_messages_to_structured(monkeypatch):
+    from datetime import date
+    from ai_service import llm
+    from ai_service.schemas import ToolContext
+
+    captured = {}
+
+    def fake_structured(settings, schema, system, payload, **kwargs):
+        captured["system"] = system
+        captured["payload"] = payload
+        return AssistantPlan(intent="get_showtimes")
+
+    monkeypatch.setattr(llm, "structured", fake_structured)
+    settings = Settings(database_url="sqlite://", redis_url="redis://localhost/0",
+                        llm_provider="openai", openai_api_key="test-key")
+    recent = [{"role": "user", "content": "Tối nay có Dune không?"}, {"role": "assistant", "content": "Có ạ."}]
+    result = llm.plan(settings, "Rạp Vincom thì sao?", ToolContext(), date(2026, 12, 4),
+                      None, False, None, recent)
+    assert result.intent == "get_showtimes"
+    assert captured["payload"]["recent_messages"] == recent
+    assert "recent_messages" in captured["system"]
+
+
+def test_tool_loop_step_parses_parallel_calls_text_and_bad_json(monkeypatch):
+    from ai_service import llm
+
+    monkeypatch.setenv("AI_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("AI_OPENAI_API_KEY", "test-key")
+    settings = Settings(database_url="sqlite://", redis_url="redis://localhost/0",
+                        llm_base_url="https://llm.example.test/v1")
+
+    replies = iter([
+        {
+            "status": "completed",
+            "output": [
+                {"type": "function_call", "call_id": "c1", "name": "get_showtimes", "arguments": '{"film_id": 1}'},
+                {"type": "function_call", "call_id": "c2", "name": "get_showtimes", "arguments": "{bad-json"},
+            ],
+        },
+        {
+            "status": "completed",
+            "output": [
+                {"type": "message", "content": [{"type": "output_text", "text": "Có suất 19:00."}]},
+            ],
+        },
+    ])
+
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["parallel_tool_calls"] is True
+        assert body["store"] is False
+        return httpx.Response(200, json=next(replies))
+
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs))
+
+    turn1 = llm.tool_loop_step(settings, "instructions", [], [{"role": "user", "content": "hi"}], 10**12)
+    assert len(turn1.calls) == 2
+    assert turn1.calls[0].arguments == {"film_id": 1}
+    assert "__parse_error__" in turn1.calls[1].arguments
+
+    turn2 = llm.tool_loop_step(settings, "instructions", [], [{"role": "user", "content": "hi"}], 10**12)
+    assert turn2.calls == []
+    assert turn2.text == "Có suất 19:00."

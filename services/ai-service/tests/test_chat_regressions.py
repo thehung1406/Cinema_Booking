@@ -45,6 +45,7 @@ def test_pending_lookup_with_planner(pending, context, reply, expected, monkeypa
                         llm_provider='openai', openai_api_key='test-key')
     cache, reader = FakeCache(), Reader()
     monkeypatch.setattr(llm, 'plan', lambda _settings, message, *_args: AssistantPlan(intent=chat.detect_intent(message)))
+    monkeypatch.setattr(llm, 'tool_loop_step', lambda *_args, **_kw: (_ for _ in ()).throw(llm.ToolsUnsupported('offline')))
     with Session(engine) as db:
         first = chat.chat(db, 1, ChatRequest(message=pending, context=ToolContext(**context)), cache, reader, settings)
         monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(
@@ -68,6 +69,7 @@ def test_explicit_lookup_calls_planner_when_llm_enabled(message, expected, monke
         calls.append(args)
         return AssistantPlan(intent=expected)
     monkeypatch.setattr(llm, 'plan', planner)
+    monkeypatch.setattr(llm, 'tool_loop_step', lambda *_args, **_kw: (_ for _ in ()).throw(llm.ToolsUnsupported('offline')))
     with Session(engine) as db:
         result = chat.chat(db, 1, ChatRequest(message=message), FakeCache(), Reader(), settings)
     assert result['tool'] == expected and result['status'] == 'ok'
