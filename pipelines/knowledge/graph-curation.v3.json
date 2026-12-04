@@ -1,0 +1,2577 @@
+{
+  "concepts": {
+    "cinematography": {
+      "en": [
+        "cinematography"
+      ],
+      "vi": [
+        "quay phim",
+        "nghệ thuật quay phim"
+      ]
+    },
+    "camera-movement": {
+      "en": [
+        "camera movement",
+        "camera movements",
+        "dolly",
+        "panning",
+        "tilting",
+        "camera zoom"
+      ],
+      "vi": [
+        "chuyển động máy quay",
+        "chuyển động của máy quay",
+        "di chuyển máy quay",
+        "quay cầm tay"
+      ]
+    },
+    "camera-filters-and-aspect-ratio": {
+      "en": [
+        "aspect ratio",
+        "camera filters"
+      ],
+      "vi": [
+        "tỷ lệ khung hình",
+        "bộ lọc máy quay"
+      ]
+    },
+    "director-of-photography": {
+      "en": [
+        "director of photography",
+        "cinematographer"
+      ],
+      "vi": [
+        "đạo diễn hình ảnh",
+        "quay phim trưởng"
+      ]
+    },
+    "camera-shots": {
+      "en": [
+        "extreme wide shot",
+        "establishing shot",
+        "wide shot",
+        "long shot",
+        "medium shot",
+        "close-up",
+        "close up",
+        "extreme close-up",
+        "two shot",
+        "three shot"
+      ],
+      "vi": [
+        "cỡ cảnh",
+        "cảnh toàn",
+        "cảnh trung",
+        "cận cảnh",
+        "đặc tả",
+        "cảnh thiết lập"
+      ]
+    },
+    "subjective-shots": {
+      "en": [
+        "over-the-shoulder shot",
+        "point-of-view shot",
+        "pov shot"
+      ],
+      "vi": [
+        "góc nhìn nhân vật",
+        "góc máy qua vai"
+      ]
+    },
+    "three-point-lighting": {
+      "en": [
+        "three-point lighting",
+        "key lighting",
+        "key light",
+        "fill lighting",
+        "fill light",
+        "back lighting",
+        "back light",
+        "low-key light"
+      ],
+      "vi": [
+        "chiếu sáng ba điểm",
+        "ánh sáng ba điểm",
+        "đèn chính",
+        "đèn phụ",
+        "đèn hậu"
+      ]
+    },
+    "film-theme": {
+      "en": [
+        "film theme",
+        "movie theme",
+        "theme of a movie"
+      ],
+      "vi": [
+        "chủ đề phim",
+        "thông điệp phim"
+      ]
+    },
+    "hays-code": {
+      "en": [
+        "hays code",
+        "motion picture production code"
+      ],
+      "vi": [
+        "luật hays",
+        "quy tắc kiểm duyệt hays"
+      ]
+    },
+    "film-genre": {
+      "en": [
+        "film genre",
+        "movie genre",
+        "genres"
+      ],
+      "vi": [
+        "thể loại phim",
+        "các thể loại phim"
+      ]
+    },
+    "comedy-genre": {
+      "en": [
+        "comedy genre",
+        "sub-genres of comedy"
+      ],
+      "vi": [
+        "thể loại hài",
+        "phim hài"
+      ]
+    },
+    "slapstick": {
+      "en": [
+        "slapstick",
+        "slapstick comedy"
+      ],
+      "vi": [
+        "hài hình thể",
+        "hài slapstick"
+      ]
+    },
+    "farce": {
+      "en": [
+        "farce comedy",
+        "farce"
+      ],
+      "vi": [
+        "hài kịch lố",
+        "phim hài farce"
+      ]
+    },
+    "satire": {
+      "en": [
+        "satire",
+        "satirical comedy"
+      ],
+      "vi": [
+        "châm biếm",
+        "hài châm biếm"
+      ]
+    },
+    "dark-comedy": {
+      "en": [
+        "dark comedy",
+        "black comedy",
+        "dark humor"
+      ],
+      "vi": [
+        "hài đen",
+        "hài kịch đen"
+      ]
+    },
+    "screwball-comedy": {
+      "en": [
+        "screwball comedy",
+        "romantic comedy"
+      ],
+      "vi": [
+        "hài screwball",
+        "hài lãng mạn"
+      ]
+    },
+    "crime-genre": {
+      "en": [
+        "crime genre",
+        "crime movie",
+        "crime movies"
+      ],
+      "vi": [
+        "phim tội phạm",
+        "thể loại tội phạm"
+      ]
+    },
+    "western-genre": {
+      "en": [
+        "western genre",
+        "old west"
+      ],
+      "vi": [
+        "phim cao bồi",
+        "phim miền tây"
+      ]
+    },
+    "war-genre": {
+      "en": [
+        "war genre",
+        "war movie"
+      ],
+      "vi": [
+        "phim chiến tranh",
+        "thể loại chiến tranh"
+      ]
+    },
+    "spy-genre": {
+      "en": [
+        "spy genre",
+        "spy movie",
+        "espionage"
+      ],
+      "vi": [
+        "phim điệp viên",
+        "thể loại điệp viên",
+        "tình báo"
+      ]
+    },
+    "adventure-genre": {
+      "en": [
+        "adventure genre",
+        "adventure movie"
+      ],
+      "vi": [
+        "phim phiêu lưu",
+        "thể loại phiêu lưu"
+      ]
+    },
+    "science-fiction": {
+      "en": [
+        "science fiction",
+        "sci-fi"
+      ],
+      "vi": [
+        "khoa học viễn tưởng",
+        "phim viễn tưởng"
+      ]
+    },
+    "fantasy-genre": {
+      "en": [
+        "fantasy genre",
+        "fantasy movie"
+      ],
+      "vi": [
+        "phim giả tưởng",
+        "thể loại kỳ ảo"
+      ]
+    },
+    "horror-genre": {
+      "en": [
+        "horror genre",
+        "horror movie",
+        "horror movies"
+      ],
+      "vi": [
+        "phim kinh dị",
+        "thể loại kinh dị"
+      ]
+    },
+    "drama-genre": {
+      "en": [
+        "drama genre",
+        "movie drama"
+      ],
+      "vi": [
+        "phim chính kịch",
+        "thể loại chính kịch"
+      ]
+    },
+    "film-noir": {
+      "en": [
+        "film noir",
+        "neo noir",
+        "neo-noir"
+      ],
+      "vi": [
+        "phim đen",
+        "phong cách noir"
+      ]
+    },
+    "documentary-and-treatments": {
+      "en": [
+        "documentary",
+        "documentaries",
+        "film treatment"
+      ],
+      "vi": [
+        "phim tài liệu",
+        "hình thức thể hiện phim"
+      ]
+    },
+    "narrative-structure": {
+      "en": [
+        "narrative structure",
+        "linear narrative",
+        "nonlinear narrative",
+        "in medias res"
+      ],
+      "vi": [
+        "cấu trúc tự sự",
+        "cấu trúc kể chuyện",
+        "tuyến tính",
+        "phi tuyến tính"
+      ]
+    },
+    "film-plot": {
+      "en": [
+        "basic plots",
+        "inner conflict"
+      ],
+      "vi": [
+        "cốt truyện phim",
+        "xung đột nội tâm"
+      ]
+    },
+    "exposition": {
+      "en": [
+        "exposition"
+      ],
+      "vi": [
+        "phần mở đầu câu chuyện",
+        "giới thiệu nhân vật ban đầu"
+      ]
+    },
+    "complication": {
+      "en": [
+        "complication"
+      ],
+      "vi": [
+        "nút thắt xung đột",
+        "tình huống xung đột"
+      ]
+    },
+    "rising-action": {
+      "en": [
+        "rising action"
+      ],
+      "vi": [
+        "cao trào phát triển",
+        "phát triển kịch tính"
+      ]
+    },
+    "climax": {
+      "en": [
+        "climax"
+      ],
+      "vi": [
+        "cao trào",
+        "điểm đỉnh kịch tính"
+      ]
+    },
+    "falling-action": {
+      "en": [
+        "falling action",
+        "denouement"
+      ],
+      "vi": [
+        "thoái trào",
+        "hạ màn",
+        "kết thúc câu chuyện"
+      ]
+    },
+    "three-dimensional-character": {
+      "en": [
+        "three-dimensional character",
+        "character portrayal"
+      ],
+      "vi": [
+        "nhân vật ba chiều",
+        "xây dựng nhân vật"
+      ]
+    },
+    "character-physiology": {
+      "en": [
+        "character physiology",
+        "physiology"
+      ],
+      "vi": [
+        "sinh lý nhân vật",
+        "ngoại hình nhân vật"
+      ]
+    },
+    "character-psychology": {
+      "en": [
+        "character psychology",
+        "psychology"
+      ],
+      "vi": [
+        "tâm lý nhân vật",
+        "tính cách nhân vật"
+      ]
+    },
+    "character-sociology": {
+      "en": [
+        "character sociology",
+        "sociology"
+      ],
+      "vi": [
+        "xã hội học nhân vật",
+        "hoàn cảnh xã hội nhân vật"
+      ]
+    },
+    "directing": {
+      "en": [
+        "film directing",
+        "movie director",
+        "directing"
+      ],
+      "vi": [
+        "đạo diễn phim",
+        "công việc đạo diễn"
+      ]
+    },
+    "auteur-theory": {
+      "en": [
+        "auteur theory",
+        "auteur"
+      ],
+      "vi": [
+        "thuyết tác giả",
+        "phong cách đạo diễn"
+      ]
+    },
+    "mise-en-scene": {
+      "en": [
+        "mise-en-scene",
+        "mise en scene",
+        "blocking"
+      ],
+      "vi": [
+        "dàn cảnh",
+        "bối cảnh khung hình"
+      ]
+    },
+    "film-editing": {
+      "en": [
+        "film editing",
+        "movie editing",
+        "film footage",
+        "assembly edit"
+      ],
+      "vi": [
+        "dựng phim",
+        "biên tập phim",
+        "cắt ghép phim"
+      ]
+    },
+    "rough-and-fine-cut": {
+      "en": [
+        "rough cut",
+        "fine cut",
+        "picture locked"
+      ],
+      "vi": [
+        "dựng thô",
+        "dựng tinh",
+        "khóa hình"
+      ]
+    },
+    "continuity-editing": {
+      "en": [
+        "continuity editing",
+        "b-roll"
+      ],
+      "vi": [
+        "dựng phim liên tục",
+        "dựng nối tiếp"
+      ]
+    },
+    "180-degree-rule": {
+      "en": [
+        "180-degree rule",
+        "180 degree rule",
+        "crossing the line",
+        "jumping the line",
+        "shooting in the round"
+      ],
+      "vi": [
+        "quy tắc 180 độ",
+        "nguyên tắc 180 độ",
+        "vượt trục"
+      ]
+    },
+    "film-rhythm": {
+      "en": [
+        "movie rhythm",
+        "film rhythm"
+      ],
+      "vi": [
+        "nhịp điệu phim",
+        "tiết tấu phim"
+      ]
+    },
+    "montage": {
+      "en": [
+        "montage"
+      ],
+      "vi": [
+        "dựng phim montage",
+        "chuỗi cảnh ngắn"
+      ]
+    },
+    "editing-transitions": {
+      "en": [
+        "cross-cutting",
+        "fade in",
+        "fade out",
+        "dissolve",
+        "jump cut",
+        "wipe transition"
+      ],
+      "vi": [
+        "dựng xen kẽ",
+        "chuyển cảnh",
+        "mờ dần",
+        "hòa cảnh"
+      ]
+    },
+    "film-sound": {
+      "en": [
+        "film score",
+        "sound design",
+        "movie sound"
+      ],
+      "vi": [
+        "âm thanh phim",
+        "nhạc phim"
+      ]
+    },
+    "dialogue-and-narration": {
+      "en": [
+        "voice-over narration",
+        "film dialogue",
+        "monologue",
+        "dialogue cards"
+      ],
+      "vi": [
+        "lời thoại",
+        "độc thoại",
+        "lời bình",
+        "thuyết minh nhân vật"
+      ]
+    },
+    "sound-effects": {
+      "en": [
+        "sound effects",
+        "sound effect",
+        "foley"
+      ],
+      "vi": [
+        "hiệu ứng âm thanh",
+        "tiếng động phim"
+      ]
+    },
+    "ambient-noise": {
+      "en": [
+        "ambient noises",
+        "ambient noise",
+        "background noise"
+      ],
+      "vi": [
+        "âm thanh nền",
+        "tiếng ồn môi trường"
+      ]
+    },
+    "soundtrack": {
+      "en": [
+        "soundtrack",
+        "composite track"
+      ],
+      "vi": [
+        "nhạc nền",
+        "bản thu âm thanh"
+      ]
+    },
+    "filmmaking-stages": {
+      "en": [
+        "pre-production",
+        "post-production",
+        "sound postproduction",
+        "distribution and marketing"
+      ],
+      "vi": [
+        "tiền kỳ",
+        "hậu kỳ",
+        "phát triển dự án phim",
+        "phát hành phim",
+        "các bước làm phim"
+      ]
+    },
+    "seat-selection": {
+      "en": [
+        "seat selection",
+        "select a seat",
+        "hold seat"
+      ],
+      "vi": [
+        "chọn ghế",
+        "giữ ghế",
+        "tình trạng ghế"
+      ]
+    },
+    "showtime-search": {
+      "en": [
+        "find showtimes",
+        "search showtimes"
+      ],
+      "vi": [
+        "tìm suất",
+        "tra cứu suất",
+        "tìm suất chiếu",
+        "ngân sách"
+      ]
+    },
+    "chat-booking": {
+      "en": [
+        "book in chat",
+        "chat booking"
+      ],
+      "vi": [
+        "đặt trong chat",
+        "xác nhận đặt vé",
+        "đặt vé qua chat"
+      ]
+    },
+    "food-and-pricing": {
+      "en": [
+        "confirmed order price",
+        "snacks"
+      ],
+      "vi": [
+        "bỏng nước",
+        "đồ ăn",
+        "tổng tiền",
+        "giá xác nhận"
+      ]
+    },
+    "payment-policy": {
+      "en": [
+        "complete payment",
+        "payment screen",
+        "confirm transaction"
+      ],
+      "vi": [
+        "thanh toán",
+        "cấp vé",
+        "giao dịch",
+        "màn hình thanh toán"
+      ]
+    },
+    "order-status": {
+      "en": [
+        "order status",
+        "ticket link"
+      ],
+      "vi": [
+        "trạng thái đơn",
+        "trạng thái thanh toán",
+        "liên kết xem vé",
+        "phát hành vé"
+      ]
+    },
+    "refund-and-cancellation-policy": {
+      "en": [
+        "refund policy",
+        "cancel order",
+        "seat hold duration"
+      ],
+      "vi": [
+        "hoàn tiền",
+        "đổi vé",
+        "hủy đơn",
+        "hủy vé",
+        "thời gian giữ ghế"
+      ]
+    },
+    "chat-history": {
+      "en": [
+        "conversation history",
+        "delete conversation"
+      ],
+      "vi": [
+        "lịch sử trò chuyện",
+        "lịch sử hội thoại",
+        "xóa hội thoại",
+        "xem lại hội thoại",
+        "khung trợ lý"
+      ]
+    },
+    "age-rating-p-k": {
+      "en": [
+        "age rating p",
+        "pg rating",
+        "general audience rating"
+      ],
+      "vi": [
+        "phim nhãn p",
+        "phim nhãn k",
+        "nhãn p",
+        "nhãn k",
+        "mọi độ tuổi",
+        "người giám hộ",
+        "dưới 13 tuổi",
+        "trẻ em xem phim"
+      ]
+    },
+    "age-rating-t13-t16": {
+      "en": [
+        "t13 rating",
+        "t16 rating"
+      ],
+      "vi": [
+        "phim t13",
+        "phim t16",
+        "nhãn t13",
+        "nhãn t16",
+        "13 tuổi",
+        "16 tuổi"
+      ]
+    },
+    "age-rating-t18": {
+      "en": [
+        "age rating",
+        "t18 rating"
+      ],
+      "vi": [
+        "phim t18",
+        "nhãn t18",
+        "18 tuổi",
+        "phân loại độ tuổi",
+        "giới hạn độ tuổi",
+        "thông tư 05",
+        "dưới 18 tuổi",
+        "bao nhiêu tuổi",
+        "độ tuổi xem phim"
+      ]
+    },
+    "id-verification-at-cinema": {
+      "en": [
+        "id check",
+        "age verification"
+      ],
+      "vi": [
+        "giấy tờ tùy thân",
+        "kiểm tra độ tuổi",
+        "cccd",
+        "thẻ học sinh",
+        "mang giấy tờ",
+        "mang cccd"
+      ]
+    },
+    "electronic-ticket": {
+      "en": [
+        "ticket code",
+        "e-ticket",
+        "electronic ticket"
+      ],
+      "vi": [
+        "vé điện tử",
+        "mã vé",
+        "thông tin đơn vé",
+        "lấy vé ở đâu",
+        "xem vé ở đâu",
+        "nhận vé ở đâu"
+      ]
+    },
+    "confirmation-email": {
+      "en": [
+        "confirmation email",
+        "booking email"
+      ],
+      "vi": [
+        "email xác nhận",
+        "thư xác nhận đặt vé"
+      ]
+    },
+    "qr-checkin": {
+      "en": [
+        "qr code",
+        "qr check-in",
+        "ticket scanning"
+      ],
+      "vi": [
+        "check-in qr",
+        "check in qr",
+        "mã qr",
+        "quét mã qr",
+        "soát vé",
+        "vé đã sử dụng",
+        "vé đã phát hành",
+        "vào rạp bằng gì",
+        "quét qr",
+        "soát vé vào rạp"
+      ]
+    },
+    "qr-security": {
+      "en": [
+        "qr security",
+        "single-use qr"
+      ],
+      "vi": [
+        "bảo mật mã qr",
+        "chia sẻ mã qr",
+        "dùng một lần"
+      ]
+    },
+    "missing-ticket-code": {
+      "en": [
+        "missing ticket",
+        "missing qr code"
+      ],
+      "vi": [
+        "chưa thấy mã vé",
+        "chưa tải được mã qr",
+        "mất mã vé"
+      ]
+    },
+    "seat-types": {
+      "en": [
+        "seat types",
+        "couple seat",
+        "vip seat",
+        "standard seat"
+      ],
+      "vi": [
+        "loại ghế",
+        "ghế thường",
+        "ghế vip",
+        "ghế đôi",
+        "sơ đồ ghế"
+      ]
+    },
+    "seat-locking": {
+      "en": [
+        "seat lock",
+        "seat_lock_busy",
+        "concurrent seat selection"
+      ],
+      "vi": [
+        "khóa ghế",
+        "đặt trùng ghế",
+        "trạng thái ghế"
+      ]
+    },
+    "seat-hold-countdown": {
+      "en": [
+        "hold countdown",
+        "hold expiry"
+      ],
+      "vi": [
+        "đồng hồ đếm ngược",
+        "hết hạn giữ ghế",
+        "nhả ghế"
+      ]
+    },
+    "food-combo-ordering": {
+      "en": [
+        "food combo",
+        "snack quote"
+      ],
+      "vi": [
+        "đặt bắp nước",
+        "combo bắp nước",
+        "bỏ qua đồ ăn",
+        "báo giá đồ ăn",
+        "mua vé xem phim",
+        "bắt buộc mua bắp nước",
+        "không mua bắp nước",
+        "chỉ mua vé",
+        "mua bắp nước"
+      ]
+    },
+    "food-pickup": {
+      "en": [
+        "food pickup",
+        "outside food"
+      ],
+      "vi": [
+        "nhận đồ ăn tại rạp",
+        "quầy bắp nước",
+        "mang đồ ăn bên ngoài"
+      ]
+    },
+    "vnpay-payment": {
+      "en": [
+        "vnpay",
+        "vnpay payment",
+        "payment gateway"
+      ],
+      "vi": [
+        "cổng thanh toán",
+        "thanh toán trực tuyến",
+        "cổng vnpay"
+      ]
+    },
+    "payment-processing": {
+      "en": [
+        "payment processing",
+        "status processing"
+      ],
+      "vi": [
+        "đang xác nhận vé",
+        "đã thu tiền",
+        "trạng thái processing",
+        "không thanh toán lại",
+        "trừ tiền rồi",
+        "có nên thanh toán lại",
+        "bị trừ tiền"
+      ]
+    },
+    "payment-reconciliation": {
+      "en": [
+        "payment reconciliation",
+        "requires_review"
+      ],
+      "vi": [
+        "đối soát giao dịch",
+        "cần đối soát",
+        "bị trừ tiền chưa có vé",
+        "chưa nhận được vé",
+        "chưa thấy vé"
+      ]
+    },
+    "payment-failed": {
+      "en": [
+        "payment failed",
+        "failed transaction"
+      ],
+      "vi": [
+        "thanh toán thất bại",
+        "lỗi thanh toán",
+        "giao dịch thất bại",
+        "thanh toán lỗi"
+      ]
+    },
+    "payment-unverified": {
+      "en": [
+        "payment unknown",
+        "awaiting_payment"
+      ],
+      "vi": [
+        "chờ xác nhận thanh toán",
+        "chưa xác minh giao dịch",
+        "tham số bị lặp"
+      ]
+    },
+    "order-expired-cancelled": {
+      "en": [
+        "order expired",
+        "order cancelled"
+      ],
+      "vi": [
+        "đơn hết hạn",
+        "đơn bị hủy",
+        "quá hạn thanh toán"
+      ]
+    },
+    "cancel-pending-order": {
+      "en": [
+        "cancel pending order",
+        "pending cancellation"
+      ],
+      "vi": [
+        "hủy đơn chờ thanh toán",
+        "hủy đơn pending",
+        "đơn chờ thanh toán",
+        "trạng thái pending",
+        "đơn chờ xử lý"
+      ]
+    },
+    "paid-ticket-cancellation": {
+      "en": [
+        "cancel paid ticket",
+        "change ticket",
+        "exchange ticket",
+        "self cancel"
+      ],
+      "vi": [
+        "hủy vé đã mua",
+        "đổi vé đã mua",
+        "đổi suất chiếu",
+        "tự hủy vé",
+        "tự đổi vé",
+        "đơn đã thanh toán",
+        "hủy được không",
+        "có hủy được",
+        "hủy được",
+        "đổi được không",
+        "có đổi được",
+        "đặt vé rồi",
+        "mua vé rồi",
+        "muốn hủy",
+        "muốn đổi"
+      ]
+    },
+    "cancellation-support-contact": {
+      "en": [
+        "cancellation support",
+        "contact support for refund"
+      ],
+      "vi": [
+        "liên hệ hỗ trợ hủy vé",
+        "trang liên hệ",
+        "gửi mã đơn hỗ trợ"
+      ]
+    },
+    "refund-limits": {
+      "en": [
+        "refund percentage",
+        "refund timeline",
+        "promise refund"
+      ],
+      "vi": [
+        "tỷ lệ hoàn tiền",
+        "số ngày hoàn tiền",
+        "hứa hoàn tiền",
+        "chính sách hoàn tiền"
+      ]
+    }
+  },
+  "claims": [
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "cinematography",
+      "predicate": "definition",
+      "value": "motion-picture-photography",
+      "block_index": 55,
+      "page": 62,
+      "excerpt": "the art or technique of motion-picture photography."
+    },
+    {
+      "source_id": "wikibooks-cinematography-summary",
+      "version": "oldid-3335736-summary-1",
+      "concept_id": "cinematography",
+      "predicate": "definition",
+      "value": "motion-picture-photography",
+      "block_index": 1,
+      "excerpt": "Cinematography là quá trình tạo hình ảnh chuyển động bằng phim hoặc kỹ thuật số."
+    },
+    {
+      "source_id": "wikibooks-cinematography-summary",
+      "version": "oldid-3335736-summary-1",
+      "concept_id": "cinematography",
+      "predicate": "difference-from-still-photo",
+      "value": "camera-and-scene-move-together",
+      "block_index": 1,
+      "excerpt": "Khác với ảnh tĩnh, máy quay và cảnh vật có thể cùng chuyển động, tạo thêm khả năng biểu đạt."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-movement",
+      "predicate": "example-purpose",
+      "qualifier": "dolly",
+      "value": "reveal-in-scene",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "Dolly: The camera moves side to side. This movement can be used to reveal something in a scene."
+    },
+    {
+      "source_id": "wikibooks-cinematography-summary",
+      "version": "oldid-3335736-summary-1",
+      "concept_id": "camera-movement",
+      "predicate": "example-purpose",
+      "qualifier": "general",
+      "value": "express-emotion",
+      "block_index": 1,
+      "excerpt": "Chuyển động máy quay có thể góp phần thể hiện cảm xúc."
+    },
+    {
+      "source_id": "wikibooks-cinematography-summary",
+      "version": "oldid-3335736-summary-1",
+      "concept_id": "camera-movement",
+      "predicate": "techniques",
+      "value": "handheld-dolly-slider-crane",
+      "block_index": 1,
+      "excerpt": "Một số kỹ thuật gồm quay cầm tay, dolly, slider và cần cẩu."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-movement",
+      "predicate": "definition",
+      "qualifier": "pan",
+      "value": "rotates-side-to-side-tripod",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "Pan: The camera rotates side to side, while remaining in the same location. It is simply executed with a tripod."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-movement",
+      "predicate": "definition",
+      "qualifier": "tilt",
+      "value": "aim-upward-or-downward-tripod",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "Tilt: The camera is moved to aim upward or downward without changing location. Also done with a tripod."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-movement",
+      "predicate": "definition",
+      "qualifier": "zoom",
+      "value": "moving-lens-without-moving-camera",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "Zoom: Basically, zoom is moving the lens without moving the camera around."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-movement",
+      "predicate": "warning",
+      "qualifier": "zoom-dslr",
+      "value": "causes-shakiness",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "I would not recommend using this feature with a DSLR camera simply because it causes a fair amount of shakiness to your video and will take the audience out of the scene."
+    },
+    {
+      "source_id": "wikibooks-cinematography-summary",
+      "version": "oldid-3335736-summary-1",
+      "concept_id": "camera-filters-and-aspect-ratio",
+      "predicate": "included-topics",
+      "value": "filters-and-aspect-ratio",
+      "block_index": 1,
+      "excerpt": "Bộ lọc và tỷ lệ khung hình cũng là những chủ đề của cinematography."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "director-of-photography",
+      "predicate": "responsibility",
+      "value": "actual-image-and-crews",
+      "block_index": 55,
+      "page": 62,
+      "excerpt": "Wikibooks, in their “Movie Making Manual,” defines the director of photography (DP) as being “in charge of the actual image of a film project."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "director-of-photography",
+      "predicate": "film-stock-choice",
+      "value": "chooses-stock-processing-color-timing",
+      "block_index": 55,
+      "page": 62,
+      "excerpt": "They will also choose the film stock and processing for the film. Many times the DP will be present during color timing as well."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-shots",
+      "predicate": "definition",
+      "qualifier": "extreme-wide-shot",
+      "value": "broad-view-surroundings",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "An extreme wide shot, as indicated below, is used at the beginning of a scene when the director wants to identify where the scene is taking place."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-shots",
+      "predicate": "definition",
+      "qualifier": "wide-shot",
+      "value": "character-head-to-toe",
+      "block_index": 55,
+      "page": 62,
+      "excerpt": "Wide shot: Shows the character from head to toe."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-shots",
+      "predicate": "definition",
+      "qualifier": "medium-shot",
+      "value": "upper-body-arms-head",
+      "block_index": 55,
+      "page": 62,
+      "excerpt": "Medium shot: Shows the upper body, arms, and head."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-shots",
+      "predicate": "definition",
+      "qualifier": "close-up",
+      "value": "face-and-shoulders",
+      "block_index": 55,
+      "page": 62,
+      "excerpt": "Close up: Face and shoulders are showing, and it shows the expression on the character’s face very well."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-shots",
+      "predicate": "purpose",
+      "qualifier": "close-up",
+      "value": "emotional-dramatic-scenes",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "The close-up shot is used in an emotional scene. This shot is used for very dramatic scenes where the director wants the audience to feel emotion toward the character in a particular scene."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "camera-shots",
+      "predicate": "purpose",
+      "qualifier": "two-and-three-shot",
+      "value": "multiple-people-in-conversation",
+      "block_index": 56,
+      "page": 63,
+      "excerpt": "When the director wants both people involved in a conversation to be seen at the same time, a two shot is used. If three people are involved in a conversation the director may use a three shot technique."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "subjective-shots",
+      "predicate": "purpose",
+      "value": "subjective-viewpoint",
+      "block_index": 57,
+      "page": 64,
+      "excerpt": "The over-the-shoulder shot and the point-of-view shot are used when the director wants to give the audience a subjective viewpoint or make the audience feel like they are part of the action."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "subjective-shots",
+      "predicate": "definition",
+      "qualifier": "over-the-shoulder",
+      "value": "over-shoulder-face-and-neck",
+      "block_index": 57,
+      "page": 64,
+      "excerpt": "The over-the-shoulder shot is taken over the shoulder of one of the characters so the viewer sees the shoulder and one side of the face and neck of the one individual as this person is talking to another individual."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "subjective-shots",
+      "predicate": "definition",
+      "qualifier": "point-of-view",
+      "value": "first-person-observation",
+      "block_index": 57,
+      "page": 64,
+      "excerpt": "The point-of-view shot gives the viewer the exact observation of what a character sees without the shoulder and side of the head in the shot. This shot is more of a first-person view, where the viewer sees exactly what the character is seeing."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-point-lighting",
+      "predicate": "role",
+      "qualifier": "key-lighting",
+      "value": "essential-lighting",
+      "block_index": 59,
+      "page": 66,
+      "excerpt": "The first point is key lighting that provides essential lighting to the object, person or area that you want to light for a shot."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-point-lighting",
+      "predicate": "role",
+      "qualifier": "fill-lighting",
+      "value": "controls-shadows",
+      "block_index": 59,
+      "page": 66,
+      "excerpt": "If there is only a little fill lighting, then there are many shadows, and it gives a dark and mysterious appearance. More fill light fills in the dark areas of an image."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-point-lighting",
+      "predicate": "role",
+      "qualifier": "back-lighting",
+      "value": "three-dimensional-appearance",
+      "block_index": 59,
+      "page": 66,
+      "excerpt": "The last point is back lighting and it gives a three-dimensional appearance to an object or person."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-point-lighting",
+      "predicate": "mood",
+      "qualifier": "low-key-no-fill",
+      "value": "crime-horror-noir-shadows",
+      "block_index": 59,
+      "page": 66,
+      "excerpt": "Low-key light and no-fill light leaves shadows. This is the type of mood that would be appropriate for crime, horror, or film noir movies"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-point-lighting",
+      "predicate": "mood",
+      "qualifier": "high-key-and-fill",
+      "value": "brighter-comedies-musicals",
+      "block_index": 59,
+      "page": 66,
+      "excerpt": "The higher the key and fill lighting are; the brighter and happier the mood of the movie or scene is. A lot of key and fill lighting is appropriate for comedies and musicals."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-theme",
+      "predicate": "definition",
+      "value": "idea-premise-or-purpose",
+      "block_index": 10,
+      "page": 17,
+      "excerpt": "In other words, a theme is the idea, premise, or purpose of a movie. It is the whole reason why movies are made. The theme is the heart of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-theme",
+      "predicate": "formula",
+      "value": "story-plus-plot-character-dev",
+      "block_index": 10,
+      "page": 17,
+      "excerpt": "A short definition for the theme is: Story (Action) + Plot = Character Development Yielding the Theme."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-theme",
+      "predicate": "producer-role",
+      "value": "selects-theme-writer-director",
+      "block_index": 10,
+      "page": 17,
+      "excerpt": "Once the producer picks the theme for a movie, he or she will hire a writer, to create the theme, and a director, to express the theme on film."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "hays-code",
+      "predicate": "enforcement",
+      "value": "july-1934-toned-down-themes",
+      "block_index": 12,
+      "page": 19,
+      "excerpt": "In July 1934, when the Hays Code began to be strictly enforced by Joseph Breen, would the theme change?"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-genre",
+      "predicate": "elements",
+      "value": "character-story-plot-setting",
+      "block_index": 19,
+      "page": 26,
+      "excerpt": "Genre consists of four elements or parts: character, story, plot and setting. An equation for remembering the genre is: Story (Action) + Plot + Character + Setting = Genre."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-genre",
+      "predicate": "overlap",
+      "value": "one-predominant-genre",
+      "block_index": 19,
+      "page": 26,
+      "excerpt": "Movies often have genres that overlap, such as adventure in a spy movie, or crime in a science fiction movie. But one genre is predominant."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-genre",
+      "predicate": "shaping-effect",
+      "value": "shapes-characters-and-story",
+      "block_index": 34,
+      "page": 41,
+      "excerpt": "Besides categorizing, genres indirectly shape the movie’s characters and story. Character, story, plot, and setting are how a movie is constructed."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "comedy-genre",
+      "predicate": "hinges-on",
+      "value": "unexpected-unusual-repetition",
+      "block_index": 21,
+      "page": 28,
+      "excerpt": "The characters and story for a comedy hinge on three areas: the unexpected, the unusual, and repetition."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "comedy-genre",
+      "predicate": "sub-genres",
+      "value": "slapstick-farce-satire-dark",
+      "block_index": 21,
+      "page": 28,
+      "excerpt": "The sub-genres of comedy are slapstick, farce, satire, and dark. Any other genres are a variation of these four types."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "slapstick",
+      "predicate": "definition",
+      "value": "physical-action-and-episodes",
+      "block_index": 22,
+      "page": 29,
+      "excerpt": "From this example, you can see that slapstick comedy is all about the characters and the episodic situations that they get into, resulting in physical comedy."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "farce",
+      "predicate": "definition",
+      "value": "ridiculous-situations-prominent-plot",
+      "block_index": 22,
+      "page": 29,
+      "excerpt": "The Merriam-Webster Dictionary defines farce as “a funny play or movie about ridiculous situations and events.”8 Plot has more prominence in farce than in slapstick because there is a satirical story."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "satire",
+      "predicate": "definition",
+      "value": "ridicule-weaknesses-subtler-than-farce",
+      "block_index": 22,
+      "page": 29,
+      "excerpt": "The Merriam-Webster Dictionary defines satire as “a way of using humor to show that someone or something is foolish, weak, bad, etc.: humor that shows the weaknesses or bad qualities of a person, government, society, etc.”9 Satire is subtler than farce or slapstick in the actions of the characters."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "dark-comedy",
+      "predicate": "definition",
+      "value": "morbid-grotesque-taboo-topics",
+      "block_index": 23,
+      "page": 30,
+      "excerpt": "Dark humor and black comedy are terms that make fun of or ridicule taboo topics like death. The characters are involved in a story that goes to the point of being grotesque and not being funny."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "screwball-comedy",
+      "predicate": "historical-period",
+      "value": "1934-1941-reverse-class-snobbery",
+      "block_index": 24,
+      "page": 31,
+      "excerpt": "Screwball comedy only lasted from 1934, when the Great Depression was in full swing, to 1941, when World War II began."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "screwball-comedy",
+      "predicate": "romantic-comedy-def",
+      "value": "central-plot-happy-love-story",
+      "block_index": 24,
+      "page": 31,
+      "excerpt": "Dictionary.com defines romantic comedy as “a light and humorous movie, play, etc., whose central plot is a happy love story.”12"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "crime-genre",
+      "predicate": "themes-and-action",
+      "value": "seeking-power-violent-action",
+      "block_index": 25,
+      "page": 32,
+      "excerpt": "Stories in the crime genre are often about people seeking power."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "crime-genre",
+      "predicate": "conflict-structure",
+      "value": "criminal-or-good-guy-protagonist",
+      "block_index": 25,
+      "page": 32,
+      "excerpt": "The first point is that every aspect of the crime genre is dramatic, so the elements are quite different than a comedy."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "western-genre",
+      "predicate": "differentiator",
+      "value": "19th-century-american-west-setting",
+      "block_index": 26,
+      "page": 33,
+      "excerpt": "The setting provides the major difference between the crime genre and the Western genre. Instead of the characters and story occurring in the 1930s or the 1990s, the time for a Western is in the early to late 19th century or anytime through the 1820s to 1890s."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "war-genre",
+      "predicate": "parameters",
+      "value": "specific-war-year-and-location",
+      "block_index": 27,
+      "page": 34,
+      "excerpt": "The war genre is straightforward because the movie is very limited in its parameters. The setting and the year is very specific regarding the year and the location."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "war-genre",
+      "predicate": "comparison-with-spy",
+      "value": "soldiers-in-combat-zone",
+      "block_index": 28,
+      "page": 35,
+      "excerpt": "The war mission was behind enemy lines and in the war zone where the fighting was occurring. The spy genre does not occur in the war zone where there was fighting."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "spy-genre",
+      "predicate": "definition",
+      "value": "assumed-identity-secret-mission",
+      "block_index": 28,
+      "page": 35,
+      "excerpt": "In the spy genre, the main character generally works under an assumed identity in order to find something or destroy something of harm controlled by a nemesis."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "spy-genre",
+      "predicate": "suspense-type",
+      "value": "timing-and-near-misses",
+      "block_index": 29,
+      "page": 36,
+      "excerpt": "The spy genre has a story where something is searched for secretively, and the information itself contains secret information. This story has suspense based on timing and near misses."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "adventure-genre",
+      "predicate": "differentiator",
+      "value": "action-danger-without-espionage",
+      "block_index": 29,
+      "page": 36,
+      "excerpt": "The adventure genre’s suspense is found in the action and the chance that the protagonist may get killed without the espionage. The protagonist is an adventurer rather than a government employee."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "science-fiction",
+      "predicate": "definition",
+      "value": "impact-of-science-future-setting",
+      "block_index": 29,
+      "page": 36,
+      "excerpt": "Quite often, science fiction has a setting that takes place in the future. In this way, if the producer wants to comment on a particular problem in current society, the producer can set the problem in the future."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "science-fiction",
+      "predicate": "social-commentary",
+      "value": "comments-on-society-and-morality",
+      "block_index": 30,
+      "page": 37,
+      "excerpt": "Even though the story is fantastical in many ways, it can still make comments and raise questions about society and morality."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "fantasy-genre",
+      "predicate": "story-trait",
+      "value": "imagination-driven-world",
+      "block_index": 31,
+      "page": 38,
+      "excerpt": "You are only limited by your imagination. A wonderful theme can come from any genre."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "horror-genre",
+      "predicate": "purpose",
+      "value": "fear-thrills-and-suspense",
+      "block_index": 32,
+      "page": 39,
+      "excerpt": "The horror genre brings fear, and fear generally brings thrills and suspense. With a suspenseful scene, people like to scare themselves."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "drama-genre",
+      "predicate": "definition",
+      "value": "serious-subject-everyday-conflicts",
+      "block_index": 32,
+      "page": 39,
+      "excerpt": "The four elements of the drama genre have to be serious, portray life, tell a story, and the characters have to have an inner conflict that brings out emotions at different times throughout the story."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-noir",
+      "predicate": "classification",
+      "value": "directorial-style-not-genre",
+      "block_index": 33,
+      "page": 40,
+      "excerpt": "Film noir and neo noir are predominantly crime movies that have certain cinematography. They overlap both in the construction and production aspects of making a movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-noir",
+      "predicate": "neo-noir-def",
+      "value": "color-dark-gritty-symbolic",
+      "block_index": 33,
+      "page": 40,
+      "excerpt": "Neo noir is the new noir for the later 20th and 21st centuries when most movies are made in color. The genres could be crime, science fiction, or drama but the cinematography is dark, gritty, and symbolic, similar in many respects to film noir."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "documentary-and-treatments",
+      "predicate": "treatments-vs-genres",
+      "value": "musicals-and-animation-are-treatments",
+      "block_index": 19,
+      "page": 26,
+      "excerpt": "considered genres but rather “treatments” as to how a particular movie genre is told, even though people, over generations, refer to these types of movies as genres."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "documentary-and-treatments",
+      "predicate": "documentary-status",
+      "value": "separate-nonfiction-entity",
+      "block_index": 33,
+      "page": 40,
+      "excerpt": "From these two definitions, documentaries are a separate movie entity that is unto itself."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "narrative-structure",
+      "predicate": "definition",
+      "value": "story-content-plus-plot-form",
+      "block_index": 36,
+      "page": 43,
+      "excerpt": "“Narrative structure is about two things: the content of a story and the form used to tell the story. Two common ways to describe these two parts of narrative structure are story and plot.”24"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "narrative-structure",
+      "predicate": "linear-vs-nonlinear",
+      "value": "chronological-vs-flashbacks",
+      "block_index": 36,
+      "page": 43,
+      "excerpt": "Linear narrative structure is a movie that moves in chronological order. Nonlinear structure is a movie that begins in the middle, also referred to as “in medias res.” The story is told in flashbacks that proceed to the present day."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "narrative-structure",
+      "predicate": "formula",
+      "value": "story-plus-plot-equals-narrative",
+      "block_index": 36,
+      "page": 43,
+      "excerpt": "Story (Action) + Plot = Narrative Structure."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-plot",
+      "predicate": "definition",
+      "value": "series-of-events-forming-story",
+      "block_index": 36,
+      "page": 43,
+      "excerpt": "The Merriam-Webster Dictionary defines plot as “a series of events that form the story in a novel, movie, etc.”25"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-plot",
+      "predicate": "basic-plot-types",
+      "value": "ten-plots-plus-inner-conflict",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "So, overall, we will consider 10 basic plots besides the general plot of inner conflict. The 10 plots are: quest, pursuit, rescue, revenge, the riddle, underdog, temptation, transformation, love, and discovery."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "exposition",
+      "predicate": "definition",
+      "value": "introduces-main-characters",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "The exposition is the beginning of the movie where the main characters of the movie are introduced and the viewer finds out something about the characters."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "complication",
+      "predicate": "definition",
+      "value": "conflict-protagonist-must-resolve",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "The complication is the conflict that the protagonist must face, struggle with, and resolve by the end of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "rising-action",
+      "predicate": "definition",
+      "value": "advances-and-setbacks-toward-resolution",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "The rising action is a series of sequences of action where the protagonist experiences advances and setbacks, moving toward the resolution of the conflict."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "climax",
+      "predicate": "definition",
+      "value": "high-point-decisive-action",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "The climax is the high point of the movie where the protagonist, based on the knowledge gained from the rising action, determines what the final action needs to be taken in order to resolve the conflict."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "falling-action",
+      "predicate": "definition",
+      "qualifier": "falling-action",
+      "value": "resolves-loose-ends",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "The falling action ties up or resolves any minor loose story ends."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "falling-action",
+      "predicate": "definition",
+      "qualifier": "denouement",
+      "value": "ending-resolution-of-movie",
+      "block_index": 37,
+      "page": 44,
+      "excerpt": "The denouement is the ending of the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-dimensional-character",
+      "predicate": "dimensions",
+      "value": "sociology-psychology-physiology",
+      "block_index": 42,
+      "page": 49,
+      "excerpt": "In order to create a three-dimensional character with a well-developed background, the movie has to illustrate the character’s sociology, psychology, and physiology."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-dimensional-character",
+      "predicate": "formula",
+      "value": "dialogue-plus-physical-movement",
+      "block_index": 42,
+      "page": 49,
+      "excerpt": "The portrayal of a character in a movie can also be phrased by the formula: Dialogue + Physical Movement = Character."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "three-dimensional-character",
+      "predicate": "medium-requirement",
+      "value": "shown-and-heard",
+      "block_index": 48,
+      "page": 55,
+      "excerpt": "But unlike a book, a movie is a visual and audio experience. The character development has to be shown and heard."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "character-physiology",
+      "predicate": "traits",
+      "value": "sex-age-appearance-defects-voice",
+      "block_index": 42,
+      "page": 49,
+      "excerpt": "The main physiology points of a character are the sex, age, height, weight, posture, appearance, defects, and heredity."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "character-physiology",
+      "predicate": "visual-expression",
+      "value": "closeup-and-makeup",
+      "block_index": 44,
+      "page": 51,
+      "excerpt": "The look of a character’s physiology, such as a close-up of a character’s face, lends toward the mood or atmosphere of a scene."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "character-psychology",
+      "predicate": "traits",
+      "value": "moral-standards-ambition-temperament",
+      "block_index": 43,
+      "page": 50,
+      "excerpt": "The main psychological points of a character are moral standards, personal premise, ambition, frustrations"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "character-sociology",
+      "predicate": "traits",
+      "value": "class-occupation-education-home",
+      "block_index": 45,
+      "page": 52,
+      "excerpt": "The main sociological points of a character are economic class, occupation, education, home life, religion, race, nationality, position in the community, political affiliation, amusements, and hobbies."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "directing",
+      "predicate": "formula",
+      "value": "cinematography-setting-blocking-acting-editing",
+      "block_index": 51,
+      "page": 58,
+      "excerpt": "The portrayal of the director can be phrased by the formula: Cinematography + Setting + Blocking + Acting + Editing = Directing. In other words, the director is the chief creative person for a movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "directing",
+      "predicate": "responsibilities",
+      "value": "guides-actors-props-costumes-locations",
+      "block_index": 53,
+      "page": 60,
+      "excerpt": "The director decides on or contributes to the cinematography, the sound, and the editing of the scenes for a movie. In so doing, the director shapes the movement and dialogue of the actors, along with their character portrayal."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "auteur-theory",
+      "predicate": "definition",
+      "value": "recognizable-individual-director-style",
+      "block_index": 51,
+      "page": 58,
+      "excerpt": "Many directors have their individual style, so we can often recognize when a specific director is responsible for a movie. This is referred to as auteur theory."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "mise-en-scene",
+      "predicate": "elements",
+      "value": "setting-lighting-staging-costumes-makeup",
+      "block_index": 45,
+      "page": 52,
+      "excerpt": "Mise-en-scene is defined as all of the elements or visual elements that are in a shot. These elements are setting, lighting, staging, costumes, and make-up."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "mise-en-scene",
+      "predicate": "directing-use",
+      "value": "setting-lighting-blocking-costumes-exposition",
+      "block_index": 51,
+      "page": 58,
+      "excerpt": "Mise-en-scene, as discussed in Chapter Four, encompasses the setting, lighting, actors’ blocking, and costumes. The setting includes both the location, such as an apartment, and the props."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-editing",
+      "predicate": "definition",
+      "value": "arranging-splicing-synchronizing-sound",
+      "block_index": 63,
+      "page": 70,
+      "excerpt": "Dictionary.com defines edit as “to prepare (motion-picture film, video, or magnetic tape) by deleting, arranging, and splicing, by synchronizing the sound record with the film, etc.”37"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-editing",
+      "predicate": "hierarchy-formula",
+      "value": "shot-scene-sequence-editing",
+      "block_index": 63,
+      "page": 70,
+      "excerpt": "One way to define editing is to use the formula: Shot < Scene < Sequence = Editing. A shot is defined as a short, continuous single run of the film. A scene is composed of numerous shots cut, and they are joined together."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-editing",
+      "predicate": "stages",
+      "value": "logging-rough-main-fine-cut",
+      "block_index": 63,
+      "page": 70,
+      "excerpt": "Wikibooks states that an editor, too, goes through four stages: logging and assembly, the first rough cut, the main edit, and the fine cut.38"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-editing",
+      "predicate": "footage-definition",
+      "value": "raw-unedited-material",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "Footage is the raw, unedited material as it was originally filmed by the movie camera or recorded by a video camera, which usually must be edited to create a motion picture, video clip, television show, or similar completed work.39"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "rough-and-fine-cut",
+      "predicate": "rough-cut-role",
+      "value": "scene-by-scene-synced-sound",
+      "block_index": 63,
+      "page": 70,
+      "excerpt": "With the first rough cut, the editor takes one scene at a time and works through all of the takes to find the best, most-consistent material."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "rough-and-fine-cut",
+      "predicate": "fine-cut-and-lock",
+      "value": "frame-accuracy-then-sound-postproduction",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "The fine cut is the process of getting down to perfect frame accuracy for every single edit in the film and making sure that each moment flows as best it can. Once the fine cut is approved, the picture is considered “locked” and no further changes will occur. The project will move into full sound postproduction and the editor’s work is done."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "continuity-editing",
+      "predicate": "definition",
+      "value": "matching-direction-position-time",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "Continuity editing is a system of cutting to maintain a continuous and clear narrative action. Continuity editing relies upon matching screen direction, position, and temporal relations from shot to shot."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "continuity-editing",
+      "predicate": "b-roll-definition",
+      "value": "supplemental-footage-intercut",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "A B-Roll is supplemental or alternative footage intercut with the main shot.41"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "180-degree-rule",
+      "predicate": "definition",
+      "value": "camera-one-side-of-axis",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "The 180-degree rule42 is a basic guideline regarding the on-screen spatial relationship between a character and another character or object within a scene."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "180-degree-rule",
+      "predicate": "crossing-the-line",
+      "value": "jumping-the-line-or-shooting-in-the-round",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "The camera passing over the axis is called jumping the line or crossing the line; breaking the 180-degree rule by shooting on all sides is known as shooting in the round."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "180-degree-rule",
+      "predicate": "violation-effect",
+      "value": "positions-switch-on-screen",
+      "block_index": 65,
+      "page": 72,
+      "excerpt": "When cutting from the green arc to the red arc, the characters’ positions switch places on the screen.43"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-rhythm",
+      "predicate": "definition",
+      "value": "perceived-rate-and-regularity",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "Yale Film Studies elaborates the concept of movie rhythm by defining it as the “perceived rate and regularity of sounds, series of shots and movements within the shots."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-rhythm",
+      "predicate": "how-achieved",
+      "value": "balance-of-mise-cinematography-sound-editing",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "It is achieved through the combination of mise-en-scene, cinematography, sound and editing. Rhythm can be understood as the final balance of all the elements of a film.44"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "montage",
+      "predicate": "definition",
+      "value": "short-shots-condense-space-time",
+      "block_index": 64,
+      "page": 71,
+      "excerpt": "Finally, a montage is a technique in film editing in which a series of short shots are edited into a sequence to condense space, time, and information.45"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "editing-transitions",
+      "predicate": "purpose",
+      "qualifier": "cross-cutting",
+      "value": "build-suspense-or-show-relationship",
+      "block_index": 65,
+      "page": 72,
+      "excerpt": "Cross-cutting is cutting a scene between different sets of action that can be occurring simultaneously or at different times. Cross-cutting is used to build suspense or to show the relationship between the different sets of action.47"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "editing-transitions",
+      "predicate": "definition",
+      "qualifier": "fade-in",
+      "value": "darkness-to-full-brightness",
+      "block_index": 65,
+      "page": 72,
+      "excerpt": "Fade in is a shot that begins in total darkness and gradually lightens to full brightness."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "editing-transitions",
+      "predicate": "definition",
+      "qualifier": "dissolve",
+      "value": "images-blend-in-superimposition",
+      "block_index": 65,
+      "page": 72,
+      "excerpt": "Dissolve is a transition between two shots during which the first image gradually disappears while the second image gradually appears; for a moment, the two images blend in superimposition.50"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "editing-transitions",
+      "predicate": "definition",
+      "qualifier": "wipe",
+      "value": "travels-across-frame",
+      "block_index": 65,
+      "page": 72,
+      "excerpt": "A wipe is a type of film transition where one shot replaces another"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "editing-transitions",
+      "predicate": "definition",
+      "qualifier": "jump-cut",
+      "value": "jumps-forward-violates-continuity",
+      "block_index": 65,
+      "page": 72,
+      "excerpt": "A jump cut, which is a term that viewers often hear, is a cut in film editing in which two sequential shots of the same subject are taken from camera positions that vary only slightly. This type of edit gives the effect of jumping forward in time. This is a violation of continuity editing because the continuous time and space are lost as the cut draws attention to the constructed nature of the film.52"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-sound",
+      "predicate": "components",
+      "value": "music-dialogue-sfx-ambient-soundtrack",
+      "block_index": 68,
+      "page": 75,
+      "excerpt": "Sound in a movie includes music, dialogue, sound effects, ambient noise, and/or background noise and soundtracks. Some sort of sound is always used to enhance the movie experience."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "film-sound",
+      "predicate": "film-score-role",
+      "value": "sets-atmosphere-for-movie",
+      "block_index": 68,
+      "page": 75,
+      "excerpt": "A film score is the music for a movie. The film score is the music at the beginning of the movie when the credits are rolling, and it sets the atmosphere for the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "dialogue-and-narration",
+      "predicate": "definitions",
+      "value": "conversation-monologue-voiceover",
+      "block_index": 68,
+      "page": 75,
+      "excerpt": "Dialogue is defined as a conversation between two or more people in a movie. In addition, a movie could have a monologue where a character is speaking out loud when he or she is alone."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "dialogue-and-narration",
+      "predicate": "voiceover-and-silent-era",
+      "value": "voiceover-explains-silent-used-cards",
+      "block_index": 68,
+      "page": 75,
+      "excerpt": "Voice-over narration is when a character is explaining what has transpired in a movie and why. Dialogue, monologue, and voice-over narration progresses the story of the movie. What would a movie be without dialogue? Even 90 to 100 years ago, there were silent movies with no audio dialogue, but dialogue cards were used, and background music set the tone of the scene."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "sound-effects",
+      "predicate": "definition",
+      "value": "artificially-reproduced-dramatic-sound",
+      "block_index": 70,
+      "page": 77,
+      "excerpt": "Dictionary.com defines sound effect as “any sound, other than music or speech, artificially reproduced to create an effect in a dramatic presentation, as the sound of a storm or a creaking door.”53"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "sound-effects",
+      "predicate": "production-stage",
+      "value": "added-in-post-production",
+      "block_index": 70,
+      "page": 77,
+      "excerpt": "Sound effects are most often added into the movie post production."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "ambient-noise",
+      "predicate": "definition",
+      "value": "location-background-noise-realism",
+      "block_index": 70,
+      "page": 77,
+      "excerpt": "Ambient noises are background noises that are in a room, a house, outside, or any given location.54 Every location has distinct and subtle sounds created by its environment. Ambient noises are types of sound effects."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "ambient-noise",
+      "predicate": "purpose",
+      "value": "gives-realism-added-in-post",
+      "block_index": 70,
+      "page": 77,
+      "excerpt": "Background noise gives the movie more realism."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "soundtrack",
+      "predicate": "definition",
+      "value": "mixed-dialogue-sfx-music-composite",
+      "block_index": 70,
+      "page": 77,
+      "excerpt": "A soundtrack is an audio recording created or used in film production or post-production.55 Initially, the dialogue, sound effects, and music in a film have their own separate tracks (dialogue track, sound effects track, and music track), and these are mixed together to make what is called the composite track, which is heard in the film.56"
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "filmmaking-stages",
+      "predicate": "stage-1-development",
+      "value": "protect-idea-script-budget-funds",
+      "block_index": 73,
+      "page": 80,
+      "excerpt": "The first step is Development. The Development consists of legally protecting the idea, expanding the idea, writing and re-writing the script based on the idea, creating a budget, and garnering the funds to make the movie."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "filmmaking-stages",
+      "predicate": "stage-2-preproduction",
+      "value": "budget-hiring-script-to-shots",
+      "block_index": 73,
+      "page": 80,
+      "excerpt": "The second step is pre-production. Pre-production consists of preparing a budget for each of the phases; hiring the director and directing staff; hiring the actors and all of the people in the different departments, such as cinematographers, audio mixers, lighting technicians, etc.; preparing the script; and scheduling. The director prepares the script by changing the words into visual shots and scenes."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "filmmaking-stages",
+      "predicate": "stage-3-production",
+      "value": "cinematography-and-audio",
+      "block_index": 73,
+      "page": 80,
+      "excerpt": "The third step is production. The production step is the cinematography and audio. This includes the actors, set, lighting, and blocking."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "filmmaking-stages",
+      "predicate": "stage-4-postproduction",
+      "value": "score-sound-design-editing",
+      "block_index": 74,
+      "page": 81,
+      "excerpt": "The fourth step is post-production. The post-production stage includes the film score, sound design (including sound effects), and editing."
+    },
+    {
+      "source_id": "open-suny-film-construction",
+      "version": "2017",
+      "concept_id": "filmmaking-stages",
+      "predicate": "stage-5-distribution",
+      "value": "marketing-and-theater-distribution",
+      "block_index": 74,
+      "page": 81,
+      "excerpt": "The fifth step is distribution and marketing. The distribution and marketing are what makes or breaks a movie. How well the movie is marketed determines how many theatre chains and independent theatres will want to show it."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "seat-selection",
+      "predicate": "holds-seat",
+      "qualifier": "chat-assistant-search",
+      "value": "no",
+      "block_index": 1,
+      "excerpt": "Việc tra cứu trong trợ lý chưa giữ ghế."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "seat-selection",
+      "predicate": "booking-flow-before-seats",
+      "value": "choose-film-cinema-date-showtime-then-seat-screen",
+      "block_index": 1,
+      "excerpt": "Người dùng chọn phim, rạp, ngày và suất chiếu trên trang đặt vé. Sau đó mở màn hình chọn ghế để kiểm tra ghế và giá hiện hành."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "seat-selection",
+      "predicate": "login-and-availability",
+      "value": "requires-login-and-booking-service-check",
+      "block_index": 4,
+      "excerpt": "Khi chọn ghế, hệ thống yêu cầu đăng nhập và kiểm tra lại tình trạng ghế với Booking Service. Ghế đã bán hoặc đang được người khác giữ có thể không còn chọn được."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "showtime-search",
+      "predicate": "search-criteria",
+      "value": "requires-login-date-cinema-genre-tickets-budget",
+      "block_index": 2,
+      "excerpt": "Người dùng đã đăng nhập có thể yêu cầu trợ lý tìm suất theo ngày, rạp, thể loại, số vé và ngân sách."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "showtime-search",
+      "predicate": "budget-clarification-and-seats",
+      "value": "asks-if-unclear-and-no-adjacent-guarantee",
+      "block_index": 2,
+      "excerpt": "Nếu ngân sách chưa rõ cho mỗi vé hay cả nhóm, trợ lý hỏi lại. Giá và số ghế trên thẻ suất là thông tin tại lúc tra cứu, không bảo đảm ghế liền nhau."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "chat-booking",
+      "predicate": "in-chat-steps",
+      "value": "select-seats-hold-food-confirm-to-payment",
+      "block_index": 3,
+      "excerpt": "Từ thẻ suất, người dùng có thể chọn “Đặt trong chat”, chọn ghế bằng nút hoặc gõ tên như “ghế A5 A6”, rồi bấm “Giữ ghế”. Người dùng chọn hoặc bỏ qua đồ ăn, kiểm tra tổng tiền và bấm “Xác nhận đặt vé” để tạo đơn. Ứng dụng chuyển sang màn hình thanh toán; câu nhắn trong chat không tự xác nhận giao dịch."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "food-and-pricing",
+      "predicate": "server-price-verification",
+      "value": "optional-snacks-server-checks-total",
+      "block_index": 5,
+      "excerpt": "Sau bước ghế, người dùng lựa chọn bỏng, nước nếu muốn, xem lại thông tin đơn và tiếp tục thanh toán. Tổng tiền được server kiểm tra lại; nội dung trong hội thoại không thay thế giá xác nhận của đơn."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "payment-policy",
+      "predicate": "assistant-limits",
+      "value": "no-confirm-issue-or-refund-in-chat",
+      "block_index": 6,
+      "excerpt": "Người dùng thực hiện thanh toán qua giao diện của hệ thống. Trợ lý không được tự xác nhận giao dịch, cấp vé hoặc hứa hoàn tiền. Khi gặp vấn đề cần xem trạng thái tại màn hình thanh toán hoặc liên hệ bộ phận hỗ trợ."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "order-status",
+      "predicate": "ticket-link-policy",
+      "value": "own-account-only-when-ticket-issued",
+      "block_index": 7,
+      "excerpt": "Người dùng có thể hỏi trạng thái đơn của chính tài khoản mình. Trợ lý chỉ đưa liên kết xem vé khi hệ thống báo vé đã được phát hành. Nếu chưa xác minh được trạng thái thanh toán, trợ lý không coi đơn là đã thanh toán."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "refund-and-cancellation-policy",
+      "predicate": "draft-scope-limit",
+      "value": "not-defined-requires-manager-source",
+      "block_index": 8,
+      "excerpt": "Bản nháp này không quy định thời gian giữ ghế cố định, điều kiện hoàn tiền, đổi vé hoặc hủy đơn. Các chính sách đó cần người quản lý xác nhận bằng nguồn riêng trước khi công bố."
+    },
+    {
+      "source_id": "cinema-booking-guide",
+      "version": "draft-2-20261120",
+      "concept_id": "chat-history",
+      "predicate": "access-and-deletion",
+      "value": "own-account-only-in-assistant-panel",
+      "block_index": 9,
+      "excerpt": "Hội thoại có thể được xem lại và xóa trong khung trợ lý sau khi đăng nhập. Mỗi người chỉ xem được lịch sử thuộc tài khoản của mình."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "age-rating-p-k",
+      "predicate": "definition",
+      "qualifier": "p-and-g",
+      "value": "all-ages",
+      "block_index": 1,
+      "excerpt": "Nhãn P (và G): phổ biến đến người xem ở mọi độ tuổi."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "age-rating-p-k",
+      "predicate": "definition",
+      "qualifier": "k-and-pg",
+      "value": "under-13-with-guardian",
+      "block_index": 1,
+      "excerpt": "Nhãn K (và PG): phổ biến đến người xem dưới 13 tuổi với điều kiện xem cùng cha, mẹ hoặc người giám hộ."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "age-rating-t13-t16",
+      "predicate": "definition",
+      "qualifier": "t13",
+      "value": "13-plus",
+      "block_index": 2,
+      "excerpt": "Nhãn T13: phim chỉ phổ biến đến người xem từ đủ 13 tuổi trở lên (13+)."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "age-rating-t13-t16",
+      "predicate": "definition",
+      "qualifier": "t16",
+      "value": "16-plus",
+      "block_index": 2,
+      "excerpt": "Nhãn T16: phim chỉ phổ biến đến người xem từ đủ 16 tuổi trở lên (16+)."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "age-rating-t18",
+      "predicate": "restriction",
+      "qualifier": "t18",
+      "value": "18-plus-only-under-18-denied",
+      "block_index": 3,
+      "excerpt": "Nhãn T18: phim chỉ phổ biến đến người xem từ đủ 18 tuổi trở lên (18+). Người xem dưới 18 tuổi không được vào phòng chiếu đối với phim gắn nhãn T18."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "age-rating-t18",
+      "predicate": "reference-regulation-and-scope",
+      "value": "tt-05-2023-no-discount-rule",
+      "block_index": 5,
+      "excerpt": "Phạm vi bản nháp: phân loại độ tuổi tham chiếu theo quy định phổ biến phim tại Việt Nam (Thông tư 05/2023/TT-BVHTTDL). Tài liệu này không quy định mức giảm giá vé cho trẻ em, học sinh hay sinh viên."
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "id-verification-at-cinema",
+      "predicate": "required-documents",
+      "value": "valid-photo-id-with-birthdate",
+      "block_index": 4,
+      "excerpt": "Kiểm tra giấy tờ tùy thân: khán giả cần mang theo giấy tờ tùy thân hợp lệ có ảnh và ngày sinh (CCCD, hộ chiếu hoặc thẻ học sinh, sinh viên) để nhân viên soát vé đối chiếu khi xem phim giới hạn độ tuổi."
+    },
+    {
+      "source_id": "cinema-qr-checkin-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "electronic-ticket",
+      "predicate": "where-displayed",
+      "value": "payment-result-and-user-info-when-confirmed-paid",
+      "block_index": 1,
+      "excerpt": "Hiển thị vé điện tử: sau khi thanh toán thành công và đơn chuyển sang trạng thái xác nhận (CONFIRMED, đã thanh toán PAID), vé điện tử kèm mã QR (ticket_code) hiển thị tại màn hình kết quả thanh toán (/payment-result) và trong mục Thông tin & đơn vé (/user-info)."
+    },
+    {
+      "source_id": "cinema-qr-checkin-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "confirmation-email",
+      "predicate": "subject-and-contents",
+      "value": "booking-id-film-theater-room-showtime-seats-food-vnd",
+      "block_index": 2,
+      "excerpt": "Email xác nhận đặt vé: hệ thống gửi email xác nhận có tiêu đề Xác nhận đặt vé #<mã đơn> kèm thông tin mã đơn, tên phim, rạp, phòng chiếu, suất chiếu, danh sách ghế, đồ ăn đã đặt và tổng tiền theo đơn vị VND."
+    },
+    {
+      "source_id": "cinema-qr-checkin-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "qr-checkin",
+      "predicate": "checkin-flow",
+      "value": "present-qr-staff-scans-issued-to-used",
+      "block_index": 3,
+      "excerpt": "Quy trình check-in QR tại rạp: khán giả xuất trình mã QR vé điện tử trên điện thoại tại quầy soát vé trước giờ chiếu. Nhân viên rạp quét mã QR để kiểm tra hợp lệ và chuyển trạng thái vé từ đã phát hành (ISSUED) sang đã sử dụng (USED)."
+    },
+    {
+      "source_id": "cinema-qr-checkin-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "qr-security",
+      "predicate": "usage-rule",
+      "value": "one-seat-single-use-do-not-share-publicly",
+      "block_index": 4,
+      "excerpt": "Quy tắc bảo mật mã QR: mỗi mã QR tương ứng với một ghế trong suất chiếu đã đặt và chỉ được sử dụng một lần. Khán giả không chia sẻ ảnh chụp mã QR công khai để tránh bị người khác sử dụng trước."
+    },
+    {
+      "source_id": "cinema-qr-checkin-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "missing-ticket-code",
+      "predicate": "fallback-steps",
+      "value": "check-user-info-or-bring-booking-id-to-counter",
+      "block_index": 5,
+      "excerpt": "Sự cố chưa thấy mã vé: nếu đơn đã xác nhận nhưng chưa tải được mã QR trên trang kết quả, khán giả kiểm tra lại trong mục Thông tin & đơn vé (/user-info) hoặc mang mã đơn tới quầy rạp để nhân viên hỗ trợ."
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "seat-types",
+      "predicate": "available-types",
+      "value": "standard-vip-couple-priced-per-showtime",
+      "block_index": 1,
+      "excerpt": "Các loại ghế tại phòng chiếu: sơ đồ ghế hiển thị ba loại gồm ghế Thường (standard), ghế VIP (vip) và ghế Đôi (couple). Giá của từng loại ghế được hiển thị trực tiếp theo từng suất chiếu trên màn hình chọn ghế."
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "seat-locking",
+      "predicate": "concurrency-control",
+      "value": "available-hold-sold-seat-lock-busy",
+      "block_index": 2,
+      "excerpt": "Trạng thái ghế và khóa ghế đồng thời: ghế trên sơ đồ có các trạng thái trống, đang giữ (HOLD) và đã bán. Khi nhiều người chọn cùng một ghế, hệ thống áp dụng khóa ghế an toàn (SEAT_LOCK_BUSY) để tránh đặt trùng."
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "seat-hold-countdown",
+      "predicate": "countdown-and-release",
+      "value": "timer-shown-on-ui-auto-releases-on-expiry",
+      "block_index": 3,
+      "excerpt": "Thời hạn giữ ghế trên giao diện: đồng hồ đếm ngược thời hạn giữ ghế được hiển thị trực tiếp trên màn hình chọn ghế và chọn đồ ăn. Khi hết thời hạn giữ ghế mà chưa hoàn tất tạo đơn, ghế tự động được trả về trạng thái trống."
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "food-combo-ordering",
+      "predicate": "optional-snacks",
+      "value": "choose-or-skip-snacks",
+      "block_index": 4,
+      "excerpt": "Đặt bắp nước và combo: sau khi giữ ghế, khách hàng có thể chọn thêm bỏng, nước hoặc bỏ qua bước đồ ăn để chỉ mua vé xem phim."
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "food-combo-ordering",
+      "predicate": "quote-and-server-recalculation",
+      "value": "timed-quote-server-recalculates-vnd",
+      "block_index": 4,
+      "excerpt": "Báo giá đồ ăn có thời hạn hiệu lực và tổng tiền VND luôn được máy chủ tính lại trước khi xác nhận đơn."
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "version": "draft-1-20261204",
+      "concept_id": "food-pickup",
+      "predicate": "pickup-and-scope-limit",
+      "value": "collect-at-counter-no-discount-or-outside-food-rule",
+      "block_index": 5,
+      "excerpt": "Nhận đồ ăn tại rạp và phạm vi áp dụng: danh sách bắp nước nằm trong chi tiết đơn và email xác nhận để xuất trình nhận tại quầy bắp nước trước giờ chiếu. Tài liệu này không quy định mức chiết khấu thành viên hay quy định mang đồ ăn từ bên ngoài."
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "version": "draft-1-20261204",
+      "concept_id": "vnpay-payment",
+      "predicate": "checkout-gateway",
+      "value": "redirects-to-vnpay-after-order-creation",
+      "block_index": 1,
+      "excerpt": "Cổng thanh toán trực tuyến: sau khi xác nhận tạo đơn vé, hệ thống chuyển hướng người dùng từ trang thanh toán sang cổng VNPay để hoàn tất giao dịch."
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "version": "draft-1-20261204",
+      "concept_id": "payment-processing",
+      "predicate": "recommended-action",
+      "value": "wait-auto-refresh-do-not-pay-again",
+      "block_index": 2,
+      "excerpt": "Trạng thái đang xử lý (PROCESSING): khi màn hình báo đã thu tiền và đang xác nhận vé, hệ thống sẽ tự động kiểm tra lại sau vài giây. Khách hàng chờ hệ thống cập nhật và không thanh toán lại để tránh bị trừ tiền hai lần."
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "version": "draft-1-20261204",
+      "concept_id": "payment-reconciliation",
+      "predicate": "recommended-action",
+      "value": "save-booking-id-contact-support-do-not-pay-again",
+      "block_index": 3,
+      "excerpt": "Trạng thái cần đối soát (REQUIRES_REVIEW): khi hệ thống đã ghi nhận tiền nhưng chưa cấp được vé, khách hàng lưu lại mã đơn (bookingId), liên hệ bộ phận hỗ trợ hoặc quầy rạp để đối soát và không thanh toán lại."
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "version": "draft-1-20261204",
+      "concept_id": "payment-failed",
+      "predicate": "recommended-action",
+      "value": "check-order-and-hold-expiry-before-retry",
+      "block_index": 4,
+      "excerpt": "Trạng thái thanh toán thất bại (FAILED): khi cổng VNPay thông báo giao dịch không thành công, khách hàng kiểm tra lại trạng thái đơn và thời hạn giữ ghế trước khi thử thanh toán lại, hoặc chọn lại ghế nếu giữ ghế đã hết hạn."
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "version": "draft-1-20261204",
+      "concept_id": "payment-unverified",
+      "predicate": "recommended-action",
+      "value": "check-user-info-before-another-transaction",
+      "block_index": 5,
+      "excerpt": "Trạng thái chờ xác nhận (AWAITING_PAYMENT) và chưa xác minh (UNKNOWN): khi chưa nhận được kết quả thu tiền, mất kết nối hoặc tham số trả về bị lặp, khách hàng kiểm tra lại trạng thái đơn trong mục Thông tin & đơn vé (/user-info) trước khi thực hiện giao dịch khác."
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "version": "draft-1-20261204",
+      "concept_id": "order-expired-cancelled",
+      "predicate": "seat-release",
+      "value": "held-seats-return-available",
+      "block_index": 6,
+      "excerpt": "Đơn hết hạn hoặc đã hủy (EXPIRED, CANCELLED): khi đơn quá hạn thanh toán hoặc bị hủy, các ghế đã giữ trong đơn sẽ được trả lại trạng thái trống để khách hàng khác có thể đặt."
+    },
+    {
+      "source_id": "cinema-cancellation-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "cancel-pending-order",
+      "predicate": "pending-cancellation-rule",
+      "value": "only-pending-unpaid-orders-can-be-cancelled",
+      "block_index": 1,
+      "excerpt": "Hủy đơn đang chờ thanh toán (PENDING): hệ thống chỉ cho phép hủy đơn khi đơn còn ở trạng thái đang chờ xử lý (PENDING) và chưa thanh toán. Khi đơn bị hủy (CANCELLED), các ghế đang giữ và vé chờ sẽ được hủy để trả ghế về trạng thái trống."
+    },
+    {
+      "source_id": "cinema-cancellation-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "paid-ticket-cancellation",
+      "predicate": "paid-cancellation-and-exchange",
+      "value": "no-paid-cancellation-no-self-exchange",
+      "block_index": 2,
+      "excerpt": "Đơn đã thanh toán (PAID): hệ thống không cho phép hủy đơn đã thanh toán (PAID). Website hiện chưa hỗ trợ thao tác tự đổi suất, đổi ghế hoặc tự hủy vé đã mua."
+    },
+    {
+      "source_id": "cinema-cancellation-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "cancellation-support-contact",
+      "predicate": "support-procedure",
+      "value": "contact-support-page-with-booking-id",
+      "block_index": 3,
+      "excerpt": "Yêu cầu hỗ trợ đổi hoặc hủy vé đã mua: khách hàng cần liên hệ bộ phận hỗ trợ qua trang Liên hệ (/contact) và cung cấp mã đơn (bookingId) cùng mô tả vấn đề để nhân viên kiểm tra từng trường hợp cụ thể."
+    },
+    {
+      "source_id": "cinema-cancellation-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "refund-limits",
+      "predicate": "refund-policy-limits",
+      "value": "no-ai-promise-no-fixed-percent-or-days",
+      "block_index": 4,
+      "excerpt": "Giới hạn hoàn tiền và trợ lý AI: trợ lý AI không được tự xác nhận hủy đơn, đổi vé hoặc hứa hoàn tiền. Tài liệu này không quy định tỷ lệ phần trăm hoàn tiền hay số ngày hoàn tiền cố định; mọi trường hợp ngoại lệ do bộ phận hỗ trợ và quản lý rạp xem xét."
+    },
+    {
+      "source_id": "cinema-cancellation-policy",
+      "version": "draft-1-20261204",
+      "concept_id": "paid-ticket-cancellation",
+      "predicate": "pending-cancellation-exception",
+      "value": "only-pending-unpaid-orders-can-be-cancelled",
+      "block_index": 1,
+      "excerpt": "Hủy đơn đang chờ thanh toán (PENDING): hệ thống chỉ cho phép hủy đơn khi đơn còn ở trạng thái đang chờ xử lý (PENDING) và chưa thanh toán. Khi đơn bị hủy (CANCELLED), các ghế đang giữ và vé chờ sẽ được hủy để trả ghế về trạng thái trống."
+    }
+  ]
+}

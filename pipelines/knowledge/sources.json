@@ -42,6 +42,71 @@
       "source_url": "https://en.wikibooks.org/w/index.php?title=Movie_Making_Manual/Cinematography&oldid=3335736",
       "input": "pipelines/knowledge/cinematography-summary.md",
       "status": "translated-summary-needs-content-review"
+    },
+    {
+      "source_id": "cinema-age-rating-policy",
+      "title": "Quy định phân loại độ tuổi phim Cinema Booking",
+      "version": "draft-1-20261204",
+      "source_type": "internal",
+      "scope": "policy",
+      "author": "Cinema Booking project",
+      "license": "Project-authored; policy review required",
+      "language": "vi",
+      "source_url": "/movies",
+      "input": "pipelines/knowledge/age-rating-policy.md",
+      "status": "draft-needs-policy-review"
+    },
+    {
+      "source_id": "cinema-qr-checkin-guide",
+      "title": "Hướng dẫn vé điện tử và check-in QR tại rạp",
+      "version": "draft-1-20261204",
+      "source_type": "internal",
+      "scope": "policy",
+      "author": "Cinema Booking project",
+      "license": "Project-authored; policy review required",
+      "language": "vi",
+      "source_url": "/user-info",
+      "input": "pipelines/knowledge/qr-checkin-guide.md",
+      "status": "draft-needs-policy-review"
+    },
+    {
+      "source_id": "cinema-seats-food-guide",
+      "title": "Quy định loại ghế và đặt bắp nước Cinema Booking",
+      "version": "draft-1-20261204",
+      "source_type": "internal",
+      "scope": "policy",
+      "author": "Cinema Booking project",
+      "license": "Project-authored; policy review required",
+      "language": "vi",
+      "source_url": "/ticket-booking",
+      "input": "pipelines/knowledge/seats-food-guide.md",
+      "status": "draft-needs-policy-review"
+    },
+    {
+      "source_id": "cinema-payment-faq",
+      "title": "FAQ thanh toán VNPay và xử lý lỗi giao dịch",
+      "version": "draft-1-20261204",
+      "source_type": "internal",
+      "scope": "policy",
+      "author": "Cinema Booking project",
+      "license": "Project-authored; policy review required",
+      "language": "vi",
+      "source_url": "/payment-result",
+      "input": "pipelines/knowledge/payment-faq.md",
+      "status": "draft-needs-policy-review"
+    },
+    {
+      "source_id": "cinema-cancellation-policy",
+      "title": "Chính sách hủy đơn, đổi vé và hoàn tiền Cinema Booking",
+      "version": "draft-1-20261204",
+      "source_type": "internal",
+      "scope": "policy",
+      "author": "Cinema Booking project",
+      "license": "Project-authored; policy review required",
+      "language": "vi",
+      "source_url": "/contact",
+      "input": "pipelines/knowledge/cancellation-policy.md",
+      "status": "draft-needs-policy-review"
     }
   ]
 }
