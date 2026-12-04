@@ -418,6 +418,7 @@ def test_tool_agent_stops_on_tool_error_limit(monkeypatch, caplog):
         )
 
     monkeypatch.setattr(llm, "tool_loop_step", error_step)
+    monkeypatch.setattr(tool_agent.logger, "propagate", True)
     with caplog.at_level(logging.INFO, logger="cinema.ai"):
         result = tool_agent.run(FailingReader(), _settings(), "Lịch Dune?", ToolContext(), [], 10**12)
     assert step_num == 2
@@ -445,6 +446,7 @@ def test_tool_agent_stops_on_max_cost_and_logs_pii_safe_trace(monkeypatch, caplo
         )
 
     monkeypatch.setattr(llm, "tool_loop_step", costly_step)
+    monkeypatch.setattr(tool_agent.logger, "propagate", True)
     secret_question = "SĐT của tôi là 0912345678, xem lịch Dune?"
     with caplog.at_level(logging.INFO, logger="cinema.ai"):
         result = tool_agent.run(MultiFilmReader(), _settings(), secret_question, ToolContext(), [], 10**12)
