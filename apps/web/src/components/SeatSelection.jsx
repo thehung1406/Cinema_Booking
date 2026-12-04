@@ -141,7 +141,7 @@ export default function SeatSelection() {
       setNotification(
         typeof detail === "string"
           ? detail
-          : "Không thể giữ hoặc hủy ghế. Vui lòng thử lại.",
+          : detail?.message || "Không thể giữ hoặc hủy ghế. Vui lòng thử lại.",
       );
       try {
         const r = await api.get(`/seats/showtime/${showtimeId}`);

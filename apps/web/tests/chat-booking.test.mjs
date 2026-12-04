@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attemptScope } from '../src/services/checkoutAttempt.js';
-import { bookingCommand, checkoutPayload, seatIdsForCommand, showtimeAtClock } from '../src/services/chatBooking.js';
+import { bookingCommand, checkoutPayload, seatIdsForCommand, shouldInterceptBookingCommand, showtimeAtClock } from '../src/services/chatBooking.js';
 
 test('recognizes ordinal and seat commands without intercepting general questions', () => {
   assert.deepEqual(bookingCommand('Suất thứ hai, ghế a5 A6'), { ordinal: 2, seatNames: ['A5', 'A6'] });
@@ -71,6 +71,14 @@ test('checkout uses cents and an empty item list when food is skipped', () => {
     food_items: [{ food_item_id: 3, quantity: 2 }],
   });
   assert.equal(checkoutPayload(11, seats, [], {}).total_amount, '30.55');
+});
+
+test('does not intercept clock or ordinal commands while AI awaits clarification', () => {
+  const clarification = { role: 'assistant', status: 'needs_clarification', missing_fields: ['showtime_id'] };
+  assert.equal(shouldInterceptBookingCommand([schedule, clarification], bookingCommand('suất 14h')), false);
+  assert.equal(shouldInterceptBookingCommand([schedule, clarification], bookingCommand('suất thứ 1')), false);
+  assert.equal(shouldInterceptBookingCommand([schedule], bookingCommand('suất 14h')), true);
+  assert.equal(shouldInterceptBookingCommand([schedule, clarification], bookingCommand('Ghế A5')), true);
 });
 
 test('attemptScope isolates checkout attempts by hold expiry timestamp', () => {

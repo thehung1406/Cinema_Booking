@@ -5,7 +5,7 @@ import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
 import { safeInternalUrl, safeWebUrl } from '../utils/webUrls';
 import api from '../config/api';
 import { getAccessToken, getCurrentUser, AUTH_SESSION_CHANGED_EVENT } from '../services/authStorage';
-import { bookingCommand, showtimeAtOrdinal, showtimeAtClock } from '../services/chatBooking';
+import { bookingCommand, shouldInterceptBookingCommand, showtimeAtOrdinal, showtimeAtClock } from '../services/chatBooking';
 import ChatBooking from './ChatBooking';
 import './AIAssistant.css';
 
@@ -284,7 +284,8 @@ export default function AIAssistant() {
     event.preventDefault(); if (busy || historyBusy || !question.trim()) return;
     const text = question.trim();
     setChatNotice('');
-    const command = bookingCommand(text);
+    const rawCommand = bookingCommand(text);
+    const command = shouldInterceptBookingCommand(messages, rawCommand) ? rawCommand : null;
     if (command) {
       if ((command.ordinal !== null || command.clock) && resetFiltersPending) {
         setError('');

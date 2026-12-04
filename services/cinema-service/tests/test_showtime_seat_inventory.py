@@ -9,7 +9,7 @@ from booking_service.seat_inventory import sync_inventory
 from booking_support import booking_store
 from cinema_service import service
 from cinema_service.clients import RemoteFailure
-from cinema_service.models import Showtime
+from cinema_service.models import CinemaRoom, Showtime
 from test_cinema_protocol import seed, Peer
 
 
@@ -88,3 +88,35 @@ def test_inventory_export_includes_closed_and_past_with_independent_coverage(cin
         second = service.list_seat_inventories(db, after_id=1, limit=1)
         assert [s['showtime_id'] for s in second['items']] == [2]
         assert not second['has_more'] and second['next_after_id'] is None
+
+
+def test_seat_create_reopens_active_shows_before_syncing_closed_history(cinema_store, booking_store):
+    seed(cinema_store)
+    with Session(cinema_store) as db:
+        db.get(CinemaRoom, 1).capacity = 2
+        past = db.get(Showtime, 1)
+        past.show_date = date.today() - timedelta(days=1)
+        past.sales_state = 'CLOSED'
+        db.commit()
+    peer = InventoryPeer(booking_store)
+    created = service.mutate(cinema_store, peer, 'SHOW_CREATE', new_show(), 1, None)
+    assert created['sales_state'] == 'OPEN'
+    synced_order = []
+    original_sync = peer.sync_seat_inventory
+
+    def ordered_sync(config):
+        synced_order.append(config.showtime_id)
+        if config.showtime_id == 1:
+            raise RemoteFailure(503, 'past show failed')
+        return original_sync(config)
+
+    peer.sync_seat_inventory = ordered_sync
+    with pytest.raises(HTTPException) as exc:
+        service.mutate(cinema_store, peer, 'SEAT_CREATE', dict(seat_name='A2', seat_type_id=1), 1, None)
+    assert exc.value.status_code == 503
+    assert exc.value.detail['affected_showtime_ids'] == [1]
+    assert synced_order == [created['id'], 1]
+    with Session(cinema_store) as db:
+        assert db.get(Showtime, created['id']).sales_state == 'OPEN'
+    with BookingSession(booking_store) as db:
+        assert [r.seat_id for r in db.scalars(select(SeatStatus).where(SeatStatus.showtime_id == created['id']).order_by(SeatStatus.seat_id))] == [1, 2]

@@ -62,10 +62,13 @@ try {
   assert.equal(seats.status(), 200);
   const a1 = (await seats.json()).find(seat => seat.seat_name === 'A1');
   assert.equal(a1.status, 'AVAILABLE');
-  held = { showtime_id: card.showtime_id, seat_ids: [a1.seat_id] };
   const hold = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/seats/hold'));
   await page.getByRole('button', { name: /^Ghế A1,/ }).click();
-  assert.equal((await hold).status(), 200);
+  const holdResponse = await hold;
+  assert.equal(holdResponse.status(), 200);
+  const holdBody = await holdResponse.json();
+  assert.ok(holdBody[0]?.hold_token);
+  held = { showtime_id: card.showtime_id, seat_ids: [a1.seat_id], hold_token: holdBody[0].hold_token };
   const selected = page.getByRole('button', { name: /^Ghế A1,/ });
   await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.getAttribute('aria-label')?.startsWith('Ghế A1,') && button.getAttribute('aria-pressed') === 'true'));
   await page.screenshot({ path: resolve(evidence, 'seat-selected.png'), fullPage: true });
@@ -104,7 +107,7 @@ try {
   console.error('Live AI check failed:', error.message);
   throw error;
 } finally {
-  if (held) {
+  if (held?.hold_token) {
     await page.evaluate(async payload => {
       const user = JSON.parse(localStorage.getItem('userInfo') || 'null');
       if (user?.access_token) await fetch('/api/seats/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer '+user.access_token }, body: JSON.stringify(payload) });

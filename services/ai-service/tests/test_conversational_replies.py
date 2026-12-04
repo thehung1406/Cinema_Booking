@@ -360,7 +360,16 @@ def test_planner_failure_logs_type_without_question_or_sensitive_details(session
     def fail(*args):
         raise error
     monkeypatch.setattr(llm, 'plan', fail)
-    result = turn(session, 'Lịch chiếu Dune tại CGV Landmark 81 ngày mai', provider='openai')
+    monkeypatch.setattr(chat.logger, 'propagate', True)
+    with caplog.at_level('WARNING', logger='cinema.ai'):
+        result = turn(session, 'Lịch chiếu Dune tại CGV Landmark 81 ngày mai', provider='openai')
     assert result['mode'] == 'model_unavailable' and result['status'] == 'ok'
     assert 'planner_unavailable' in caplog.text and type(error).__name__ in caplog.text
     assert 'sensitive' not in caplog.text and 'Lịch chiếu Dune' not in caplog.text
+
+
+def test_invalid_hour_in_title_does_not_fail_clock_parsing(session):
+    assert chat.showtime_clock('gia ve phim 48 gio tai cgv hom nay') is None
+    assert chat.showtime_clock('gia ve phim 48 gio suat 14h') == '14:00'
+    result = turn(session, 'Giá vé phim 48 Giờ tại CGV Landmark 81 ngày mai')
+    assert 'status' in result

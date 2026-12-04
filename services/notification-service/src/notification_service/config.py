@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     def validate_smtp(self):
         if bool(self.smtp_user) != bool(self.smtp_password):
             raise ValueError("SMTP user/password must both be configured or both empty")
+        if self.smtp_user and not self.smtp_tls and self.smtp_host.lower() not in {"localhost", "127.0.0.1", "mailpit"}:
+            raise ValueError("SMTP authentication requires TLS")
         if self.lease_seconds < self.smtp_timeout_seconds * 10:
             raise ValueError("Delivery lease must exceed bounded SMTP operations")
         return self

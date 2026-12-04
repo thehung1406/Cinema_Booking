@@ -2,7 +2,9 @@ from html.parser import HTMLParser
 from types import SimpleNamespace
 
 import pytest
+from pydantic import ValidationError
 
+from notification_service.config import Settings
 from notification_service.delivery import EmailData
 from notification_service.email import build_message, send
 
@@ -117,3 +119,19 @@ def test_smtp_uses_starttls_before_login_and_sends_html(email_data, monkeypatch)
         ("login", "sender@example.com", "test-only-password"),
         ("send", "multipart/alternative"),
     ]
+
+
+def test_smtp_auth_requires_tls_for_remote_hosts():
+    with pytest.raises(ValidationError):
+        Settings(
+            database_url="sqlite://", smtp_host="smtp.gmail.com", smtp_port=587,
+            smtp_user="a@example.com", smtp_password="secret", smtp_tls=False,
+        )
+    assert Settings(
+        database_url="sqlite://", smtp_host="smtp.gmail.com", smtp_port=587,
+        smtp_user="a@example.com", smtp_password="secret", smtp_tls=True,
+    ).smtp_tls is True
+    assert Settings(
+        database_url="sqlite://", smtp_host="mailpit", smtp_port=1025,
+        smtp_user="local", smtp_password="secret", smtp_tls=False,
+    ).smtp_tls is False

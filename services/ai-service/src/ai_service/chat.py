@@ -295,13 +295,12 @@ def showtime_ordinal(message_text):
 
 
 def showtime_clock(message_text):
-    match = re.search(r'\b(\d{1,2})(?::(\d{2})|\s*(?:h|gio)(?:\s*(\d{2}))?)\b', message_text)
-    if not match:
-        return None
-    try:
-        return time(int(match[1]), int(match[2] or match[3] or 0)).strftime('%H:%M')
-    except ValueError:
-        raise HTTPException(422, 'Giờ xem không hợp lệ')
+    for match in re.finditer(r'\b(\d{1,2})(?::(\d{2})|\s*(?:h|gio)(?:\s*(\d{2}))?)\b', message_text):
+        try:
+            return time(int(match[1]), int(match[2] or match[3] or 0)).strftime('%H:%M')
+        except ValueError:
+            continue
+    return None
 
 
 def lookup_ordinal_in_scope(reader, context, ordinal, evening):

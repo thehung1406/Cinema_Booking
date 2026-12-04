@@ -14,6 +14,13 @@ export function bookingCommand(message) {
   return { ordinal, seatNames: match[2]?.toUpperCase().split(/[\s,]+/) || [] };
 }
 
+export function shouldInterceptBookingCommand(messages, command) {
+  if (!command) return false;
+  const lastAssistant = messages.findLast(message => message.role === 'assistant');
+  const awaitingClarification = lastAssistant?.status === 'needs_clarification' || Boolean(lastAssistant?.missing_fields?.length);
+  return !(awaitingClarification && !command.seatNames.length);
+}
+
 export function showtimeAtOrdinal(messages, ordinal) {
   const latest = messages.findLast(message => message.showtime_options || message.cards?.length
     || message.tool === 'get_showtimes' || message.tool === 'react_lookup');

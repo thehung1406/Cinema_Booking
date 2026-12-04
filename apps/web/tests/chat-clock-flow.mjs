@@ -8,7 +8,7 @@ const browser = await chromium.launch({ headless: true,
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:5173';
 
 try {
-  for (const scenario of ['schedule', 'recommendation', 'ambiguous', 'stale', 'question']) {
+  for (const scenario of ['schedule', 'recommendation', 'ambiguous', 'stale', 'question', 'clarification']) {
     const page = await browser.newPage();
     const errors = [], opened = [], writes = [];
     let chats = 0;
@@ -29,6 +29,14 @@ try {
         if (scenario === 'recommendation') body = { ...body, tool: null, sources: [], cards: [
           { ...show, showtime_id: 80, party_size: 1, available_seats: 5, min_ticket_price: '90000', minimum_total: '90000', url: '/seat-selection/80' }] };
         if (request.postDataJSON().message === 'Đổi ngày tra cứu') body = { ...body, sources: [], cards: [], answer: 'Chưa có suất.', showtime_options: true };
+        if (scenario === 'clarification' && chats === 2) {
+          body = { conversation_id: '11111111-1111-4111-8111-111111111111', context: {},
+            answer: 'Bạn muốn tra suất nào?', status: 'needs_clarification', missing_fields: ['showtime_id'] };
+        }
+        if (scenario === 'clarification' && chats === 3) {
+          body = { conversation_id: '11111111-1111-4111-8111-111111111111', context: { showtime_id: 80 },
+            answer: 'Giá vé suất 10:00 là 90.000 VND.', status: 'ok', tool: 'get_ticket_prices' };
+        }
       }
       if (path.startsWith('/showtimes/')) { opened.push(path); body = show; }
       if (path.startsWith('/seats/showtime/')) body = [{ seat_id: 4, seat_name: 'A5', price: 90000, status: 'AVAILABLE' }];
@@ -47,6 +55,19 @@ try {
     if (scenario === 'stale') {
       await ask('Đổi ngày tra cứu');
       await dialog.getByText('Chưa có suất.', { exact: true }).waitFor();
+    }
+    if (scenario === 'clarification') {
+      await ask('Giá vé phim mới');
+      await dialog.getByText('Bạn muốn tra suất nào?', { exact: true }).waitFor();
+      await ask('suất 10h');
+      await dialog.getByText('Giá vé suất 10:00 là 90.000 VND.', { exact: true }).waitFor();
+      assert.equal(chats, 3);
+      assert.equal(opened.length, 0);
+      assert.deepEqual(writes, []);
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`PASS ${scenario}`);
+      continue;
     }
     await ask(scenario === 'question' ? 'Giá vé suất 10 giờ' : 'tôi muốn xem suất 10 giờ');
     if (['ambiguous', 'stale'].includes(scenario)) {

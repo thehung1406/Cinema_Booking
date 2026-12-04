@@ -145,7 +145,7 @@ export default function FoodSelection() {
       sessionStorage.removeItem(scope); setPendingCheckout(null);
       navigate(`/payment/${r.data.bookingId}`, { replace: true });
     } catch (e) {
-      if ([400, 422].includes(e.response?.status)) {
+      if ([400, 404, 409, 422].includes(e.response?.status) && e.response?.data?.detail?.code !== "SEAT_LOCK_BUSY") {
         sessionStorage.removeItem(scope); setPendingCheckout(null);
       } else if (submitted) setPendingCheckout(submitted);
       if (e.response?.status === 401) {

@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlmodel import Session
 from booking_service import reservations, sales
 from booking_service.models import SeatStatus
@@ -199,3 +199,29 @@ def test_finalize_rechecks_previously_held_requested_seat(stock, monkeypatch):
             pending.result(timeout=5)
     with Session(stock) as db:
         assert all(r.status == 'AVAILABLE' for r in db.scalars(select(SeatStatus)))
+
+
+def test_availability_is_read_only_and_hides_expired_holds(stock, monkeypatch):
+    with Session(stock) as db:
+        reservations.hold(db, 1, [1], 1)
+        row = db.scalar(select(SeatStatus).where(SeatStatus.seat_id == 1))
+        row.hold_expired_at = reservations.now() - timedelta(seconds=1)
+        db.commit()
+    monkeypatch.setattr(reservations.settings, 'writes_enabled', False)
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement.lower().strip())
+
+    event.listen(stock, 'before_cursor_execute', record)
+    try:
+        with Session(stock) as db:
+            seats = reservations.availability(db, 1, user_id=1)
+    finally:
+        event.remove(stock, 'before_cursor_execute', record)
+    seat_one = next(s for s in seats if s['seat_id'] == 1)
+    assert seat_one['status'] == 'AVAILABLE'
+    assert seat_one['hold_expired_at'] is None
+    assert seat_one['is_held_by_me'] is False
+    assert seat_one['hold_token'] is None
+    assert not any('pg_advisory' in sql or 'for update' in sql or sql.startswith('update ') for sql in statements)
