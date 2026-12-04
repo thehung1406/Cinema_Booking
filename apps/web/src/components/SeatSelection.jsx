@@ -3,19 +3,10 @@ import { useParams, useNavigate } from "react-router-dom";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import api from "../config/api";
 import { getCurrentUser } from "../services/authStorage";
-import { formatCurrency, formatDate, formatTime } from "../utils/formatters";
+import { formatCurrency, formatDate, formatTime, formatSeatType as typeLabel } from "../utils/formatters";
 import { BookingSteps, Button, PageState, Poster } from "./ui/Primitives";
+import SeatMap from "./ui/SeatMap";
 
-const typeLabel = (type) =>
-  ({
-    vip: "VIP",
-    premium: "VIP",
-    couple: "Đôi",
-    standard: "Thường",
-    normal: "Thường",
-  })[type?.toLowerCase()] ||
-  type ||
-  "Chưa cập nhật";
 export default function SeatSelection() {
   const { showtimeId } = useParams();
   const navigate = useNavigate();
@@ -107,6 +98,7 @@ export default function SeatSelection() {
         await api.post("/seats/release", {
           showtime_id: parseInt(showtimeId),
           seat_ids: [seat.seat_id],
+          hold_token: seat.hold_token,
           ...(seat.hold_expired_at ? { hold_expired_at: seat.hold_expired_at } : {}),
         });
         setSelectedSeats((prev) => prev.filter((id) => id !== seat.seat_id));
@@ -118,6 +110,7 @@ export default function SeatSelection() {
                   status: "AVAILABLE",
                   is_held_by_me: false,
                   hold_expired_at: null,
+                  hold_token: null,
                 }
               : s,
           ),
@@ -137,6 +130,7 @@ export default function SeatSelection() {
                   status: "HOLD",
                   is_held_by_me: true,
                   hold_expired_at: hold?.hold_expired_at || s.hold_expired_at,
+                  hold_token: hold?.hold_token,
                 }
               : s,
           ),
@@ -147,7 +141,7 @@ export default function SeatSelection() {
       setNotification(
         typeof detail === "string"
           ? detail
-          : "Không thể giữ hoặc hủy ghế. Vui lòng thử lại.",
+          : detail?.message || "Không thể giữ hoặc hủy ghế. Vui lòng thử lại.",
       );
       try {
         const r = await api.get(`/seats/showtime/${showtimeId}`);
@@ -178,7 +172,8 @@ export default function SeatSelection() {
     const user = requireUser();
     if (!user) return;
     navigate(`/food-selection/${showtimeId}`, {
-      state: { selectedSeatIds: chosen.map((s) => s.seat_id) },
+      state: { selectedSeatIds: chosen.map((s) => s.seat_id), holdToken: chosen[0]?.hold_token,
+        holdExpiredAt: chosen[0]?.hold_expired_at },
     });
   };
   if (loading) return <PageState loading title="Đang tải sơ đồ ghế…" />;
@@ -190,11 +185,6 @@ export default function SeatSelection() {
         onRetry={() => setAttempt((v) => v + 1)}
       />
     );
-  const rows = [
-    ...new Set(
-      seatData.map((s) => s.seat_name?.match(/^[^0-9]+/)?.[0]).filter(Boolean),
-    ),
-  ].sort();
   return (
     <div className="shell page-section">
       <BookingSteps current={1} />
@@ -268,110 +258,8 @@ export default function SeatSelection() {
                 tiếp tục.
               </div>
             )}
-            <div className="screen">Màn hình</div>
-            {!seatData.length ? (
-              <PageState title="Chưa có sơ đồ ghế cho suất chiếu này" />
-            ) : (
-              <div
-                className="seat-scroll"
-                role="region"
-                aria-label="Sơ đồ ghế có thể cuộn ngang"
-                tabIndex={0}
-              >
-                <div className="seat-map">
-                  {rows.map((row) => (
-                    <div key={row} className="flex gap-2 items-center">
-                      <span
-                        className="w-6 text-sm font-bold shrink-0"
-                        aria-hidden="true"
-                      >
-                        {row}
-                      </span>
-                      {seatData
-                        .filter(
-                          (s) =>
-                            s.seat_name?.startsWith(row) &&
-                            s.seat_name.match(/^[^0-9]+/)?.[0] === row,
-                        )
-                        .sort(
-                          (a, b) =>
-                            parseInt(a.seat_name.replace(row, "")) -
-                            parseInt(b.seat_name.replace(row, "")),
-                        )
-                        .map((seat) => {
-                          const selected = selectedSeats.includes(seat.seat_id);
-                          const booked = ["BOOKED", "UNAVAILABLE"].includes(seat.status);
-                          const held = seat.status === "HOLD" && !selected;
-                          const type = seat.seat_type?.toLowerCase();
-                          const state = booked
-                            ? "Đã đặt"
-                            : selected
-                              ? "Đang chọn"
-                              : held
-                                ? "Đang giữ"
-                                : seat.status === "AVAILABLE"
-                                  ? "Trống"
-                                  : "Không khả dụng";
-                          const style = booked
-                            ? "seat-booked"
-                            : selected
-                              ? "seat-selected"
-                              : held
-                                ? "seat-held"
-                                : ["vip", "premium"].includes(type)
-                                  ? "seat-vip"
-                                  : type === "couple"
-                                    ? "seat-couple"
-                                    : "seat-standard";
-                          return (
-                            <button
-                              key={seat.seat_id}
-                              className={`seat ${style}`}
-                              aria-pressed={selected}
-                              aria-busy={busySeat === seat.seat_id || undefined}
-                              aria-label={`Ghế ${seat.seat_name}, ${typeLabel(seat.seat_type)}, ${formatCurrency(seat.price)}, ${state}`}
-                              title={`${typeLabel(seat.seat_type)} · ${formatCurrency(seat.price)} · ${state}`}
-                              disabled={
-                                booked ||
-                                held ||
-                                (!selected && seat.status !== "AVAILABLE") ||
-                                busySeat !== null
-                              }
-                              onClick={() => handleSeatClick(seat)}
-                            >
-                              {busySeat === seat.seat_id ? "…" : seat.seat_name}
-                            </button>
-                          );
-                        })}
-                      <span
-                        className="w-6 text-sm font-bold shrink-0"
-                        aria-hidden="true"
-                      >
-                        {row}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="flex flex-wrap justify-center gap-x-5 gap-y-3 mt-6">
-              {[
-                ["seat-standard", "Trống / Thường"],
-                ["seat-vip", "Trống / VIP"],
-                ["seat-couple", "Trống / Đôi"],
-                ["seat-selected", "Đang chọn"],
-                ["seat-held", "Đang giữ"],
-                ["seat-booked", "Đã đặt"],
-              ].map(([style, label]) => (
-                <div className="flex items-center gap-2 text-xs" key={label}>
-                  <span
-                    className={`seat ${style} !w-4 !h-4`}
-                    aria-hidden="true"
-                  />
-                  {label}
-                </div>
-              ))}
-            </div>
+            <SeatMap seats={seatData} selectedSeatIds={selectedSeats}
+              onSelect={handleSeatClick} busySeatId={busySeat} />
           </section>
         </div>
         <aside className="surface booking-summary">

@@ -5,9 +5,10 @@ import { getCurrentUser } from '../services/authStorage';
 import { attemptScope, readAttempt, saveAttempt } from '../services/checkoutAttempt';
 import { checkoutPayload, seatIdsForCommand } from '../services/chatBooking';
 import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
+import SeatMap from './ui/SeatMap';
 
-const errorText = (error, fallback) => typeof error.response?.data?.detail === 'string' ? error.response.data.detail : fallback;
-const orderScope = (userId, showtimeId, seatIds, holdExpiredAt = '') => `ai:${attemptScope(userId, showtimeId, seatIds, holdExpiredAt)}`;
+const errorText = (error, fallback) => typeof error.response?.data?.detail === 'string' ? error.response.data.detail : error.response?.data?.detail?.message || fallback;
+const orderScope = (userId, showtimeId, seatIds, holdExpiredAt = '', holdToken = '') => `ai:${attemptScope(userId, showtimeId, seatIds, holdExpiredAt, holdToken)}`;
 const formatAmount = value => formatCurrency(value, 2);
 const isHeldByCustomer = seat => seat.status === 'HOLD' && seat.is_held_by_me;
 
@@ -23,7 +24,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
   const [choosingFood, setChoosingFood] = useState(false);
   const [pending, setPending] = useState(() => {
     if (!draft.seatIds?.length || !draft.holdExpiredAt) return null;
-    const scope = orderScope(userId, showtimeId, draft.seatIds, draft.holdExpiredAt);
+    const scope = orderScope(userId, showtimeId, draft.seatIds, draft.holdExpiredAt, draft.holdToken);
     const item = readAttempt(sessionStorage, scope);
     return item ? { ...item, scope } : null;
   });
@@ -131,7 +132,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       pendingSeatHolds.set(holdScope, request);
       const { data } = await request;
       if (!mounted.current) return;
-      onSeatIds(data.map(seat => seat.seat_id), data[0]?.hold_expired_at || null);
+      onSeatIds(data.map(seat => seat.seat_id), data[0]?.hold_expired_at || null, data[0]?.hold_token || null);
       refresh();
     } catch (exception) {
       if (!mounted.current) return;
@@ -162,6 +163,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     try {
       await api.post('/ai/booking/release', {
         showtime_id: showtimeId, seat_ids: held.map(seat => seat.seat_id),
+        hold_token: held[0].hold_token,
         ...(held[0]?.hold_expired_at ? { hold_expired_at: held[0].hold_expired_at } : {}),
       }, { timeout: 9000 });
       if (!mounted.current) return;
@@ -190,11 +192,12 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     setCheckoutConflict(false);
     const seatIds = pending?.payload?.seats?.map(seat => seat.seat_id) || held.map(seat => seat.seat_id);
     const holdExpiredAt = held[0]?.hold_expired_at || draft.holdExpiredAt || '';
-    const scope = pending?.scope || orderScope(userId, showtimeId, seatIds, holdExpiredAt);
+    const holdToken = held[0]?.hold_token || draft.holdToken || '';
+    const scope = pending?.scope || orderScope(userId, showtimeId, seatIds, holdExpiredAt, holdToken);
     let attempt = pending;
     try {
       if (!attempt) {
-        onSeatIds(seatIds, holdExpiredAt || null);
+        onSeatIds(seatIds, holdExpiredAt || null, holdToken || null);
         attempt = { ...saveAttempt(sessionStorage, scope, preview, crypto.randomUUID()), scope };
       }
       setPending(attempt);
@@ -208,7 +211,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     } catch (exception) {
       if (!mounted.current) return;
       setError(errorText(exception, 'Chưa nhận được kết quả tạo đơn. Hãy thử lại yêu cầu này.'));
-      if ([400, 404, 409, 422].includes(exception.response?.status)) {
+      if ([400, 404, 409, 422].includes(exception.response?.status) && exception.response?.data?.detail?.code !== 'SEAT_LOCK_BUSY') {
         setCheckoutConflict(exception.response.status === 409);
         sessionStorage.removeItem(scope);
         setPending(null);
@@ -278,12 +281,8 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     </> : <>
       {busy ? <p role="status">Đang giữ ghế…</p> :
         <p>Đã chọn {selected.length} ghế{draft.partySize ? ` · yêu cầu ban đầu ${draft.partySize} vé` : ''}. Gõ “ghế A5 A6” để giữ ngay.</p>}
-      <div className="assistant-booking-seats" role="group" aria-label="Ghế của suất chiếu">
-        {seats.map(seat => <button type="button" key={seat.seat_id} className="assistant-direct-link"
-          aria-label={`Ghế ${seat.seat_name}, ${seat.status === 'AVAILABLE' ? formatAmount(seat.price) : 'không khả dụng'}`}
-          aria-pressed={selected.includes(seat.seat_id)} disabled={busy || seat.status !== 'AVAILABLE' || (selected.length === 20 && !selected.includes(seat.seat_id))}
-          onClick={() => setSelected(old => old.includes(seat.seat_id) ? old.filter(id => id !== seat.seat_id) : [...old, seat.seat_id])}>{seat.seat_name}</button>)}
-      </div>
+      <SeatMap seats={seats} selectedSeatIds={selected} disabled={busy} maxSelected={20}
+        onSelect={seat => setSelected(old => old.includes(seat.seat_id) ? old.filter(id => id !== seat.seat_id) : [...old, seat.seat_id])} />
       <div className="assistant-booking-actions">
         <button type="button" className="assistant-primary" onClick={() => hold(selected)} disabled={busy || !selected.length}>Giữ ghế</button>
         <button type="button" className="assistant-direct-link" onClick={onDiscard} disabled={busy}>Đóng bước đặt vé</button>

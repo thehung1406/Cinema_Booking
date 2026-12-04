@@ -74,7 +74,7 @@ def verify_user_holds(db, show_id, user_id, seat_ids, configuration_digest, *, h
     return rows[0].hold_expired_at if len(deadlines) == 1 else None
 
 
-def release_booking(db, booking, _reservation_status=None):
+def release_booking(db, booking):
     TicketService.cancel_pending(db, booking.id)
     ids = list(db.scalars(select(Ticket.seat_id).where(Ticket.booking_id == booking.id).order_by(Ticket.seat_id)))
     stamp = db_now(db)
@@ -221,29 +221,25 @@ def release(db, show_id, seat_ids, user_id, *, hold_token, cancel_all=False, exp
 
 
 def availability(db, show_id, user_id=None, *, config=None):
-    if not settings.writes_enabled:
-        raise HTTPException(503, 'Booking đang chuyển dữ liệu')
     db.rollback()
     config = config if config is not None else configuration(db, show_id)
-    try:
-        expire_show(db, show_id)
-        rows = {r.seat_id: r for r in require_inventory(db, config)}
-        pending_tokens = {r.hold_token for r in rows.values() if r.hold_attempt_id}
-        result = []
-        for seat in config.seats:
-            row = rows[seat.id]
-            status = row.status
-            mine = status == 'HOLD' and row.hold_by_user_id == user_id and row.hold_token not in pending_tokens
-            if status == 'AVAILABLE' and (not config.accepts_new_booking or config.room.status != 'ACTIVE' or seat.status != 'ACTIVE'):
-                status = 'UNAVAILABLE'
-            result.append(dict(seat_id=seat.id, seat_name=seat.seat_name, seat_type=seat.seat_type,
-                price=float(seat.price), status=status, hold_expired_at=row.hold_expired_at,
-                is_held_by_me=mine, hold_token=row.hold_token if mine else None))
-        db.commit()
-        return result
-    except Exception:
-        db.rollback()
-        raise
+    stamp = db_now(db)
+    rows = {r.seat_id: r for r in require_inventory(db, config)}
+    pending_tokens = {r.hold_token for r in rows.values()
+                      if r.hold_attempt_id and r.status == 'HOLD' and r.hold_expired_at > stamp}
+    result = []
+    for seat in config.seats:
+        row = rows[seat.id]
+        expired = row.status == 'HOLD' and row.hold_expired_at <= stamp
+        status = 'AVAILABLE' if expired else row.status
+        hold_expired_at = None if expired else row.hold_expired_at
+        mine = status == 'HOLD' and row.hold_by_user_id == user_id and row.hold_token not in pending_tokens
+        if status == 'AVAILABLE' and (not config.accepts_new_booking or config.room.status != 'ACTIVE' or seat.status != 'ACTIVE'):
+            status = 'UNAVAILABLE'
+        result.append(dict(seat_id=seat.id, seat_name=seat.seat_name, seat_type=seat.seat_type,
+            price=float(seat.price), status=status, hold_expired_at=hold_expired_at,
+            is_held_by_me=mine, hold_token=row.hold_token if mine else None))
+    return result
 
 
 def book_seats_pessimistic(db, booking, seat_ids):

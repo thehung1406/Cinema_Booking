@@ -29,8 +29,15 @@ function EntityPage({ resource, title, description, createLabel, columns, defaul
   const writeEntity = async (write) => {
     try {
       await write();
+      return true;
     } catch (error) {
       if (resource === "showtimes" && [409, 503].includes(error.response?.status)) list.reload();
+      const detail = error.response?.data?.detail;
+      if (detail?.code === 'SEAT_INVENTORY_NOT_READY') {
+        setEditor(null);
+        setNotice(`Suất ${(detail.affected_showtime_ids || [detail.showtime_id]).map(id => `#${id}`).join(', ')} đã được lưu và đang đóng. Hãy chọn Đồng bộ ghế rồi mở bán lại.`);
+        return false;
+      }
       throw error;
     }
   };
@@ -53,8 +60,7 @@ function EntityPage({ resource, title, description, createLabel, columns, defaul
     </section>
     {editor && <Editor title={editor.id ? `Cập nhật ${title.toLowerCase()}` : createLabel} initial={pick(editor, defaults(data))}
       onClose={() => setEditor(null)} onSave={async (value) => {
-        await writeEntity(() => api[editor.id ? "put" : "post"](`/admin/${resource}${editor.id ? `/${editor.id}` : ""}`, prepare(value)));
-        refresh();
+        if (await writeEntity(() => api[editor.id ? "put" : "post"](`/admin/${resource}${editor.id ? `/${editor.id}` : ""}`, prepare(value)))) refresh();
       }}>{(value, set, setValue) => fields(value, set, setValue, data, editor)}</Editor>}
     {deleting && <ConfirmAction title="Xác nhận xóa" description={`Xóa ${deleting.title || deleting.name || "suất chiếu này"}? Dữ liệu đang được sử dụng sẽ được hệ thống bảo vệ.`}
       onClose={() => setDeleting(null)} onConfirm={async () => {
@@ -140,7 +146,7 @@ function SalesAction({ row, onChanged, onError }) {
     setBusy(true);
     onError("");
     try {
-      await api.post(`/admin/showtimes/${row.id}/sales/${action}`);
+      await api.post(action === 'sync' ? `/admin/showtimes/${row.id}/seat-inventory/sync` : `/admin/showtimes/${row.id}/sales/${action}`);
       onChanged();
     } catch (err) {
       onError(`Suất chiếu #${row.id}. ${errorText(err)}`);
@@ -154,6 +160,7 @@ function SalesAction({ row, onChanged, onError }) {
     {(open || row.status === "ACTIVE") && <button disabled={busy} onClick={() => submit(open ? "close" : "open")}>
       {open ? "Đóng nhận hold" : "Mở nhận hold"}
     </button>}
+    <button disabled={busy} onClick={() => submit('sync')}>Đồng bộ ghế</button>
   </>;
 }
 
@@ -237,8 +244,15 @@ export function SeatsPage() {
     </section>
     {editor && <Editor title={editor.id ? `Sửa ghế ${editor.seat_name}` : "Thêm ghế"} initial={{ seat_name: editor.seat_name || "", seat_type_id: editor.seat_type_id || "", status: editor.status || "ACTIVE" }} onClose={() => setEditor(null)}
       onSave={async (value) => {
-        await api[editor.id ? "put" : "post"](`/admin/rooms/${roomId}/seats${editor.id ? `/${editor.id}` : ""}`, numbers(value, ["seat_type_id"]));
-        list.reload(); setNotice("Đã lưu ghế.");
+        try {
+          await api[editor.id ? "put" : "post"](`/admin/rooms/${roomId}/seats${editor.id ? `/${editor.id}` : ""}`, numbers(value, ["seat_type_id"]));
+          list.reload(); setNotice("Đã lưu ghế.");
+        } catch (error) {
+          const detail = error.response?.data?.detail;
+          if (detail?.code !== 'SEAT_INVENTORY_NOT_READY') throw error;
+          list.reload(); setEditor(null);
+          setNotice(`Ghế đã được lưu. Suất ${(detail.affected_showtime_ids || [detail.showtime_id]).map(id => `#${id}`).join(', ')} đang đóng; hãy vào Lịch chiếu để Đồng bộ ghế rồi mở bán lại nếu cần.`);
+        }
       }}>{(value, set) => <>
         <Field label="Vị trí ghế *" placeholder="Ví dụ: A1" required maxLength={10} pattern="[A-Za-z]+[1-9][0-9]*" value={value.seat_name} onChange={set("seat_name")} />
         <Field label="Trạng thái ghế" value={value.status} onChange={set("status")}><option value="ACTIVE">Hoạt động</option><option value="INACTIVE">Tạm ngừng bán</option></Field>

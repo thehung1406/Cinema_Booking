@@ -18,6 +18,7 @@ from ai_support import FakeCache
 
 HEADERS = {"Authorization": "Bearer customer-token"}
 DEADLINE = "2030-04-01T18:20:00Z"
+HOLD_TOKEN = "00000000-0000-0000-0000-000000000001"
 
 
 def test_booking_policy_takes_precedence_over_booking_request():
@@ -65,14 +66,14 @@ def test_booking_writes_preserve_customer_authorization_and_idempotency(client_f
         calls.append(request.url.path)
         if request.url.path == "/seats/hold":
             assert payload == {"showtime_id": 11, "seat_ids": [4], "require_exact_selection": True}
-            return httpx.Response(200, json=[dict(seat_id=4, seat_name="A5", status="HOLD", hold_expired_at=DEADLINE)])
+            return httpx.Response(200, json=[dict(seat_id=4, seat_name="A5", status="HOLD", hold_expired_at=DEADLINE, hold_token=HOLD_TOKEN)])
         if request.url.path == "/bookings":
             assert request.headers["idempotency-key"] == "same-confirmation"
             assert payload["userId"] == 7 and payload["paymentMethod"] == "Online"
             assert "reservationId" not in payload
             assert payload["foodItems"] == [{"food_item_id": 3, "quantity": 2}]
             return httpx.Response(201, json={"bookingId": 77, "expiresAt": DEADLINE, "userId": 7})
-        assert request.url.path == "/seats/release" and payload == {"showtime_id": 11, "seat_ids": [4]}
+        assert request.url.path == "/seats/release" and payload == {"showtime_id": 11, "seat_ids": [4], "hold_token": HOLD_TOKEN}
         return httpx.Response(200, json={"released_seats": 1, "message": "Đã hủy giữ 1 ghế"})
 
     with client_factory(owner) as client:
@@ -81,8 +82,8 @@ def test_booking_writes_preserve_customer_authorization_and_idempotency(client_f
         assert client.post("/ai/booking/hold", headers=HEADERS, json=body | {"seat_ids": [4, 4]}).status_code == 422
         held = client.post("/ai/booking/hold", headers=HEADERS, json=body)
         assert held.status_code == 200 and held.json()[0]["hold_expired_at"] == DEADLINE
-        assert client.post("/ai/booking/release", headers=HEADERS, json=body).status_code == 200
-        checkout = {"showtime_id": 11, "total_amount": "190000.00",
+        assert client.post("/ai/booking/release", headers=HEADERS, json=body | {"hold_token": HOLD_TOKEN}).status_code == 200
+        checkout = {"showtime_id": 11, "hold_token": HOLD_TOKEN, "total_amount": "190000.00",
                     "seats": [{"seat_id": 4, "price": "90000.00"}], "food_items": [{"food_item_id": 3, "quantity": 2}]}
         headers = HEADERS | {"Idempotency-Key": "same-confirmation"}
         assert client.post("/ai/booking/checkout", headers=headers, json=checkout | {"userId": 42}).status_code == 422

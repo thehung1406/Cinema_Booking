@@ -469,15 +469,16 @@ def sync_showtime_inventory(db, clients, show):
 
 
 def _sync_inventory_group(db, clients, shows):
-    try:
-        result = None
-        for show in shows:
+    result = None
+    for idx, show in enumerate(shows):
+        try:
             result = sync_showtime_inventory(db, clients, show)
-        return result
-    except RemoteFailure as exc:
-        raise HTTPException(503, dict(code='SEAT_INVENTORY_NOT_READY',
-            message='Suất đã được lưu nhưng chưa sẵn sàng mở bán. Hãy thử đồng bộ ghế rồi mở bán lại.',
-            showtime_id=shows[0].id, affected_showtime_ids=[s.id for s in shows])) from exc
+        except RemoteFailure as exc:
+            remaining = shows[idx:]
+            raise HTTPException(503, dict(code='SEAT_INVENTORY_NOT_READY',
+                message='Suất đã được lưu nhưng chưa sẵn sàng mở bán. Hãy thử đồng bộ ghế rồi mở bán lại.',
+                showtime_id=show.id, affected_showtime_ids=[s.id for s in remaining])) from exc
+    return result
 
 
 def repair_seat_inventory(engine, clients, showtime_id):
@@ -572,11 +573,16 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                 db.commit()
 
                 if seed_shows:
-                    _sync_inventory_group(db, clients, seed_shows)
-                    for affected in seed_shows:
-                        if affected.id in reopen and may_open(snapshot(db, affected)):
-                            affected.sales_state = 'OPEN'
-                    db.commit()
+                    priority = [s for s in seed_shows if s.id in reopen]
+                    rest = [s for s in seed_shows if s.id not in reopen]
+                    if priority:
+                        _sync_inventory_group(db, clients, priority)
+                        for affected in priority:
+                            if may_open(snapshot(db, affected)):
+                                affected.sales_state = 'OPEN'
+                        db.commit()
+                    if rest:
+                        _sync_inventory_group(db, clients, rest)
 
                 if kind == "PRICE_DELETE":
                     return {"message": "Đã xóa loại ghế"}

@@ -1,10 +1,11 @@
-"""The model selects evidence IDs; exact evidence text is rendered as the answer.
+"""Owner data controls actions; optional source-checked prose presents public lookups.
 
 No model-generated action, URL, policy, price or SQL is executed or accepted.
 Redis is used for rate limiting, never raw conversation text.
 PostgreSQL persists conversations, messages and the authoritative context.
 """
 import json
+import logging
 import re
 from datetime import datetime, timedelta, time
 from decimal import Decimal
@@ -19,15 +20,17 @@ from .booking_tools import SAVED_LOOKUP, is_personal_order
 from .models import AIConversation, AIMessage
 from .models import utcnow
 from .schemas import ToolCall, ToolContext
-from .tools import validate_context, missing_fields, run_tool
+from .tools import missing_fields, run_tool
 from .rag import folded
 from .knowledge_retrieval import retrieve_knowledge
 from .history import owned_conversation, recent_messages as load_recent_messages
+from .replies import compose_reply, lookup_fallback, PUBLIC_LOOKUPS
 
 LABELS = {"film_id": "phim", "theater_id": "rạp", "show_date": "ngày xem", "showtime_id": "mã suất chiếu"}
 # Owner reads have a 20-second deadline and the browser waits 30 seconds.
-PLANNER_TIMEOUT = 5
+PLANNER_TIMEOUT = 8
 CHAT_INFERENCE_BUDGET = 16
+logger = logging.getLogger('cinema.ai')
 RECOMMENDATION_FILTERS = ("show_date", "genre", "party_size", "budget_amount", "budget_scope", "start_after")
 SHOWTIME_SCOPE = ("film_id", "theater_id", "show_date")
 SHOWTIME_DETAIL_TOOLS = {"get_ticket_prices", "get_seat_availability"}
@@ -275,7 +278,9 @@ def showtime_choices(sources, context):
         match = re.fullmatch(r"showtime:([1-9]\d*)", source["id"])
         if match and source["url"] == f"/seat-selection/{match[1]}":
             showtime_id = int(match[1])
-            choices[showtime_id] = dict(scope, showtime_id=showtime_id)
+            clock = re.search(r'\b([0-2]\d:[0-5]\d)\b', source['text'])
+            choices[showtime_id] = dict(scope, showtime_id=showtime_id,
+                                       start_time=clock[1] if clock else None)
     return list(choices.values())
 
 
@@ -289,12 +294,20 @@ def showtime_ordinal(message_text):
     return int(value) if value.isdecimal() else ORDINAL_WORDS[value]
 
 
+def showtime_clock(message_text):
+    for match in re.finditer(r'\b(\d{1,2})(?::(\d{2})|\s*(?:h|gio)(?:\s*(\d{2}))?)\b', message_text):
+        try:
+            return time(int(match[1]), int(match[2] or match[3] or 0)).strftime('%H:%M')
+        except ValueError:
+            continue
+    return None
+
+
 def lookup_ordinal_in_scope(reader, context, ordinal, evening):
     lookup = ToolCall(name="get_showtimes", context=context)
     missing = missing_fields(lookup)
     if missing:
-        labels = ", ".join(LABELS[field] for field in missing)
-        return [], (f"Bạn vui lòng chọn {labels} để mình tra đúng suất nhé.", "needs_clarification", missing)
+        return [], (_clarify_missing(missing, {}, context), "needs_clarification", missing)
     choices = showtime_choices(run_tool(reader, lookup, evening), context)
     if not 1 <= ordinal <= len(choices):
         return choices, ("Mình chưa tìm thấy suất tương ứng với phim, rạp và ngày đã chọn. Bạn thử chọn suất khác nhé.",
@@ -303,7 +316,7 @@ def lookup_ordinal_in_scope(reader, context, ordinal, evening):
     return choices, None
 
 
-def _clarify_missing(missing, suggestions):
+def _clarify_missing(missing, suggestions, context=None, *, legacy=False):
     for field in missing:
         if field in suggestions:
             names, is_fuzzy = suggestions[field]
@@ -311,7 +324,20 @@ def _clarify_missing(missing, suggestions):
             if is_fuzzy and len(names) == 1:
                 return f"Ý bạn là {label} {names[0]} phải không?"
             return f"Bạn muốn chọn {label} nào: {', '.join(names)}?"
-    return "Bạn vui lòng chọn hoặc cung cấp " + ", ".join(LABELS[f] for f in missing) + " để mình tra cứu chính xác."
+    if legacy:
+        return 'Bạn vui lòng chọn hoặc cung cấp ' + ', '.join(LABELS[f] for f in missing) + ' để mình tra cứu chính xác.'
+    field = missing[0]
+    film = context.film_name if context else ''
+    theater = context.theater_name if context else ''
+    subject = f' {film}' if film else ' phim này'
+    if field == 'film_id':
+        return 'Bạn muốn xem lịch chiếu của phim nào?'
+    if field == 'theater_id':
+        return f'Bạn muốn xem{subject} ở rạp nào?'
+    if field == 'show_date':
+        where = f' tại {theater}' if theater else ''
+        return f'Bạn muốn xem{subject}{where} vào ngày nào?'
+    return 'Bạn muốn tra suất nào? Bạn có thể chọn suất trong danh sách hoặc cho mình biết giờ chiếu.'
 
 
 def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=None):
@@ -389,9 +415,9 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     proposed_intent, planner_mode = None, "retrieval_only"
     planned_listing_date = None
     if model_enabled and not listing:
+        planner_start = monotonic()
         try:
             from .llm import plan
-            planner_start = monotonic()
             planner_deadline = min(inference_deadline, planner_start + PLANNER_TIMEOUT)
             timeout = min(config.llm_timeout_seconds, planner_deadline - planner_start)
             if timeout <= 0:
@@ -423,7 +449,10 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 if DATE_CUE.search(message_text):
                     planned_listing_date = proposed.context.show_date
                 proposed_intent, planner_mode = proposed.intent, "model_planned"
-        except Exception:
+        except Exception as error:
+            logger.warning('planner_unavailable error_type=%s http_status=%s elapsed_ms=%d',
+                type(error).__name__, getattr(getattr(error, 'response', None), 'status_code', None),
+                (monotonic() - planner_start) * 1000)
             planner_mode = "model_unavailable"
             deterministic = rule_intent
     preliminary = proposed_intent or deterministic
@@ -449,7 +478,9 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
             or (preliminary == "knowledge" and explicit_knowledge)):
         ordinal = None
     detail_lookup = preliminary in SHOWTIME_DETAIL_TOOLS or pending_tool in SHOWTIME_DETAIL_TOOLS
-    ambiguous_scope = bool(ambiguous_fields) and detail_lookup and (ordinal is not None or pending_ordinal is not None)
+    requested_clock = showtime_clock(message_text) if detail_lookup and not explicit_showtime and not explicit_knowledge else None
+    ambiguous_scope = bool(ambiguous_fields) and detail_lookup and (
+        ordinal is not None or pending_ordinal is not None or requested_clock or previous.get('pending_clock'))
     if ambiguous_scope:
         for field in ambiguous_fields:
             setattr(context, field, None)
@@ -480,7 +511,9 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
             and selection_changed and ordinal is None and not explicit_showtime):
         context.showtime_id = None
     if read_context:
-        validate_context(reader, context)
+        names = reader.names(context)
+    else:
+        names = None
     intent = proposed_intent or (preliminary if not read_context or preliminary == "recommend" and not pending_tool
         else resolve_intent(reader, request.message, context, pending_tool))
     if pending_tool and read_context and not explicit_knowledge:
@@ -502,9 +535,39 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     if scoped_ordinal is not None and intent in SHOWTIME_DETAIL_TOOLS:
         context.showtime_id = None
         ordinal_choices, ordinal_notice = lookup_ordinal_in_scope(reader, context, scoped_ordinal, evening)
+    display_context = context.model_copy(update={
+        'film_name': names.film_name or '' if names else '',
+        'theater_name': names.theater_name or '' if names else '',
+    })
+    clock = requested_clock or (previous.get('pending_clock') if intent == pending_tool and ordinal is None else None)
+    if clock and not explicit_showtime and intent in SHOWTIME_DETAIL_TOOLS:
+        context.showtime_id = None
+        needed = missing_fields(ToolCall(name='get_showtimes', context=context))
+        choices = previous.get('options', []) if not scope_changed and not needed else []
+        if needed:
+            ordinal_notice = (_clarify_missing(needed, entity_suggestions, display_context), 'needs_clarification', needed)
+        elif not any(option.get('start_time') for option in choices):
+            try:
+                choices = showtime_choices(run_tool(reader, ToolCall(name='get_showtimes', context=context), evening), context)
+            except Exception:
+                ordinal_notice = ('Mình chưa tra được lịch chiếu lúc này. Bạn có thể thử lại sau.', 'tool_unavailable', [])
+        ordinal_choices = choices
+        matching = [option for option in choices if str(option.get('start_time') or '')[:5] == clock]
+        if len(matching) == 1:
+            selected = matching[0]
+            for field in (*SHOWTIME_SCOPE, 'showtime_id'):
+                if field in selected:
+                    value = selected[field]
+                    if field == 'show_date' and isinstance(value, str):
+                        value = datetime.strptime(value, '%Y-%m-%d').date()
+                    setattr(context, field, value)
+        elif ordinal_notice is None:
+            context.showtime_id = None
+            ordinal_notice = ('Mình chưa xác định được suất theo giờ bạn nêu. Bạn chọn một suất trong danh sách nhé.',
+                              'needs_clarification', ['showtime_id'])
     sources, missing = [], []
     status, mode = "ok", planner_mode
-    cards, has_more = [], False
+    cards, has_more, truncated = [], False, False
     private_order = None
     used_tools = []
     loop_handled = False
@@ -585,9 +648,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                     lead = f"Các phim{genre_note} đang chiếu"
                     empty = f"Mình chưa tìm thấy phim{genre_note} đang chiếu trong danh mục."
             if sources:
-                answer = lead + ":\n" + "\n".join(f"• {source['text']}" for source in sources)
-                if truncated:
-                    answer += f"\n\nĐang hiển thị {len(sources)} phim đầu tiên."
+                answer = lookup_fallback(intent, sources, display_context, lead=lead + ':')
             else:
                 answer, status = empty, "no_results"
         except Exception:
@@ -650,6 +711,8 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
             answer, status, sources = recommendation["answer"], recommendation["status"], recommendation["sources"]
             cards, missing = recommendation["cards"], recommendation["missing_fields"]
             has_more = recommendation.get("has_more", False)
+            if status == 'ok' and sources:
+                answer = lookup_fallback(intent, sources, display_context)
         except Exception:
             answer, status = "Không thể tra cứu suất phù hợp lúc này. Bạn có thể đặt vé trực tiếp hoặc thử lại sau.", "tool_unavailable"
     else:
@@ -657,7 +720,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         call = ToolCall(name=intent, context=context, query=query)
         missing = ["film_id"] if intent == "search_films" and not context.film_id and not query else missing_fields(call)
         if missing:
-            answer = _clarify_missing(missing, entity_suggestions)
+            answer = _clarify_missing(missing, entity_suggestions, display_context)
             status = "needs_clarification"
         else:
             try:
@@ -669,11 +732,20 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                     "get_seat_availability": "Suất chiếu đã kết thúc hoặc không còn hoạt động.",
                     "search_films": "Không tìm thấy thông tin phim phù hợp.",
                 }
-                answer = "\n\n".join(s["text"] for s in sources) if sources else empty_answers[intent]
+                answer = lookup_fallback(intent, sources, display_context) if sources else empty_answers[intent]
                 status = "ok" if sources else "no_results"
             except Exception:
                 answer = "Không thể tra cứu dữ liệu lúc này. Bạn có thể tiếp tục đặt vé trực tiếp hoặc thử lại sau."
                 status = "tool_unavailable"
+    if intent in PUBLIC_LOOKUPS and status == 'ok' and not loop_handled:
+        selected_time = next((option.get('start_time') for option in (ordinal_choices or previous.get('options', []))
+                              if option.get('showtime_id') == context.showtime_id), '')
+        selected_time = str(selected_time or '')[:5]
+        answer = compose_reply(config, question=request.message, intent=intent, context=display_context,
+                               sources=sources, cards=cards, fallback=answer, deadline=inference_deadline,
+                               selected_time=selected_time)
+    if is_listing and status == 'ok' and truncated:
+        answer += f'\n\nĐang hiển thị {len(sources)} phim đầu tiên.'
     links = [dict(title=s["title"], url=s["url"]) for s in sources if s["kind"] != "document"]
     showtime_sources = [s for s in sources if str(s.get("id", "")).startswith("showtime:")]
     if intent == "get_showtimes" or (loop_handled and showtime_sources and not cards):
@@ -687,7 +759,10 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     state = dict(context=context.model_dump(mode="json"), pending_tool=intent if missing else None,
                  active_recommendation=intent == "recommend", evening=evening, options=options)
     if ordinal_choices is not None and missing:
-        state["pending_ordinal"] = scoped_ordinal
+        if clock:
+            state['pending_clock'] = clock
+        else:
+            state["pending_ordinal"] = scoped_ordinal
     if intent == "get_my_booking":
         state = previous | {"context": context.model_dump(mode="json")}
     reported_tool = intent if intent.startswith(("get_", "search_")) else None

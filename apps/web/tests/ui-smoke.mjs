@@ -100,7 +100,7 @@ let seats = ["A", "B", "C", "D"].flatMap((row, index) =>
           ? "HOLD"
           : "AVAILABLE",
     is_held_by_me: false,
-    hold_expired_at: null,
+    hold_expired_at: null, hold_token: '00000000-0000-0000-0000-000000000001',
   })),
 );
 let booking = {
@@ -216,7 +216,7 @@ await context.route("**/*", async (route) => {
       payload,
       holding
         ? { showtime_id: 11, seat_ids: [3] }
-        : { showtime_id: 11, seat_ids: [3], hold_expired_at: seats[2].hold_expired_at },
+        : { showtime_id: 11, seat_ids: [3], hold_expired_at: seats[2].hold_expired_at , hold_token: '00000000-0000-0000-0000-000000000001'},
     );
     seats = seats.map((s) =>
       s.seat_id === 3
@@ -656,7 +656,7 @@ try {
     ...seat,
     status: seat.seat_id === 3 ? "AVAILABLE" : seat.status,
     is_held_by_me: false,
-    hold_expired_at: null,
+    hold_expired_at: null, hold_token: '00000000-0000-0000-0000-000000000001',
   }));
   await page.getByRole("button", { name: "Cập nhật", exact: true }).click();
   await page.waitForFunction(
