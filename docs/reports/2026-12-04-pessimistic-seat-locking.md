@@ -59,3 +59,11 @@ Người dùng yêu cầu chạy để test sau khi build bốn image Booking, C
 - Smoke qua web/gateway/API thật với tài khoản local test: bundle có token, đăng nhập, availability → HOLD kèm token/deadline tối đa 600s → release → giữ mới có token mới → token cũ nhả 0 ghế → release mới và AVAILABLE. Token không lộ cho người đọc ẩn danh. Dùng ghế mới backfill ở suất 62; không tạo booking hoặc payment, không để lại hold.
 
 Địa chỉ test: `http://localhost:5173`. Schema đã đổi, muốn quay lại binary cũ phải thực hiện quy trình phục hồi có đối soát; không chỉ đổi image về bản cũ.
+
+## Xác minh tool AI và giao diện thật sau cutover
+
+Theo câu hỏi kiểm tra của người dùng, chạy tool `get_seat_availability` bằng ReadSession/run_tool của container AI đang phục vụ, gọi owner API thật. Trên suất 62, số ghế khớp web: 8/8 → giữ qua `/ai/booking/hold` còn 7/8 → hủy/nhả về 8/8. Token AI trả về khớp trạng thái HOLD mà API web đọc được.
+
+Đã tạo đơn test **#11** qua `/ai/booking/checkout`, truyền token server; retry cùng body/key trả đúng cùng booking. Token lưu trên booking khớp hold. Hủy ngay bằng API quản trị: đơn CANCELLED, ghế AVAILABLE, AI/web đều thấy lại số trống ban đầu. Token cũ không nhả được lượt mới. Không gọi Payment gateway; database Payment không có bản ghi cho đơn #11. Tổng BOOKED vẫn 5. Đơn test hủy được giữ làm dấu vết kiểm thử trong tài khoản local test.
+
+Chrome headless trên web Docker thật cũng đạt: chọn ghế → HOLD → reload khôi phục lựa chọn/token → chuyển sang đồ ăn với nguyên token và nút checkout hợp lệ → quay lại nhả bằng token. Giao diện chat khôi phục draft của cùng tài khoản test, tải sơ đồ thật, gọi AI hold, lưu token trong draft rồi gọi AI release thành công. Không mock response API; không để lại hold. Test này kiểm tra draft/booking UI trực tiếp, không gọi LLM để sinh câu trả lời hội thoại.
