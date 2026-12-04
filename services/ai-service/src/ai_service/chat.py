@@ -558,7 +558,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         except llm_mod.ToolsUnsupported:
             loop_result = None
         if loop_result is not None:
-            answer, status, sources, cards, has_more, missing, context, used_tools = loop_result
+            answer, status, sources, cards, has_more, missing, context, used_tools, _ = loop_result
             mode = "react_lookup" if intent == "react_lookup" else "tool_loop"
             loop_handled = True
 

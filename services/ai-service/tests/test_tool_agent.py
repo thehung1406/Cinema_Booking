@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 import json
+import logging
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -126,7 +127,7 @@ def test_tools_exclude_all_booking_and_write_actions():
 
 def test_instructions_contain_four_xml_tags_and_injection_guard():
     instructions = tool_agent.build_instructions(date(2026, 12, 4))
-    for tag in ("<role>", "</role>", "<rules>", "</rules>", "<tools>", "</tools>", "<format>", "</format>"):
+    for tag in ("<role>", "</role>", "<rules>", "</rules>", "<tools>", "</tools>", "<loop>", "</loop>", "<format>", "</format>"):
         assert tag in instructions
     assert "2026-12-04" in instructions
     assert "KHÔNG BAO GIỜ đặt vé" in instructions
@@ -290,11 +291,10 @@ def test_tool_agent_validation_retry_and_read_retry_and_no_retry_on_404(monkeypa
             if item.get("type") == "function_call_output" and item not in captured_outputs:
                 captured_outputs.append(item)
         if step_num == 1:
-            # 1) Non-existent booking tool, 2) unverified showtime_id, 3) 404 read
+            # 1) Non-existent booking tool, 2) 404 read (2 errors total, below TOOL_ERROR_LIMIT=3)
             return llm.LoopTurn(
                 calls=[
                     llm.FunctionCall("book_ticket", {}, [], "bad_tool"),
-                    llm.FunctionCall("get_ticket_prices", {"showtime_id": 999}, [], "bad_sid"),
                     llm.FunctionCall("search_films", {"query": "KhongCo"}, [], "nf"),
                 ],
                 text="",
@@ -313,11 +313,13 @@ def test_tool_agent_validation_retry_and_read_retry_and_no_retry_on_404(monkeypa
     result = tool_agent.run(reader, settings, "Lịch Dune?", ToolContext(), [], 10**12)
     assert result is not None
     assert result.status == "ok"
+    assert result.reason_code == "final_answer"
     assert reader.attempts == 3  # 1 initial + 2 retries on 503
     assert reader.not_found_calls == 1  # 404 is never retried
     out_by_id = {item["call_id"]: json.loads(item["output"]) for item in captured_outputs}
     assert "không tồn tại hoặc không được phép" in out_by_id["bad_tool"]["error"]
-    assert "chưa được xác minh" in out_by_id["bad_sid"]["error"]
+    assert "get_showtimes" in out_by_id["bad_tool"]["error"]
+    assert "recommend_showtimes" in out_by_id["bad_tool"]["error"]
     assert "Không tìm thấy phim" in out_by_id["nf"]["error"]
     assert len(out_by_id["ok1"]["showtimes"]) == 2
 
@@ -330,8 +332,9 @@ def test_tool_agent_stops_at_max_rounds_6(monkeypatch):
     def endless_step(_settings, _inst, _tools, _transcript, _deadline, **_kw):
         nonlocal calls_count
         calls_count += 1
+        target_day = (day + timedelta(days=calls_count)).isoformat()
         return llm.LoopTurn(
-            calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": day.isoformat()}, [], f"c{calls_count}")],
+            calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": target_day}, [], f"c{calls_count}")],
             text="",
             reply=[],
         )
@@ -341,7 +344,125 @@ def test_tool_agent_stops_at_max_rounds_6(monkeypatch):
     assert calls_count == tool_agent.MAX_TOOL_ROUNDS == 6
     assert result is not None
     assert result.status == "partial"
+    assert result.reason_code == "max_steps"
     assert "mã suất" not in result.answer.lower()
+
+
+def test_tool_agent_stops_on_no_progress(monkeypatch):
+    monkeypatch.setattr(tool_agent, "sleep", lambda _: None)
+    day = date.today() + timedelta(days=2)
+    duplicate_calls = 0
+
+    def duplicate_step(_settings, _inst, _tools, _transcript, _deadline, **_kw):
+        nonlocal duplicate_calls
+        duplicate_calls += 1
+        return llm.LoopTurn(
+            calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": day.isoformat()}, [], f"dup{duplicate_calls}")],
+            text="",
+            reply=[],
+        )
+
+    monkeypatch.setattr(llm, "tool_loop_step", duplicate_step)
+    result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch Dune?", ToolContext(), [], 10**12)
+    assert duplicate_calls == 4  # 1 step with new data + 3 repeated steps
+    assert result is not None
+    assert result.status == "partial"
+    assert result.reason_code == "no_progress"
+
+    empty_calls = 0
+
+    def empty_step(_settings, _inst, _tools, _transcript, _deadline, **_kw):
+        nonlocal empty_calls
+        empty_calls += 1
+        return llm.LoopTurn(
+            calls=[llm.FunctionCall("get_showtimes", {"film_id": 99, "theater_id": 1, "show_date": day.isoformat()}, [], f"emp{empty_calls}")],
+            text="",
+            reply=[],
+        )
+
+    monkeypatch.setattr(llm, "tool_loop_step", empty_step)
+    empty_result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch phim lạ?", ToolContext(), [], 10**12)
+    assert empty_calls == tool_agent.NO_PROGRESS_LIMIT == 3
+    assert empty_result is None
+
+
+def test_tool_agent_stops_on_tool_error_limit(monkeypatch, caplog):
+    monkeypatch.setattr(tool_agent, "sleep", lambda _: None)
+    day = date.today() + timedelta(days=2)
+
+    class FailingReader(MultiFilmReader):
+        def run(self, call, evening=False):
+            if call.name == "search_films":
+                raise HTTPException(404, "Không tìm thấy phim")
+            return super().run(call, evening)
+
+    step_num = 0
+
+    def error_step(_settings, _inst, _tools, _transcript, _deadline, **_kw):
+        nonlocal step_num
+        step_num += 1
+        if step_num == 1:
+            return llm.LoopTurn(
+                calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": day.isoformat()}, [], "seed")],
+                text="",
+                reply=[],
+            )
+        return llm.LoopTurn(
+            calls=[
+                llm.FunctionCall("book_ticket", {}, [], "e1"),
+                llm.FunctionCall("get_ticket_prices", {"showtime_id": 999}, [], "e2"),
+                llm.FunctionCall("search_films", {"query": "KhongCo"}, [], "e3"),
+            ],
+            text="",
+            reply=[],
+        )
+
+    monkeypatch.setattr(llm, "tool_loop_step", error_step)
+    with caplog.at_level(logging.INFO, logger="cinema.ai"):
+        result = tool_agent.run(FailingReader(), _settings(), "Lịch Dune?", ToolContext(), [], 10**12)
+    assert step_num == 2
+    assert result is not None
+    assert result.status == "partial"
+    assert result.reason_code == "tool_error_limit"
+    assert any("reason=tool_error_limit" in rec.message for rec in caplog.records)
+
+
+def test_tool_agent_stops_on_max_cost_and_logs_pii_safe_trace(monkeypatch, caplog):
+    monkeypatch.setattr(tool_agent, "sleep", lambda _: None)
+    day = date.today() + timedelta(days=2)
+    calls_count = 0
+
+    def costly_step(_settings, _inst, _tools, _transcript, _deadline, **_kw):
+        nonlocal calls_count
+        calls_count += 1
+        target_day = (day + timedelta(days=calls_count)).isoformat()
+        return llm.LoopTurn(
+            calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": target_day}, [], f"cost{calls_count}")],
+            text="",
+            reply=[],
+            input_tokens=50_000,
+            output_tokens=10_000,
+        )
+
+    monkeypatch.setattr(llm, "tool_loop_step", costly_step)
+    secret_question = "SĐT của tôi là 0912345678, xem lịch Dune?"
+    with caplog.at_level(logging.INFO, logger="cinema.ai"):
+        result = tool_agent.run(MultiFilmReader(), _settings(), secret_question, ToolContext(), [], 10**12)
+
+    assert calls_count == 1
+    assert result is not None
+    assert result.status == "partial"
+    assert result.reason_code == "max_cost"
+    traces = [rec.message for rec in caplog.records if rec.message.startswith("tool_agent_run ")]
+    assert len(traces) == 1
+    trace = traces[0]
+    assert "reason=max_cost" in trace
+    assert "input_tokens=50000" in trace
+    assert "output_tokens=10000" in trace
+    assert "cost_usd=" in trace
+    assert "latency_ms=" in trace
+    assert "0912345678" not in trace
+    assert secret_question not in trace
 
 
 def test_plan_separates_rag_out_of_scope_and_personal_booking(monkeypatch):

@@ -138,6 +138,13 @@ class LoopTurn(NamedTuple):
     calls: list[FunctionCall]
     text: str
     reply: list[dict]
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+def _token_count(usage: dict, key: str) -> int:
+    val = usage.get(key)
+    return val if type(val) is int and val >= 0 else 0
 
 
 def tool_loop_step(settings, instructions, tools, transcript, deadline, *, max_calls=3) -> LoopTurn:
@@ -160,6 +167,9 @@ def tool_loop_step(settings, instructions, tools, transcript, deadline, *, max_c
         result = _responses_request(settings, body, request_deadline, native_tools=True)
         if not isinstance(result, dict):
             raise ValueError("Invalid tool loop response")
+        usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+        input_tokens = _token_count(usage, "input_tokens")
+        output_tokens = _token_count(usage, "output_tokens")
         output = result.get("output") if result.get("status") == "completed" else None
         if not isinstance(output, list) or len(output) > 32 or any(not isinstance(item, dict) for item in output):
             raise ValueError("Invalid Responses output")
@@ -182,7 +192,7 @@ def tool_loop_step(settings, instructions, tools, transcript, deadline, *, max_c
                 except (ValueError, TypeError):
                     arguments = {"__parse_error__": "Đối số JSON không hợp lệ; phải là object JSON đúng cú pháp."}
                 parsed_calls.append(FunctionCall(name, arguments, output, call_id))
-            return LoopTurn(parsed_calls, "", output)
+            return LoopTurn(parsed_calls, "", output, input_tokens, output_tokens)
         text = "".join(
             part["text"]
             for item in output
@@ -190,7 +200,7 @@ def tool_loop_step(settings, instructions, tools, transcript, deadline, *, max_c
             for part in item.get("content", [])
             if isinstance(part, dict) and part.get("type") == "output_text" and isinstance(part.get("text"), str)
         ).strip()
-        return LoopTurn([], text, output)
+        return LoopTurn([], text, output, input_tokens, output_tokens)
     finally:
         slots.release()
 

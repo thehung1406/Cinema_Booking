@@ -221,6 +221,7 @@ def test_tool_loop_step_parses_parallel_calls_text_and_bad_json(monkeypatch):
     replies = iter([
         {
             "status": "completed",
+            "usage": {"input_tokens": 120, "output_tokens": 35},
             "output": [
                 {"type": "function_call", "call_id": "c1", "name": "get_showtimes", "arguments": '{"film_id": 1}'},
                 {"type": "function_call", "call_id": "c2", "name": "get_showtimes", "arguments": "{bad-json"},
@@ -247,7 +248,11 @@ def test_tool_loop_step_parses_parallel_calls_text_and_bad_json(monkeypatch):
     assert len(turn1.calls) == 2
     assert turn1.calls[0].arguments == {"film_id": 1}
     assert "__parse_error__" in turn1.calls[1].arguments
+    assert turn1.input_tokens == 120
+    assert turn1.output_tokens == 35
 
     turn2 = llm.tool_loop_step(settings, "instructions", [], [{"role": "user", "content": "hi"}], 10**12)
     assert turn2.calls == []
     assert turn2.text == "Có suất 19:00."
+    assert turn2.input_tokens == 0
+    assert turn2.output_tokens == 0

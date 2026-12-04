@@ -23,11 +23,33 @@ from .tools import run_tool
 logger = logging.getLogger("cinema.ai")
 
 MAX_TOOL_ROUNDS = 6
-MAX_VALIDATION_RETRIES = 2
+NO_PROGRESS_LIMIT = 3
+TOOL_ERROR_LIMIT = 3
+MAX_COST_USD = 0.03
 MAX_READ_RETRIES = 2
 MAX_PARALLEL_CALLS = 3
 READ_RETRY_DELAYS = (0.15, 0.35)
 sleep = _time.sleep
+
+# shortcut: static USD/1M token estimates; update MODEL_RATES_PER_1M if model pricing changes
+MODEL_RATES_PER_1M: dict[str, tuple[float, float]] = {
+    "gpt-4.1-mini": (0.40, 1.60),
+    "gpt-4.1-nano": (0.10, 0.40),
+    "gpt-4.1": (2.00, 8.00),
+    "gpt-4o-mini": (0.15, 0.60),
+    "gpt-4o": (2.50, 10.00),
+}
+DEFAULT_RATE_PER_1M = (1.00, 4.00)
+
+
+def _estimate_cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
+    name = (model or "").strip().lower()
+    rate = DEFAULT_RATE_PER_1M
+    for prefix in sorted(MODEL_RATES_PER_1M, key=len, reverse=True):
+        if name.startswith(prefix):
+            rate = MODEL_RATES_PER_1M[prefix]
+            break
+    return (input_tokens * rate[0] + output_tokens * rate[1]) / 1_000_000
 
 UNSAFE_BOOKING_CLAIM = re.compile(
     r"(?<!chua )\b(?:da (?:dat|giu|thanh toan|mua)|dat ve thanh cong|giu ghe thanh cong)\b"
@@ -143,6 +165,7 @@ TOOL_SPECS = (
 )
 
 ARG_MODELS = {name: model for name, _, model in TOOL_SPECS}
+ALLOWED_TOOL_NAMES = ", ".join(ARG_MODELS)
 
 
 def _openai_schema(model: type[BaseModel]) -> dict:
@@ -172,6 +195,7 @@ class AgentResult(NamedTuple):
     missing: list[str]
     context: ToolContext
     used_tools: list[str]
+    reason_code: str = "final_answer"
 
 
 def build_instructions(today: date) -> str:
@@ -190,8 +214,14 @@ def build_instructions(today: date) -> str:
         "<tools>\n"
         "- Chỉ được gọi 9 tool tra cứu chỉ đọc đã khai báo; nếu cần so sánh nhiều phim hoặc nhiều suất có thể gọi tối đa 3 tool cùng lúc.\n"
         "- CHỈ dùng showtime_id có trong <context> hoặc kết quả từ get_showtimes / recommend_showtimes ở lượt hiện tại.\n"
-        "- Nếu tool báo lỗi tham số, đọc thông báo lỗi rồi sửa lại cho đúng định dạng (tối đa 2 lần).\n"
+        "- Nếu tool báo lỗi tham số, đọc thông báo lỗi rồi sửa lại cho đúng định dạng (không lặp lại lỗi quá 3 lần).\n"
         "</tools>\n"
+        "<loop>\n"
+        "- Mỗi lượt chỉ chọn đúng một việc: gọi tool hoặc trả lời trực tiếp cho khách.\n"
+        "- Nếu tool báo lỗi, đọc lỗi rồi sửa đối số, KHÔNG gọi lại y hệt.\n"
+        "- Nếu tool trả về kết quả rỗng, báo rõ chưa có dữ liệu và gợi ý đổi điều kiện (không gọi lặp vô ích).\n"
+        "- Khi đã đủ dữ liệu để trả lời, trả lời ngay, không tra cứu thêm.\n"
+        "</loop>\n"
         "<format>\n"
         "- Trả lời văn bản thường tiếng Việt, không Markdown phức tạp.\n"
         "- Giữ nguyên tên phim, tên rạp, ngày dd/mm/yyyy, giờ HH:MM, giá tiền và số ghế từ kết quả tool.\n"
@@ -258,6 +288,14 @@ def _merge_sources(existing: list[dict], new_rows: list[dict]) -> None:
         if sid:
             seen.add(sid)
         existing.append(row)
+
+
+def _has_data(output: dict) -> bool:
+    if "error" in output:
+        return False
+    if output.get("status") == "needs_clarification":
+        return True
+    return any(bool(output.get(key)) for key in ("films", "theaters", "showtimes", "items", "cards"))
 
 
 def run(
@@ -329,137 +367,195 @@ def run(
     latest_budget_amount = context.budget_amount
     latest_budget_scope = context.budget_scope
     latest_genre = context.genre
-    validation_errors = 0
+    started = monotonic()
+    steps = 0
+    tool_errors = 0
+    no_new_data = 0
+    seen_outputs: set[tuple[str, str]] = set()
+    input_tokens = 0
+    output_tokens = 0
+    cost_usd = 0.0
+    reason_code = "max_steps"
 
-    for _ in range(MAX_TOOL_ROUNDS):
-        if monotonic() >= deadline:
-            break
-        try:
-            turn = llm.tool_loop_step(
-                settings,
-                instructions,
-                TOOLS,
-                transcript,
-                deadline,
-                max_calls=MAX_PARALLEL_CALLS,
-            )
-        except llm.ToolsUnsupported:
-            raise
-        except (HTTPException, httpx.HTTPError, ValueError, TypeError, RuntimeError, TimeoutError):
-            break
-
-        if not turn.calls:
-            text = turn.text.strip()
-            if not text:
+    try:
+        for _ in range(MAX_TOOL_ROUNDS):
+            if monotonic() >= deadline:
+                reason_code = "deadline"
                 break
-            if UNSAFE_BOOKING_CLAIM.search(folded(text)):
-                if sources or cards:
-                    text = _safe_summary(sources, cards)
+            try:
+                turn = llm.tool_loop_step(
+                    settings,
+                    instructions,
+                    TOOLS,
+                    transcript,
+                    deadline,
+                    max_calls=MAX_PARALLEL_CALLS,
+                )
+            except llm.ToolsUnsupported:
+                reason_code = "tools_unsupported"
+                raise
+            except (HTTPException, httpx.HTTPError, ValueError, TypeError, RuntimeError, TimeoutError):
+                reason_code = "llm_error"
+                break
+
+            steps += 1
+            input_tokens += max(0, turn.input_tokens)
+            output_tokens += max(0, turn.output_tokens)
+            cost_usd = _estimate_cost_usd(getattr(settings, "openai_model", ""), input_tokens, output_tokens)
+
+            if not turn.calls:
+                text = turn.text.strip()
+                if not text:
+                    reason_code = "empty_response"
+                    break
+                if UNSAFE_BOOKING_CLAIM.search(folded(text)):
+                    if sources or cards:
+                        text = _safe_summary(sources, cards)
+                    else:
+                        reason_code = "unsafe_booking_claim"
+                        return None
+                reason_code = "final_answer"
+                out_context = context.model_copy(
+                    update={
+                        "film_id": next(iter(queried_films)) if len(queried_films) == 1 else context.film_id,
+                        "theater_id": next(iter(queried_theaters)) if len(queried_theaters) == 1 else context.theater_id,
+                        "show_date": next(iter(queried_dates)) if len(queried_dates) == 1 else context.show_date,
+                        "showtime_id": latest_showtime_id,
+                        "party_size": latest_party_size,
+                        "budget_amount": latest_budget_amount,
+                        "budget_scope": latest_budget_scope,
+                        "genre": latest_genre,
+                    }
+                )
+                return AgentResult(
+                    answer=text,
+                    status="ok",
+                    sources=sources,
+                    cards=cards,
+                    has_more=has_more,
+                    missing=[],
+                    context=out_context,
+                    used_tools=used_tools,
+                    reason_code=reason_code,
+                )
+
+            transcript.extend(turn.reply)
+            step_new_data = False
+            for call in turn.calls:
+                name = call.name
+                if name not in ARG_MODELS:
+                    output = {
+                        "error": f"Tool '{name}' không tồn tại hoặc không được phép. Chỉ dùng một trong các tool hợp lệ: {ALLOWED_TOOL_NAMES}."
+                    }
+                elif "__parse_error__" in call.arguments:
+                    output = {"error": call.arguments["__parse_error__"]}
                 else:
-                    return None
+                    try:
+                        args = ARG_MODELS[name].model_validate(call.arguments)
+                    except ValidationError as exc:
+                        details = "; ".join(
+                            f"{'.'.join(str(p) for p in err['loc']) or 'input'}: {err['msg']}"
+                            for err in exc.errors()[:3]
+                        )
+                        output = {"error": f"Sai tham số cho tool {name}: {details}. Hãy sửa tham số rồi gọi lại."}
+                    else:
+                        output = _execute_validated_tool(
+                            reader,
+                            name,
+                            args,
+                            context,
+                            deadline,
+                            allowed_showtime_ids=allowed_showtime_ids,
+                            showtime_scopes=showtime_scopes,
+                            sources=sources,
+                            cards=cards,
+                            used_tools=used_tools,
+                            queried_films=queried_films,
+                            queried_theaters=queried_theaters,
+                            queried_dates=queried_dates,
+                        )
+                        if "validation_error" in output:
+                            output = {"error": output["validation_error"]}
+                        elif name == "recommend_showtimes":
+                            has_more = bool(output.pop("_has_more", False))
+                            latest_party_size = args.party_size
+                            if args.budget_amount is not None:
+                                latest_budget_amount = Decimal(args.budget_amount)
+                                latest_budget_scope = args.budget_scope
+                            if args.genre:
+                                latest_genre = args.genre
+                        elif name in {"get_seat_availability", "get_ticket_prices"}:
+                            latest_showtime_id = args.showtime_id
+
+                if "error" in output:
+                    tool_errors += 1
+                elif _has_data(output):
+                    digest = (name, json.dumps(output, ensure_ascii=False, sort_keys=True))
+                    if digest not in seen_outputs:
+                        seen_outputs.add(digest)
+                        step_new_data = True
+
+                transcript.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": call.call_id,
+                        "output": json.dumps(output, ensure_ascii=False),
+                    }
+                )
+
+            no_new_data = 0 if step_new_data else no_new_data + 1
+            if tool_errors >= TOOL_ERROR_LIMIT:
+                reason_code = "tool_error_limit"
+                break
+            if no_new_data >= NO_PROGRESS_LIMIT:
+                reason_code = "no_progress"
+                break
+            if cost_usd >= MAX_COST_USD:
+                reason_code = "max_cost"
+                break
+            if steps >= MAX_TOOL_ROUNDS:
+                reason_code = "max_steps"
+                break
+            if monotonic() >= deadline:
+                reason_code = "deadline"
+                break
+
+        if sources or cards:
             out_context = context.model_copy(
                 update={
                     "film_id": next(iter(queried_films)) if len(queried_films) == 1 else context.film_id,
                     "theater_id": next(iter(queried_theaters)) if len(queried_theaters) == 1 else context.theater_id,
                     "show_date": next(iter(queried_dates)) if len(queried_dates) == 1 else context.show_date,
                     "showtime_id": latest_showtime_id,
-                    "party_size": latest_party_size,
-                    "budget_amount": latest_budget_amount,
-                    "budget_scope": latest_budget_scope,
-                    "genre": latest_genre,
                 }
             )
             return AgentResult(
-                answer=text,
-                status="ok",
+                answer=_safe_summary(sources, cards, partial=True),
+                status="partial",
                 sources=sources,
                 cards=cards,
                 has_more=has_more,
                 missing=[],
                 context=out_context,
                 used_tools=used_tools,
+                reason_code=reason_code,
             )
-
-        transcript.extend(turn.reply)
-        for call in turn.calls:
-            name = call.name
-            if name not in ARG_MODELS:
-                validation_errors += 1
-                output = {
-                    "error": f"Tool '{name}' không tồn tại hoặc không được phép. Chỉ dùng một trong 9 tool tra cứu chỉ đọc."
-                }
-            elif "__parse_error__" in call.arguments:
-                validation_errors += 1
-                output = {"error": call.arguments["__parse_error__"]}
-            else:
-                try:
-                    args = ARG_MODELS[name].model_validate(call.arguments)
-                except ValidationError as exc:
-                    validation_errors += 1
-                    details = "; ".join(
-                        f"{'.'.join(str(p) for p in err['loc']) or 'input'}: {err['msg']}"
-                        for err in exc.errors()[:3]
-                    )
-                    output = {"error": f"Sai tham số cho tool {name}: {details}. Hãy sửa tham số rồi gọi lại."}
-                else:
-                    output = _execute_validated_tool(
-                        reader,
-                        name,
-                        args,
-                        context,
-                        deadline,
-                        allowed_showtime_ids=allowed_showtime_ids,
-                        showtime_scopes=showtime_scopes,
-                        sources=sources,
-                        cards=cards,
-                        used_tools=used_tools,
-                        queried_films=queried_films,
-                        queried_theaters=queried_theaters,
-                        queried_dates=queried_dates,
-                    )
-                    if "validation_error" in output:
-                        validation_errors += 1
-                        output = {"error": output["validation_error"]}
-                    elif name == "recommend_showtimes":
-                        has_more = bool(output.pop("_has_more", False))
-                        latest_party_size = args.party_size
-                        if args.budget_amount is not None:
-                            latest_budget_amount = Decimal(args.budget_amount)
-                            latest_budget_scope = args.budget_scope
-                        if args.genre:
-                            latest_genre = args.genre
-                    elif name in {"get_seat_availability", "get_ticket_prices"}:
-                        latest_showtime_id = args.showtime_id
-            transcript.append(
-                {
-                    "type": "function_call_output",
-                    "call_id": call.call_id,
-                    "output": json.dumps(output, ensure_ascii=False),
-                }
-            )
-        if validation_errors > MAX_VALIDATION_RETRIES:
-            break
-
-    if sources or cards:
-        out_context = context.model_copy(
-            update={
-                "film_id": next(iter(queried_films)) if len(queried_films) == 1 else context.film_id,
-                "theater_id": next(iter(queried_theaters)) if len(queried_theaters) == 1 else context.theater_id,
-                "show_date": next(iter(queried_dates)) if len(queried_dates) == 1 else context.show_date,
-                "showtime_id": latest_showtime_id,
-            }
+        return None
+    finally:
+        latency_ms = int((monotonic() - started) * 1000)
+        logger.info(
+            "tool_agent_run reason=%s steps=%d tools=%s tool_errors=%d no_new_data=%d "
+            "input_tokens=%d output_tokens=%d cost_usd=%.6f latency_ms=%d",
+            reason_code,
+            steps,
+            ",".join(used_tools) if used_tools else "none",
+            tool_errors,
+            no_new_data,
+            input_tokens,
+            output_tokens,
+            cost_usd,
+            latency_ms,
         )
-        return AgentResult(
-            answer=_safe_summary(sources, cards, partial=True),
-            status="partial",
-            sources=sources,
-            cards=cards,
-            has_more=has_more,
-            missing=[],
-            context=out_context,
-            used_tools=used_tools,
-        )
-    return None
 
 
 def _execute_validated_tool(
