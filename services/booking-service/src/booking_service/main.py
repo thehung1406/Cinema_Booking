@@ -19,6 +19,10 @@ def create_app(settings=None,*,engine=None,auth_transport=None):
         if owned: engine.dispose()
     app=FastAPI(title='Booking Service',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
     app.state.engine=engine; app.state.settings=settings
+    from .seat_inventory import InventoryNotReadyError
+    @app.exception_handler(InventoryNotReadyError)
+    async def inventory_error(request, exc):
+        return JSONResponse({'detail': str(exc)}, status_code=503)
     @app.middleware('http')
     async def context(request,call_next):
         token=request_settings.set(settings)
@@ -26,7 +30,10 @@ def create_app(settings=None,*,engine=None,auth_transport=None):
             response=await call_next(request); response.headers['X-Service-Name']='booking'; return response
         finally: request_settings.reset(token)
     @app.exception_handler(SQLAlchemyError)
-    async def error(request,exc): return JSONResponse({'detail':'Dữ liệu thay đổi hoặc Booking store chưa sẵn sàng'},status_code=409 if isinstance(exc,IntegrityError) else 503)
+    async def error(request,exc):
+        if getattr(getattr(exc, 'orig', None), 'pgcode', None) in {'55P03', '40P01'}:
+            return JSONResponse({'detail': {'code': 'SEAT_LOCK_BUSY', 'message': 'Ghế đang được xử lý. Vui lòng thử lại.'}}, status_code=409)
+        return JSONResponse({'detail':'Dữ liệu thay đổi hoặc Booking store chưa sẵn sàng'},status_code=409 if isinstance(exc,IntegrityError) else 503)
     @app.get('/health/live')
     def live(): return dict(status='ok',service='booking')
     @app.get('/health/ready')
