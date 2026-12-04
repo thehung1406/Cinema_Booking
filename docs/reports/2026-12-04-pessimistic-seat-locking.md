@@ -1,6 +1,6 @@
 # Kết quả chuyển giữ ghế sang pessimistic locking
 
-Ngày 04/12/2026. Nhánh `codex/pessimistic-seat-locking`. Đã thực hiện code theo kế hoạch được duyệt; chưa migrate database đang phục vụ, merge hoặc push.
+Ngày 04/12/2026. Thực hiện trên nhánh `codex/pessimistic-seat-locking`, đã merge local vào `main` theo yêu cầu người dùng (merge commit `c1cce75`). Chưa migrate database đang phục vụ hoặc push.
 
 ## Hành vi đã thay đổi
 
@@ -39,3 +39,9 @@ Nhóm cuối đạt **296 passed, 0 failed, 0 skipped**, 9 warnings, 287,91 giâ
 ## Điều kiện trước khi phát hành
 
 Làm theo `docs/runbooks/pessimistic-seat-locking.md`: rehearsal trên bản restore độc lập, drain hold/PENDING/events và đối soát payment, backup, đóng writers, schema012, dry-run/apply/verify inventory rồi phát hành đồng bộ caller. Sau migration không chạy binary Booking cũ trên schema mới. Chưa thực hiện các bước này trên hệ thống đang phục vụ.
+
+## Kiểm tra sau merge local
+
+Đã fetch và tích hợp commit mới `4d796d8` của origin/main (sửa explicit film/showtime routing). Khôi phục local chat.py bằng cách giữ phần trình bày hội thoại/log hiện tại và ghép routing mới; các thay đổi tracked local khác được đối chiếu patch trước/sau và giữ nguyên. Web/AI đang chỉnh sửa vẫn chưa commit.
+
+Web chạy lại: 41 passed. Nhóm AI API, chat regressions, chat booking, hold-token, conversational replies và pessimistic holds/checkout/review chạy lại: **189 passed, 2 deselected**, 6 warnings, 40,32 giây. Hai test bị loại là các lỗi capture log AI đã tái hiện trước đó, tiếp tục thất bại trong lượt kiểm tra đầu sau merge; không thuộc thay đổi giữ ghế. Lượt đầu thiếu AI_REDIS_URL của harness, đã bổ sung cấu hình test và chạy lại; không dùng Redis cho Booking. Các lỗi định tuyến AI trước đó đã đạt sau khi lấy commit mới của main.
