@@ -9,6 +9,16 @@ from ..schemas.options import BookingOptions
 router=APIRouter(include_in_schema=False)
 
 
+@router.put('/internal/v1/sales/{showtime_id}/seat-inventory', dependencies=[allow('cinema', 'operator')])
+def seat_inventory(showtime_id: int, body: sales.SalesRead, db=Depends(get_session)):
+    from ..seat_inventory import sync_inventory
+    if body.showtime_id != showtime_id:
+        raise HTTPException(422, 'Suất không khớp dữ liệu ghế')
+    result = sync_inventory(db, body)
+    db.commit()
+    return result
+
+
 @router.post('/internal/v1/booking-read/options',dependencies=[allow('ai')])
 def booking_options(body:BookingOptions,db=Depends(get_session)):
     from ..options import discover

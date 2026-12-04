@@ -1,3 +1,4 @@
+from booking_support import hold_token, count_live_holds, showtime_holds
 from datetime import timedelta
 
 import pytest
@@ -32,7 +33,7 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
             amount=checkout.amount,
             currency=checkout.currency,
             transaction_ref="expiry-capture",
-            collected_at=payment_saga.now(),
+            collected_at=reservations.now(),
         )
         seat_query = select(SeatStatus).where(SeatStatus.showtime_id == 1)
 
@@ -46,7 +47,7 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
     )
     # Move the expiry clock independently so capture must see the committed booking status.
     expiry_time = deadline + timedelta(seconds=1 if expired else -1)
-    monkeypatch.setattr(reservations, "now", lambda: expiry_time)
+    monkeypatch.setattr(reservations, "db_now", lambda db: expiry_time)
 
     def receive_capture(db):
         received = payment_saga.receive(db, capture)
@@ -56,7 +57,7 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
     expired_count, received = run_during_expiry(ready, 1, receive_capture)
     assert expired_count == int(expired)
     assert received is True
-    assert payment_saga.now() < deadline
+    assert reservations.now() < deadline
 
     if expired:
         booking_status = "EXPIRED"
@@ -78,11 +79,11 @@ def test_payment_capture_waits_for_show_expiry(ready, monkeypatch, expired):
         assert (booking.booking_status, booking.payment_status) == (booking_status, "PAID")
         seats = {seat.seat_id: seat for seat in db.scalars(seat_query)}
         if expired:
-            assert seats == {}
+            assert all(s.status == "AVAILABLE" for s in seats.values())
         else:
             assert set(seats) == {1, 2}
-            assert all(s.status == "BOOKED" and s.version == 1 for s in seats.values())
-        assert reservations.count_live_holds(1) == 0
+            assert all(s.status == "BOOKED" and s.version == 2 for s in seats.values())
+        assert count_live_holds(ready, 1) == 0
         tickets = db.execute(
             select(Ticket.seat_id, Ticket.status)
             .where(Ticket.booking_id == booking_id)
@@ -126,7 +127,7 @@ def test_release_waits_for_showtime_lock(ready):
         with Session(ready) as db:
             db.execute(text("SET LOCAL lock_timeout = '15s'"))
             worker_pid.set_result(db.scalar(text("SELECT pg_backend_pid()")))
-            reservations.release(db, 1, [1], 1)
+            reservations.release(db, 1, [1], 1, hold_token=hold_token(db.get_bind(), 1))
 
     with ThreadPoolExecutor(max_workers=1) as pool, Session(ready) as checkout_db:
         with checkout_db.begin():
@@ -151,6 +152,7 @@ def test_release_waits_for_showtime_lock(ready):
                 Booking(
                     film_id=101,theater_id=1,theater_name="Cinema",room_name="Room",show_date=__import__("datetime").date.today(),start_time=__import__("datetime").time(18),checkout_digest="a"*64,
                     user_id=1,
+                    hold_token=hold_token(ready),
                     showtime_id=1,
 
                     total_amount=Decimal("75000.00"),
@@ -163,4 +165,4 @@ def test_release_waits_for_showtime_lock(ready):
         with pytest.raises(HTTPException) as exc:
             worker.result(timeout=20)
         assert exc.value.status_code == 409
-    assert reservations.count_live_holds(1) == 1
+    assert count_live_holds(ready, 1) == 1

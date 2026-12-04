@@ -1,3 +1,4 @@
+from booking_support import hold_token, count_live_holds, showtime_holds
 from datetime import timedelta
 
 import httpx
@@ -29,7 +30,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
     ready, pending_order, payment_status
 ):
     booking_id = pending_order
-    assert reservations.count_live_holds(1) == 2
+    assert count_live_holds(ready, 1) == 2
 
     principal = dict(user_id=2, role="USER", is_active=True, permissions=[])
     from cinema_platform.auth import hash_service_key
@@ -53,7 +54,7 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
         with Session(ready) as db:
             booking = db.get(Booking, booking_id)
             assert (booking.booking_status, booking.payment_status) == ("PENDING", "PENDING")
-            assert reservations.count_live_holds(1) == 2
+            assert count_live_holds(ready, 1) == 2
 
         principal["permissions"] = ["bookings.manage"]
         missing = client.patch("/bookings/99999/payment-status", headers=auth, params=params)
@@ -71,8 +72,8 @@ def test_staff_cancellation_releases_holds_and_updates_reporting(
         booking = db.get(Booking, booking_id)
         show_date = booking.show_date
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", payment_status)
-        assert reservations.count_live_holds(1) == 0
-        assert db.scalar(select(SeatStatus)) is None
+        assert count_live_holds(ready, 1) == 0
+        assert all(s.status == "AVAILABLE" for s in db.scalars(select(SeatStatus)))
         tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
         assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in tickets)
         booking_events = select(OutboxRecord.event_type).where(
@@ -98,7 +99,7 @@ def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expire
         deadline = db.get(Booking, booking_id).expires_at
 
     expiry_time = deadline + timedelta(seconds=1 if expires else -1)
-    monkeypatch.setattr(reservations, "now", lambda: expiry_time)
+    monkeypatch.setattr(reservations, "db_now", lambda db: expiry_time)
 
     def cancel(db):
         if not expires:
@@ -125,8 +126,8 @@ def test_cancellation_waits_for_expiry(ready, pending_order, monkeypatch, expire
     with Session(ready) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == expected_booking
-        assert reservations.count_live_holds(showtime_id) == 0
-        assert db.scalar(select(SeatStatus)) is None
+        assert count_live_holds(ready, showtime_id) == 0
+        assert all(s.status == "AVAILABLE" for s in db.scalars(select(SeatStatus)))
         tickets = list(db.scalars(select(Ticket).where(Ticket.booking_id == booking_id)))
         assert len(tickets) == 2 and all(t.status == "CANCELLED" and t.ticket_code is None for t in tickets)
         booking_events = select(OutboxRecord.event_type).where(

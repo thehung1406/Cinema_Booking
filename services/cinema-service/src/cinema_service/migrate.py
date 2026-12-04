@@ -142,7 +142,7 @@ def transfer(source,target,*,apply=False,frozen=False):
 
 
 def bootstrap(source,target,clients):
-    """No publication handshake remains; initialize valid copied shows locally."""
+    """Copied shows remain closed until inventory has been backfilled and verified."""
     from sqlalchemy.orm import Session
     from .models import Showtime
     from .service import snapshot as sales_snapshot, may_open
@@ -152,7 +152,7 @@ def bootstrap(source,target,clients):
     with Session(target) as db:
         shows=list(db.scalars(select(Showtime).order_by(Showtime.id)))
         for show in shows:
-            show.sales_state='OPEN' if may_open(sales_snapshot(db,show)) else 'CLOSED'
+            show.sales_state='CLOSED'
         db.commit()
         return len(shows)
 

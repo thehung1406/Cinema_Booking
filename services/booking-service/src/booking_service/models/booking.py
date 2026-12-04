@@ -52,4 +52,5 @@ class Booking(Model, table=True):
     expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True),nullable=False))
 
     booking_version: int = Field(default=1)
+    hold_token: Optional[str] = Field(default=None, max_length=36)
     currency: str = Field(default="VND", max_length=3)

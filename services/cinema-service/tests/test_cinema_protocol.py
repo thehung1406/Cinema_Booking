@@ -34,7 +34,11 @@ def seed(engine):
 class Peer:
     def __init__(self):
         self.calls=[]
+        self.inventory_calls=[]
         self.holds=self.pending=self.bookings=self.refs=0
+    def sync_seat_inventory(self, config):
+        self.inventory_calls.append(config.showtime_id)
+        return dict(showtime_id=config.showtime_id,seat_count=len(config.seats),configuration_digest=config.digest())
     def state(self,show_id,seat_id=None):
         self.calls.append('state')
         return dict(live_holds=self.holds,pending_bookings=self.pending,bookings=self.bookings,
@@ -131,6 +135,7 @@ def test_api_auth_synchronous_price_update_and_open_validation(cinema_store):
         assert client.get('/admin/rooms').status_code==401
         headers={"Authorization":"Bearer test"}
         assert client.get('/admin/rooms',headers=headers).status_code==200
+        app.state.clients = Peer()
         assert client.post('/admin/showtimes/1/sales/open',headers=headers).status_code==200
         app.state.clients = Peer()
         result=client.put('/admin/prices/1',headers=headers,json=dict(room_id=1,name="Standard",base_price=90000))
@@ -765,13 +770,14 @@ def test_order_history_guards_showtime_mutations(cinema_store, kind):
         assert show.deleted_at is None
 
 
-def test_open_uses_local_configuration_without_publication_ack(cinema_store):
+def test_open_ensures_inventory_before_local_open(cinema_store):
     seed(cinema_store)
     peer=Peer()
     assert mutate(cinema_store,peer,'OPEN')['sales_state']=='OPEN'
     assert peer.calls==[]
     assert mutate(cinema_store,peer,'PUBLISH')['sales_state']=='OPEN'
     assert peer.calls==[]
+    assert peer.inventory_calls==[1,1]
 
 
 def test_deleted_show_cannot_be_published_again(cinema_store):

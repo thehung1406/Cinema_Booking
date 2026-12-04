@@ -5,7 +5,7 @@ import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
 import { safeInternalUrl, safeWebUrl } from '../utils/webUrls';
 import api from '../config/api';
 import { getAccessToken, getCurrentUser, AUTH_SESSION_CHANGED_EVENT } from '../services/authStorage';
-import { bookingCommand, showtimeAtOrdinal } from '../services/chatBooking';
+import { bookingCommand, shouldInterceptBookingCommand, showtimeAtOrdinal, showtimeAtClock } from '../services/chatBooking';
 import ChatBooking from './ChatBooking';
 import './AIAssistant.css';
 
@@ -132,7 +132,7 @@ function AssistantMessage({ message, onNavigate, onBook }) {
       )}
       <div className="assistant-message-meta">
         {message.as_of && <span>Tra cứu lúc {formatTime(message.as_of)}</span>}
-        {message.mode === 'model_unavailable' && message.sources?.length > 0 && <span>Mô hình đang bận. Đang hiển thị dữ liệu truy xuất trực tiếp.</span>}
+        {message.mode === 'model_unavailable' && message.sources?.length > 0 && <span>AI chưa phản hồi hợp lệ. Đang hiển thị dữ liệu tra cứu dự phòng.</span>}
       </div>
     </article>
   );
@@ -251,7 +251,8 @@ export default function AIAssistant() {
     setBookingDraft(draft);
     try {
       const key = `chat-booking:${userId}`;
-      if (draft) sessionStorage.setItem(key, JSON.stringify({ showtimeId: draft.showtimeId, partySize: draft.partySize, seatIds: draft.seatIds }));
+      if (draft) sessionStorage.setItem(key, JSON.stringify({ showtimeId: draft.showtimeId, partySize: draft.partySize,
+        seatIds: draft.seatIds, holdExpiredAt: draft.holdExpiredAt, holdToken: draft.holdToken }));
       else sessionStorage.removeItem(key);
     } catch { /* Continue with the draft in this tab when storage is unavailable. */ }
   }
@@ -283,18 +284,22 @@ export default function AIAssistant() {
     event.preventDefault(); if (busy || historyBusy || !question.trim()) return;
     const text = question.trim();
     setChatNotice('');
-    const command = bookingCommand(text);
+    const rawCommand = bookingCommand(text);
+    const command = shouldInterceptBookingCommand(messages, rawCommand) ? rawCommand : null;
     if (command) {
-      if (command.ordinal !== null && resetFiltersPending) {
+      if ((command.ordinal !== null || command.clock) && resetFiltersPending) {
         setError('');
         setChatNotice('Bạn hãy tra lịch chiếu lại để chọn suất.');
         return;
       }
-      const card = command.ordinal !== null ? showtimeAtOrdinal(messages, command.ordinal) : bookingDraft && { showtime_id: bookingDraft.showtimeId };
-      if (!card && command.ordinal === null) setError('Hãy chọn một suất trước khi nhập tên ghế.');
+      const card = command.clock ? showtimeAtClock(messages, command.clock)
+        : command.ordinal !== null ? showtimeAtOrdinal(messages, command.ordinal) : bookingDraft && { showtime_id: bookingDraft.showtimeId };
+      if (command.clock && !card) setError(`Mình chưa xác định được một suất duy nhất lúc ${command.clock}. Bạn chọn suất trong danh sách nhé.`);
+      else if (!card && command.ordinal === null) setError('Hãy chọn một suất trước khi nhập tên ghế.');
       else if (startBooking(card, command.seatNames)) {
         setMessages(old => [...old, { role: 'user', answer: text }]);
         setQuestion('');
+        if (command.clock) setChatNotice(`Đã chọn suất ${command.clock}. Bạn chọn ghế bên dưới nhé.`);
       }
       return;
     }
@@ -567,7 +572,7 @@ export default function AIAssistant() {
                 {busy && <p className="assistant-loading" role="status"><span aria-hidden="true" />{pendingQuestion ? 'Đang tìm thông tin…' : 'Đang xử lý…'}</p>}
                 {userId && bookingDraft && <ChatBooking key={`${userId}:${bookingDraft.showtimeId}`} draft={bookingDraft} userId={userId}
                   consumeCommand={consumeBookingCommand} pendingSeatHolds={pendingSeatHolds.current}
-                  onSeatIds={(seatIds, holdExpiredAt = null) => updateBooking({ ...bookingDraftRef.current, seatIds, holdExpiredAt })}
+                  onSeatIds={(seatIds, holdExpiredAt = null, holdToken = null) => updateBooking({ ...bookingDraftRef.current, seatIds, holdExpiredAt, holdToken })}
                   onDiscard={() => updateBooking(null)} />}
               </div>
             </div>
