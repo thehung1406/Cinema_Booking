@@ -8,13 +8,9 @@ from cinema_platform.payment_contracts import BookingResult, Captured
 from .models import Ticket
 from .booking_repo import BookingRepository
 from .checkout import require_checkout
-from .reservations import (
-    RedisUnavailableError,
-    book_seats_optimistic,
-    now,
-    schedule_release_after_commit,
-    verify_user_holds,
-)
+from .reservations import book_seats_pessimistic, db_now, release_booking
+from .seat_inventory import InventoryNotReadyError
+
 from .tickets import TicketService
 from .events import booking_confirmed
 
@@ -25,6 +21,7 @@ def receive(db, event):
     data = Captured.model_validate(event.data)
     if event.aggregate_id != f"payment:{data.payment_id}":
         raise ValueError("Wrong payment aggregate")
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
 
     def apply():
         db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,8))"), {'key': f'booking.payment:{data.payment_id}'})
@@ -51,7 +48,7 @@ def receive(db, event):
         accepted = booking.accepted_payment_id is not None
         if not reason and accepted:
             reason = "DUPLICATE_PAYMENT"
-        if not reason and (booking.booking_status in {"EXPIRED", "CANCELLED"} or checkout.deadline <= now()):
+        if not reason and (booking.booking_status in {"EXPIRED", "CANCELLED"} or checkout.deadline <= db_now(db)):
             reason = "RESERVATION_EXPIRED"
 
         tickets = list(
@@ -60,20 +57,10 @@ def receive(db, event):
         seat_ids = [t.seat_id for t in tickets]
         if not reason:
             try:
-                held_at = verify_user_holds(
-                    booking.showtime_id,
-                    booking.user_id,
-                    seat_ids,
-                    None,
-                    expected_expires_at=checkout.deadline,
-                    require_exact_set=False,
-                )
-            except RedisUnavailableError as exc:
-                raise RetryableEventError("Booking Redis hold store is unavailable") from exc
-            if held_at is None or not seat_ids or not book_seats_optimistic(
-                db, booking.showtime_id, seat_ids
-            ):
-                reason = "HOLD_UNAVAILABLE"
+                if not seat_ids or not book_seats_pessimistic(db, booking, seat_ids):
+                    reason = "HOLD_UNAVAILABLE"
+            except InventoryNotReadyError as exc:
+                raise RetryableEventError("Booking seat inventory requires repair") from exc
 
         outcome = "REJECTED" if reason else "CONFIRMED"
         # PAID describes collected funds even when ticket confirmation is rejected.
@@ -85,11 +72,9 @@ def receive(db, event):
             db.flush()
             TicketService.issue_for_booking(db, booking)
             booking_confirmed(db, booking, data.payment_id)
-            schedule_release_after_commit(db, booking.showtime_id, seat_ids, booking.user_id, checkout.deadline)
         elif not accepted and booking.booking_status == "PENDING":
-            booking.booking_status = "EXPIRED" if checkout.deadline <= now() else "CANCELLED"
-            TicketService.cancel_pending(db, booking.id)
-            schedule_release_after_commit(db, booking.showtime_id, seat_ids, booking.user_id, checkout.deadline)
+            booking.booking_status = "EXPIRED" if checkout.deadline <= db_now(db) else "CANCELLED"
+            release_booking(db, booking)
 
         result = BookingResult(
             payment_id=data.payment_id,
@@ -114,7 +99,10 @@ def receive(db, event):
             "public",
         )
 
-    return once(db, "booking.payment.v1", event, apply)
+    try:
+        return once(db, "booking.payment.v1", event, apply)
+    except InventoryNotReadyError as exc:
+        raise RetryableEventError('Booking seat inventory requires repair') from exc
 
 
 def payment_result(db, payment_id):

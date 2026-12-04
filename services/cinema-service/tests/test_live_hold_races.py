@@ -1,3 +1,4 @@
+from booking_support import count_live_holds
 """Exercise both cutover race orders with real Cinema/Booking PostgreSQL and Redis."""
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
@@ -15,7 +16,7 @@ from test_cinema_protocol import seed
 
 
 @pytest.mark.parametrize('first',['cinema','hold'])
-def test_live_price_edit_and_lua_hold_have_safe_order(cinema_store,booking_store,monkeypatch,first):
+def test_live_price_edit_and_database_hold_have_safe_order(cinema_store,booking_store,monkeypatch,first):
     seed(cinema_store)
     with CinemaSession(cinema_store) as db:
         db.get(Showtime,1).sales_state='OPEN'
@@ -33,6 +34,10 @@ def test_live_price_edit_and_lua_hold_have_safe_order(cinema_store,booking_store
             paused.set()
             assert resume.wait(10)
         return body
+    from booking_service.seat_inventory import sync_inventory
+    with CinemaSession(cinema_store) as cinema_db, Session(booking_store) as db:
+        sync_inventory(db, service.read_sales(cinema_db, 1))
+        db.commit()
     monkeypatch.setattr(sales,'_read',read)
     class BookingPeer:
         def state(self,show_id,seat_id=None):
@@ -58,9 +63,9 @@ def test_live_price_edit_and_lua_hold_have_safe_order(cinema_store,booking_store
         if first=='cinema':
             with pytest.raises(HTTPException) as exc: pending.result(timeout=10)
             assert exc.value.status_code==409
-            assert reservations.count_live_holds(1)==0
+            assert count_live_holds(booking_store,1)==0
         else:
             assert pending.result(timeout=10)[0]['status']=='HOLD'
-            assert reservations.count_live_holds(1)==1
+            assert count_live_holds(booking_store,1)==1
     with CinemaSession(cinema_store) as db:
         assert db.get(SeatType,1).base_price==(90000 if first=='cinema' else 75000)

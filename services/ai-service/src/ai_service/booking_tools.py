@@ -2,6 +2,7 @@
 
 import re
 from decimal import Decimal
+from uuid import UUID
 from typing import Annotated, Literal
 
 import httpx
@@ -52,6 +53,7 @@ class SeatSelection(BaseModel):
 
 class ReleaseSelection(SeatSelection):
     hold_expired_at: AwareDatetime | None = None
+    hold_token: UUID
 
 
 class ReleasedSeats(BaseModel):
@@ -64,6 +66,7 @@ class HeldSeat(BaseModel):
     seat_name: str
     status: Literal["HOLD"]
     hold_expired_at: AwareDatetime
+    hold_token: UUID
 
 
 class CheckoutSeat(BaseModel):
@@ -81,6 +84,7 @@ class CheckoutFood(BaseModel):
 class CheckoutRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     showtime_id: Id
+    hold_token: UUID
     total_amount: Money = Field(gt=0)
     seats: list[CheckoutSeat] = Field(min_length=1, max_length=20)
     food_items: list[CheckoutFood] = Field(default_factory=list, max_length=50)
@@ -132,7 +136,7 @@ class BookingTools:
                     detail = response.json().get("detail")
                 except (ValueError, AttributeError):
                     detail = None
-                raise HTTPException(response.status_code, detail if isinstance(detail, str) else "Yêu cầu đặt vé chưa được chấp nhận.")
+                raise HTTPException(response.status_code, detail if isinstance(detail, (str, dict)) else "Yêu cầu đặt vé chưa được chấp nhận.")
             response.raise_for_status()
             return response.json()
         except (httpx.HTTPError, ValueError) as exc:
@@ -144,7 +148,8 @@ class BookingTools:
         result = self._request(self.settings.booking_origin, "POST", "/seats/hold", payload=payload)
         try:
             seats = TypeAdapter(list[HeldSeat]).validate_python(result)
-            if sorted(seat.seat_id for seat in seats) != sorted(body.seat_ids) or len({seat.hold_expired_at for seat in seats}) != 1:
+            if (sorted(seat.seat_id for seat in seats) != sorted(body.seat_ids)
+                or len({seat.hold_expired_at for seat in seats}) != 1 or len({seat.hold_token for seat in seats}) != 1):
                 raise ValueError("Invalid hold result")
             return seats
         except ValueError as exc:
@@ -168,6 +173,7 @@ class BookingTools:
         payload = body.model_dump(mode="json")
         result = self._request(self.settings.booking_origin, "POST", "/bookings", key=key, timeout=12, payload={
             "userId": self.user_id, "showtimeId": body.showtime_id,
+            "holdToken": payload['hold_token'],
             "totalAmount": payload["total_amount"], "paymentMethod": "Online",
             "seats": payload["seats"], "foodItems": payload["food_items"],
         })

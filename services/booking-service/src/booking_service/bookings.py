@@ -9,13 +9,9 @@ from .checkout import digest
 from .clients import contact
 from .food import FoodService
 from .models import Booking, SeatStatus, Ticket
-from .reservations import (
-    RedisUnavailableError,
-    _to_ms,
-    expire_show,
-    now,
-    verify_user_holds,
-)
+from .reservations import expire_show, now, db_now, verify_user_holds
+from .seat_inventory import require_inventory
+
 from .sales import configuration
 from .schemas.booking import BookingResponse
 
@@ -46,18 +42,11 @@ def _amount(request, ticket_lines, food_total):
     return total
 
 
-def _require_redis_holds(showtime_id, user_id, ids, configuration_digest, *, expected_expires_at=None):
-    try:
-        expires_at = verify_user_holds(
-            showtime_id,
-            user_id,
-            ids,
-            configuration_digest,
-            expected_expires_at=expected_expires_at,
-            require_exact_set=True,
-        )
-    except RedisUnavailableError as exc:
-        raise HTTPException(503, "Dịch vụ giữ ghế tạm thời không khả dụng") from exc
+def _require_holds(db, showtime_id, user_id, ids, configuration_digest, *, hold_token, expected_expires_at=None):
+    from .sales import lock_showtime
+    lock_showtime(db, showtime_id)
+    expires_at = verify_user_holds(db, showtime_id, user_id, ids, configuration_digest,
+        hold_token=hold_token, expected_expires_at=expected_expires_at, require_exact_set=True)
     if expires_at is None:
         raise HTTPException(409, "Ghế không còn được giữ hoặc danh sách ghế không khớp")
     return expires_at
@@ -82,6 +71,8 @@ def create(db, request, user_id, key=None):
             method=request.paymentMethod,
         )
     )
+    if request.holdToken:
+        request_hash = digest(dict(request_hash=request_hash, hold_token=request.holdToken))
     failure = None
     config = None
     preflight_expires_at = None
@@ -91,12 +82,14 @@ def create(db, request, user_id, key=None):
             response = _replay(db, user_id, key, request_hash, explicit=True)
             if response is not None:
                 return response
-        config = configuration(db, showtime_id)
-        preflight_expires_at = _require_redis_holds(showtime_id, user_id, ids, config.digest())
-        replay_key = key or f"hold:{showtime_id}:{_to_ms(preflight_expires_at)}"
+        if not request.holdToken:
+            raise HTTPException(422, "Checkout mới cần mã lượt giữ ghế")
+        replay_key = key or f"hold:{showtime_id}:{request.holdToken}"
         response = _replay(db, user_id, replay_key, request_hash)
         if response is not None:
             return response
+        config = configuration(db, showtime_id)
+        preflight_expires_at = _require_holds(db, showtime_id, user_id, ids, config.digest(), hold_token=request.holdToken)
         pending = db.exec(
             select(Booking).where(
                 Booking.user_id == user_id,
@@ -104,7 +97,7 @@ def create(db, request, user_id, key=None):
                 Booking.booking_status == "PENDING",
             )
         ).first()
-        if pending is not None and (pending.expires_at is None or pending.expires_at > now()):
+        if pending is not None and (pending.expires_at is None or pending.expires_at > db_now(db)):
             raise HTTPException(409, "Bạn đã có đơn đang chờ thanh toán cho suất này")
         booked = db.scalars(
             select(SeatStatus.seat_id).where(
@@ -167,6 +160,7 @@ def _complete_checkout(
     failure,
     config,
 ):
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
     if key:
         db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,2))"), {"key": f"{user_id}:{key}"})
         response = _replay(db, user_id, key, request_hash, explicit=True)
@@ -192,17 +186,19 @@ def _complete_checkout(
         raise HTTPException(409, "Bạn đã có đơn đang chờ thanh toán cho suất này")
     if failure is not None:
         raise failure
-    if preflight_expires_at <= now():
+    require_inventory(db, config)
+    if preflight_expires_at <= db_now(db):
         raise HTTPException(409, "Giữ ghế đã hết hạn trong lúc checkout")
 
-    expires_at = _require_redis_holds(
-        showtime_id,
+    expires_at = _require_holds(
+        db, showtime_id,
         user_id,
         ids,
         config.digest(),
+        hold_token=request.holdToken,
         expected_expires_at=preflight_expires_at,
     )
-    if expires_at <= now():
+    if expires_at <= db_now(db):
         raise HTTPException(409, "Giữ ghế đã hết hạn trong lúc checkout")
     booked = db.scalars(
         select(SeatStatus.seat_id).where(
@@ -218,6 +214,7 @@ def _complete_checkout(
     total = _amount(request, ticket_lines, food_total)
     booking = Booking(
         user_id=user_id,
+        hold_token=request.holdToken,
         showtime_id=request.showtimeId,
         film_id=config.film_id, theater_id=config.theater_id,
         theater_name=config.theater.name, room_name=config.room.name,

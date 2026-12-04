@@ -1,5 +1,6 @@
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from uuid import UUID
 from datetime import datetime
 from decimal import Decimal
 from .food import FoodSelection, BookingFoodRead
@@ -19,6 +20,12 @@ class BookingCreateRequest(BaseModel):
     paymentMethod: str = Field(...,alias="paymentMethod",min_length=1,max_length=50)
     seats: List[SeatBookingRequest] = Field(..., min_length=1, description="Danh sách ghế đặt")
     foodItems: List[FoodSelection] = Field(default_factory=list, max_length=50)
+    holdToken: Optional[str] = None
+
+    @field_validator('holdToken')
+    @classmethod
+    def hold_token_uuid(cls, value):
+        return str(UUID(value)) if value is not None else None
 
     class Config:
         populate_by_name = True

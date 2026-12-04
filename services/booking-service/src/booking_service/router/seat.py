@@ -40,6 +40,7 @@ def release(body: ReleaseSeatRequest, db=Depends(get_session), user=Depends(get_
         body.seat_ids,
         user.id,
         expected_expires_at=body.hold_expired_at,
+        hold_token=body.hold_token,
     )
     return dict(released_seats=count, message=f"Đã hủy giữ {count} ghế")
 
@@ -47,6 +48,7 @@ def release(body: ReleaseSeatRequest, db=Depends(get_session), user=Depends(get_
 @router.delete("/showtime/{showtime_id}/cancel-hold")
 def cancel(
     showtime_id: int,
+    hold_token: str,
     hold_expired_at: Optional[datetime] = None,
     db=Depends(get_session),
     user=Depends(get_current_user),
@@ -58,5 +60,6 @@ def cancel(
         user.id,
         cancel_all=True,
         expected_expires_at=hold_expired_at,
+        hold_token=hold_token,
     )
     return dict(showtime_id=showtime_id, cancelled_seats=count, message=f"Đã hủy {count} ghế")

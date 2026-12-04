@@ -74,7 +74,7 @@ def test_frozen_copy_verifies_all_five_tables_preserves_ids_snapshots_and_sequen
         root.dispose()
 
 
-def test_bootstrap_initializes_live_sales_locally_and_is_idempotent(cinema_store):
+def test_bootstrap_keeps_sales_closed_until_inventory_is_verified(cinema_store):
     with cinema_store.begin() as connection:
         connection.execute(text("""
             INSERT INTO theaters (id, name, address, city) VALUES (1, 'Cinema', 'Address', 'City');
@@ -100,7 +100,7 @@ def test_bootstrap_initializes_live_sales_locally_and_is_idempotent(cinema_store
         assert bootstrap(source,cinema_store,None)==2
         assert bootstrap(source,cinema_store,None)==2
         with Session(cinema_store) as db:
-            assert db.get(Showtime,1).sales_state=='OPEN'
+            assert db.get(Showtime,1).sales_state=='CLOSED'
             assert db.get(Showtime,2).sales_state=='CLOSED'
     finally:
         source.dispose()

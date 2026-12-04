@@ -54,6 +54,14 @@ class Clients:
     def catalog(self, method, path, **kwargs):
         return self.call(self.settings.catalog_origin, method, "/internal/v1"+path, **kwargs)
 
+    def sync_seat_inventory(self, config):
+        result = self.booking('PUT', f'/{config.showtime_id}/seat-inventory', json=config.model_dump(mode='json'))
+        if (type(result.get('showtime_id')) is not int or result['showtime_id'] != config.showtime_id
+            or type(result.get('seat_count')) is not int or result['seat_count'] != len(config.seats)
+            or result.get('configuration_digest') != config.digest()):
+            raise RemoteFailure(503, 'Booking chưa xác nhận đủ dữ liệu ghế')
+        return result
+
     def state(self, show_id, seat_id=None):
         params = {'seat_id':seat_id} if seat_id is not None else {}
         data = self.booking('GET', f'/{show_id}/state', params=params)

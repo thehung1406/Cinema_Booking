@@ -38,11 +38,15 @@ def create_app(settings=None,*,engine=None,auth_transport=None):
     def live(): return dict(status='ok',service='booking')
     @app.get('/health/ready')
     def ready():
-        from .reservations import RedisUnavailableError, ping_redis
         try:
-            with engine.connect() as conn: conn.execute(text('SELECT checkout_digest FROM bookings LIMIT 0'))
-            ping_redis()
-        except (SQLAlchemyError, RedisUnavailableError):
+            with engine.connect() as conn:
+                conn.execute(text('SELECT hold_token FROM bookings LIMIT 0'))
+                conn.execute(text('SELECT hold_by_user_id,hold_token,hold_expired_at,hold_configuration_digest,hold_attempt_id FROM seat_status LIMIT 0'))
+                constraints = set(conn.scalars(text("SELECT conname FROM pg_constraint WHERE conrelid='seat_status'::regclass AND convalidated")))
+                token_guard = conn.scalar(text("SELECT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='bookings'::regclass AND tgname='booking_hold_token' AND tgenabled IN ('O','A'))"))
+                if not {'ck_seat_state', 'ck_seat_hold_metadata', 'uq_seat_showtime'} <= constraints or not token_guard:
+                    return JSONResponse(dict(status='not_ready',service='booking'),status_code=503)
+        except SQLAlchemyError:
             return JSONResponse(dict(status='not_ready',service='booking'),status_code=503)
         return dict(status='ready',service='booking')
     from .router import booking,seat,ticket,internal

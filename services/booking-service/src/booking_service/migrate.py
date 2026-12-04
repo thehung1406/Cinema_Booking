@@ -56,6 +56,8 @@ def transfer(source,target,*,apply=False,frozen=False):
         src.execute(text('SET TRANSACTION READ ONLY'))
         if apply and src.execute(text("SELECT EXISTS(SELECT 1 FROM bookings WHERE booking_status='PENDING')")).scalar_one():
             raise ValueError('Drain pending checkouts before copy')
+        if apply and src.execute(text("SELECT EXISTS(SELECT 1 FROM seat_status WHERE status='HOLD' AND hold_expired_at>clock_timestamp())")).scalar_one():
+            raise ValueError('Drain live holds before copy')
         rows,before=snapshot(src)
         validate_history(rows)
         with target.begin() as dst:

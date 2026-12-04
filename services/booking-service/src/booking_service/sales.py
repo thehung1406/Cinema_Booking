@@ -9,6 +9,7 @@ import httpx
 
 
 def lock_showtime(db, showtime_id):
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
     db.execute(text("SELECT pg_advisory_xact_lock(7810,:id)"), {"id": showtime_id})
 
 
@@ -72,12 +73,9 @@ def seat_rows(config):
 
 
 def stats(db, showtime_id, *, seat_id=None, config=None):
-    from .reservations import count_live_holds, RedisUnavailableError
+    from .reservations import count_live_holds
     now_utc = datetime.now(timezone.utc)
-    try:
-        live_holds = count_live_holds(showtime_id)
-    except RedisUnavailableError as exc:
-        raise HTTPException(503, "Dịch vụ giữ ghế tạm thời không khả dụng") from exc
+    live_holds = count_live_holds(db, showtime_id)
     pending = select(func.count()).select_from(Booking).where(
         Booking.showtime_id == showtime_id,
         Booking.booking_status == "PENDING",

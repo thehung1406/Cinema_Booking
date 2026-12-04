@@ -555,6 +555,7 @@ def create_router(app, engine, settings, logger):
 
     @router.post(
         "/admin/showtimes",
+        status_code=201,
         dependencies=[Depends(writes)],
         responses=SALES_WRITE_RESPONSES,
     )
@@ -600,6 +601,14 @@ def create_router(app, engine, settings, logger):
         if action not in {"open", "close", "publish"}:
             raise HTTPException(404, "Thao tác không tồn tại")
         return mutate(action.upper(), {}, target_id=showtime_id)
+
+    @router.post('/admin/showtimes/{showtime_id}/seat-inventory/sync', dependencies=[Depends(writes)])
+    def sync_show_seats(showtime_id: int, user=Depends(require('showtimes.manage'))):
+        return service.repair_seat_inventory(engine, app.state.clients, showtime_id)
+
+    @router.get('/internal/v1/seat-inventories', dependencies=[allow('operator')], include_in_schema=False)
+    def seat_inventories(after_id: int = Query(0, ge=0), limit: int = Query(200, ge=1, le=200), db=Depends(database)):
+        return service.list_seat_inventories(db, after_id=after_id, limit=limit)
 
     @router.get("/admin/prices")
     def prices(

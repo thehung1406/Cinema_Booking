@@ -22,36 +22,36 @@ film snapshot and current room/theater/seat/type/price facts. Each item is
 consistent; a page is not a transaction-wide snapshot. Prices are decimal strings.
 The configuration digest is SHA-256 of compact UTF-8 JSON with sorted keys,
 unescaped Unicode, prices normalized to two decimal places and seats sorted by ID.
-`is_open` is excluded. No sales version, epoch, publication or ACK remains.
+`is_open` is excluded. No sales version/control epoch remains; inventory ACK only confirms payload completeness.
 
-## Holds and concurrent edits
+## Explicit inventory and concurrent edits
 
-Booking reads Cinema, validates the show/seat map, checks PostgreSQL, then holds
-seats atomically with Redis Lua. It reads Cinema again and rechecks BOOKED seats.
-A changed digest, closed show or failed second read rejects the hold. Compensation
-releases only seats added by that attempt, with matching user and fixed deadline;
-it preserves previously held seats. Dependency outage is 503; conflict is 409.
+Cinema creates a show CLOSED, sends SalesRead to Booking PUT
+/internal/v1/sales/{id}/seat-inventory (Cinema/operator only), verifies ACK
+showtime_id/seat_count/configuration_digest, then opens if sellable. The initializer
+only inserts missing pairs; stale retries never update/delete existing rows or
+claim this payload is the latest configuration. Price facts are not replicated.
 
-Cinema edits lock affected rooms in ID order, call Booking
-`GET /internal/v1/sales/{id}/state` (optional `seat_id`), validate references and
-save within one transaction. State reads only Booking PostgreSQL and Redis:
-`live_holds`, `pending_bookings`, `bookings`, `seat_references`, `booked_seat_ids`.
-It does not call Cinema. Holds are counted by showtime prefix, including seats
-removed from a later configuration. Unavailable Booking/Redis returns 503 and
-rolls back the edit; holds/pending orders or conflicting historical references
-return 409. Booking makes no Cinema HTTP call while holding its write locks.
+OPEN/PUBLISH ensure inventory first; CLOSE stops new holds but existing orders
+remain payable. Adding seats/moving shows seeds new IDs before reopening. Partial
+failure keeps affected shows CLOSED, returning SEAT_INVENTORY_NOT_READY with
+showtime_id/affected_showtime_ids. Admin POST
+/admin/showtimes/{id}/seat-inventory/sync repairs without opening, including
+past/CLOSED/zero-seat shows. Removed row IDs are retained but cannot be selected.
 
-Public admin `sales/open` and `sales/close` change local Cinema state under the
-same room lock. Open validates future, active, sellable configuration. `publish`
-remains an alias for open; the UI shows Mở/Đóng. Close stops new holds; existing
-orders can still be paid using their immutable Booking data. Failed edits do not
-leave partially published state. Price writes retain the gateway deadline budget.
+Booking uses PostgreSQL HOLD/token/deadline. It rereads Cinema outside write locks
+then validates and finalizes the whole request. Provisional holds count in state
+but cannot checkout. Compensation matches token AND attempt. State GET
+/internal/v1/sales/{id}/state reads only Booking PostgreSQL, never Redis/Cinema.
+Room locks and reference guards remain; no Booking write lock spans Cinema HTTP.
+A hold in flight may linearize before CLOSE; one starting after committed CLOSE fails.
 
-The old Booking close/import/open endpoints have been removed. New orders store
-film/theater/room/date/time and seat name/type/price facts directly. History,
-checkout, payment confirmation and issued tickets never consult current Cinema
-prices. Payment uses the original hold owner/deadline, accepted payment ID and a
-permanent deterministic PaymentBookingResult outbox record.
+Operator GET /internal/v1/seat-inventories?after_id=0&limit=200 lists all non-deleted
+shows, including CLOSED/past, as SalesRead items with has_more/next_after_id.
+Each page includes total_showtimes and showtime_ids_sha256 from an independent
+query of all nondeleted IDs. Backfill requires stable coverage matching collected
+items and verifies both running APIs are frozen before apply. It uses this
+increasing-ID cursor, not the future/open sales listing.
 
 ## Reporting and Catalog
 

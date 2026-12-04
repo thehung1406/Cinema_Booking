@@ -1,3 +1,4 @@
+from booking_support import hold_token, count_live_holds, showtime_holds
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from threading import Event
@@ -126,7 +127,7 @@ def test_checkout_rejects_reheld_seats_with_new_deadline(ready, dependencies, mo
             assert not checkout_db.in_transaction()
             assert_checkout_unlocked(ready, None)
             with Session(ready) as db:
-                reservations.release(db, 1, [1, 2], 1)
+                reservations.release(db, 1, [1, 2], 1, hold_token=hold_token(db.get_bind(), 1))
                 new_exp = reservations.hold(db, 1, [1, 2], 1)[0]["hold_expired_at"]
                 assert new_exp != original_exp
             return contact(*args, **kwargs)
@@ -138,7 +139,7 @@ def test_checkout_rejects_reheld_seats_with_new_deadline(ready, dependencies, mo
         assert not checkout_db.in_transaction()
 
     with Session(ready) as db:
-        assert reservations.count_live_holds(1) == 2
+        assert count_live_holds(ready, 1) == 2
         assert not db.scalars(select(Booking)).all()
         assert not db.scalars(select(OutboxRecord)).all()
 
@@ -158,7 +159,7 @@ def test_checkout_surfaces_outage_without_committing_anything(ready, dependencie
             bookings.create(db, order(), 1, "checkout")
         assert (error.value.status_code, error.value.detail) == (503, "Simulated dependency outage")
         assert not db.in_transaction()
-        assert reservations.count_live_holds(1) == 2
+        assert count_live_holds(ready, 1) == 2
         assert not db.scalars(select(Booking)).all()
         assert not db.scalars(select(Booking)).all()
         assert not db.scalars(select(OutboxRecord)).all()
@@ -175,7 +176,8 @@ def test_checkout_revalidates_deadlines_after_dependencies(ready, dependencies, 
             if expired == "hold":
                 future = hold["hold_expired_at"] + timedelta(seconds=1)
                 monkeypatch.setattr(bookings, "now", lambda: future)
-                monkeypatch.setattr(reservations, "now", lambda: future)
+                monkeypatch.setattr(bookings, "db_now", lambda db: future)
+                monkeypatch.setattr(reservations, "db_now", lambda db: future)
             else:
                 future = datetime.fromisoformat(dependencies["expires_at"]) + timedelta(seconds=1)
 

@@ -1,570 +1,257 @@
+"""PostgreSQL holds: short pessimistic transactions, fixed business deadlines."""
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from zoneinfo import ZoneInfo
-import logging
 from fastapi import HTTPException
-import redis
-from sqlalchemy import event, text, update
-from sqlalchemy.exc import IntegrityError
-from sqlmodel import select
+from sqlalchemy import select, text, func
 from .config import settings
-from .models import Booking, SeatStatus
+from .models import Booking, SeatStatus, Ticket
 from .sales import configuration, lock_showtime
+from .seat_inventory import require_inventory, InventoryNotReadyError
 from .tickets import TicketService
-
-log = logging.getLogger("booking.holds")
-
-_UNAVAILABLE = "Dịch vụ giữ ghế tạm thời không khả dụng"
-_REDIS_CLIENTS: dict[str, redis.Redis] = {}
-
-
-class RedisUnavailableError(RuntimeError):
-    pass
-
-
-HOLD_SCRIPT = """
-local user_key = KEYS[1]
-local user_id = ARGV[1]
-local configuration_digest = ARGV[2]
-local now_ms = tonumber(ARGV[3])
-local default_exp_ms = ARGV[4]
-local default_exp_iso = ARGV[5]
-local require_exact = ARGV[6]
-local prefix = ARGV[7]
-
-local existing_ver = redis.call('HGET', user_key, 'configuration_digest')
-local existing_exp_ms = redis.call('HGET', user_key, 'expires_ms')
-local existing_exp_iso = redis.call('HGET', user_key, 'expires_iso')
-local existing_seats_str = redis.call('HGET', user_key, 'seats')
-
-local live_seats = {}
-local live_set = {}
-if existing_seats_str and existing_seats_str ~= '' and existing_exp_ms and tonumber(existing_exp_ms) > now_ms then
-    for sid in string.gmatch(existing_seats_str, '[^,]+') do
-        local raw = redis.call('GET', prefix .. sid)
-        if raw then
-            local owner, ver, exp_ms = string.match(raw, '^([^|]+)|([^|]+)|([^|]+)|')
-            if owner == user_id and tonumber(exp_ms) > now_ms then
-                table.insert(live_seats, sid)
-                live_set[sid] = true
-            end
-        end
-    end
-end
-
-local use_exp_ms = default_exp_ms
-local use_exp_iso = default_exp_iso
-if #live_seats > 0 then
-    if existing_ver ~= configuration_digest then
-        return {'ERR', 'VERSION_MISMATCH'}
-    end
-    if require_exact == '1' then
-        local req_count = #ARGV - 7
-        if #live_seats ~= req_count then
-            return {'ERR', 'DIFFERENT_SELECTION'}
-        end
-        for i = 8, #ARGV do
-            if not live_set[ARGV[i]] then
-                return {'ERR', 'DIFFERENT_SELECTION'}
-            end
-        end
-    end
-    use_exp_ms = existing_exp_ms
-    use_exp_iso = existing_exp_iso
-end
-
-for i = 2, #KEYS do
-    local raw = redis.call('GET', KEYS[i])
-    if raw then
-        local owner, _, exp_ms = string.match(raw, '^([^|]+)|([^|]+)|([^|]+)|')
-        if tonumber(exp_ms) > now_ms and owner ~= user_id then
-            return {'ERR', 'SEAT_CONFLICT'}
-        end
-    end
-end
-
-local merged_nums = {}
-local seen = {}
-local added = {}
-for _, sid in ipairs(live_seats) do
-    if not seen[sid] then
-        seen[sid] = true
-        table.insert(merged_nums, tonumber(sid))
-    end
-end
-for i = 8, #ARGV do
-    local sid = ARGV[i]
-    if not seen[sid] then
-        seen[sid] = true
-        table.insert(merged_nums, tonumber(sid))
-        table.insert(added, sid)
-    end
-end
-if #merged_nums > 20 then
-    return {'ERR', 'TOO_MANY_SEATS'}
-end
-table.sort(merged_nums)
-local merged_strs = {}
-for i, n in ipairs(merged_nums) do
-    merged_strs[i] = tostring(n)
-end
-
-local val = user_id .. '|' .. configuration_digest .. '|' .. use_exp_ms .. '|' .. use_exp_iso
-local exp_num = tonumber(use_exp_ms)
-for i = 2, #KEYS do
-    redis.call('SET', KEYS[i], val, 'PXAT', exp_num)
-end
-redis.call('HSET', user_key, 'expires_ms', use_exp_ms, 'expires_iso', use_exp_iso, 'configuration_digest', configuration_digest, 'seats', table.concat(merged_strs, ','))
-redis.call('PEXPIREAT', user_key, exp_num)
-return {'OK', use_exp_iso, use_exp_ms, table.concat(added, ',')}
-"""
-
-
-RELEASE_SCRIPT = """
-local user_key = KEYS[1]
-local user_id = ARGV[1]
-local expected_exp = ARGV[2]
-
-local released = 0
-local removed = {}
-for i = 2, #KEYS do
-    local raw = redis.call('GET', KEYS[i])
-    if raw then
-        local owner, _, exp_ms = string.match(raw, '^([^|]+)|([^|]+)|([^|]+)|')
-        if owner == user_id and (expected_exp == '' or exp_ms == expected_exp) then
-            redis.call('DEL', KEYS[i])
-            released = released + 1
-            removed[ARGV[i + 1]] = true
-        end
-    end
-end
-
-local seats_str = redis.call('HGET', user_key, 'seats')
-local existing_exp = redis.call('HGET', user_key, 'expires_ms')
-if seats_str and (expected_exp == '' or existing_exp == expected_exp) then
-    local remaining = {}
-    for sid in string.gmatch(seats_str, '[^,]+') do
-        if not removed[sid] then
-            table.insert(remaining, sid)
-        end
-    end
-    if #remaining == 0 then
-        redis.call('DEL', user_key)
-    else
-        redis.call('HSET', user_key, 'seats', table.concat(remaining, ','))
-    end
-end
-return released
-"""
 
 
 def now():
     return datetime.now(timezone.utc)
 
 
-def _to_ms(dt: datetime) -> int:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return int(round(dt.timestamp() * 1000))
+def db_now(db):
+    return db.scalar(text('SELECT clock_timestamp()'))
 
 
-def _seat_key(show_id: int, seat_id: int) -> str:
-    return f"hold:{show_id}:{seat_id}"
+def busy():
+    return HTTPException(409, dict(code='SEAT_LOCK_BUSY', message='Ghế đang được xử lý. Vui lòng thử lại.'))
 
 
-def _user_key(show_id: int, user_id: int) -> str:
-    return f"hold_user:{show_id}:{user_id}"
-
-
-def _parse_hold(raw: str | None):
-    if not raw:
-        return None
-    parts = raw.split("|", 3)
-    if len(parts) != 4:
-        return None
-    owner, version, exp_ms, exp_iso = parts
-    return int(owner), version, int(exp_ms), datetime.fromisoformat(exp_iso)
-
-
-def _redis() -> redis.Redis:
-    url = settings.redis_url
-    if not url:
-        raise RedisUnavailableError(_UNAVAILABLE)
-    client = _REDIS_CLIENTS.get(url)
-    if client is None:
-        client = redis.Redis.from_url(url, decode_responses=True, socket_timeout=3, socket_connect_timeout=3)
-        _REDIS_CLIENTS[url] = client
-    return client
-
-
-def ping_redis() -> None:
-    try:
-        if not _redis().ping():
-            raise RedisUnavailableError(_UNAVAILABLE)
-    except redis.RedisError as exc:
-        raise RedisUnavailableError(_UNAVAILABLE) from exc
-
-
-def showtime_holds(show_id: int, seat_ids: list[int], *, stamp: datetime | None = None) -> dict[int, tuple[int, int, datetime]]:
-    if not seat_ids:
-        return {}
-    now_ms = _to_ms(stamp or now())
-    try:
-        values = _redis().mget([_seat_key(show_id, sid) for sid in seat_ids])
-    except redis.RedisError as exc:
-        raise RedisUnavailableError(_UNAVAILABLE) from exc
-    result = {}
-    for sid, raw in zip(seat_ids, values):
-        parsed = _parse_hold(raw)
-        if parsed and parsed[2] > now_ms:
-            owner, version, _, exp_dt = parsed
-            result[sid] = (owner, version, exp_dt)
-    return result
-
-
-def count_live_holds(show_id: int) -> int:
-    try:
-        keys = list(_redis().scan_iter(match=f"hold:{show_id}:*", count=200))
-        values = _redis().mget(keys) if keys else []
-        stamp = _to_ms(now())
-        return sum(1 for raw in values if (hold := _parse_hold(raw)) and hold[2] > stamp)
-    except redis.RedisError as exc:
-        raise RedisUnavailableError(_UNAVAILABLE) from exc
-
-
-def verify_user_holds(
-    show_id: int,
-    user_id: int,
-    seat_ids: list[int],
-    configuration_digest: str | None,
-    *,
-    expected_expires_at: datetime | None = None,
-    require_exact_set: bool = True,
-) -> datetime | None:
-    """Verify user holds on Redis. Returns hold expires_at or None if invalid/missing; raises RedisUnavailableError on outage."""
+def lock_seats(db, show_id, seat_ids):
     ids = sorted(set(seat_ids))
-    if not ids:
+    rows = list(db.scalars(select(SeatStatus).where(SeatStatus.showtime_id == show_id,
+        SeatStatus.seat_id.in_(ids)).order_by(SeatStatus.seat_id).with_for_update()
+        .execution_options(populate_existing=True)))
+    if [r.seat_id for r in rows] != ids:
+        raise InventoryNotReadyError('Dữ liệu ghế của suất chưa sẵn sàng')
+    return rows
+
+
+def _clear_hold(row, stamp, *, status='AVAILABLE'):
+    row.status = status
+    row.hold_by_user_id = row.hold_token = row.hold_expired_at = None
+    row.hold_configuration_digest = row.hold_attempt_id = None
+    row.updated_at = stamp
+    row.version += 1
+
+
+def _pending_booking(db, show_id, user_id):
+    return db.scalar(select(Booking).where(Booking.showtime_id == show_id,
+        Booking.user_id == user_id, Booking.booking_status == 'PENDING').order_by(Booking.id)
+        .with_for_update().execution_options(populate_existing=True))
+
+
+def _user_holds(db, show_id, user_id, stamp):
+    return list(db.scalars(select(SeatStatus).where(SeatStatus.showtime_id == show_id,
+        SeatStatus.hold_by_user_id == user_id, SeatStatus.status == 'HOLD',
+        SeatStatus.hold_expired_at > stamp).order_by(SeatStatus.seat_id)))
+
+
+def verify_user_holds(db, show_id, user_id, seat_ids, configuration_digest, *, hold_token,
+                      expected_expires_at=None, require_exact_set=True):
+    rows = lock_seats(db, show_id, seat_ids)
+    stamp = db_now(db)
+    if not rows or not hold_token:
         return None
-    now_ms = _to_ms(now())
-    expected_ms = _to_ms(expected_expires_at) if expected_expires_at is not None else None
-    try:
-        pipe = _redis().pipeline(transaction=False)
-        pipe.hgetall(_user_key(show_id, user_id))
-        pipe.mget([_seat_key(show_id, sid) for sid in ids])
-        user_meta, values = pipe.execute()
-    except redis.RedisError as exc:
-        raise RedisUnavailableError(_UNAVAILABLE) from exc
-
-    exp_ms_set = set()
-    exp_dt = None
-    for raw in values:
-        parsed = _parse_hold(raw)
-        if not parsed:
-            return None
-        owner, ver, exp_ms, dt = parsed
-        if owner != user_id or (configuration_digest is not None and ver != configuration_digest) or exp_ms <= now_ms:
-            return None
-        if expected_ms is not None and exp_ms != expected_ms:
-            return None
-        exp_ms_set.add(exp_ms)
-        exp_dt = dt
-    if len(exp_ms_set) != 1:
+    group = _user_holds(db, show_id, user_id, stamp)
+    if any(r.hold_attempt_id for r in group):
+        raise busy()
+    if require_exact_set and sorted(seat_ids) != [r.seat_id for r in group]:
         return None
-
-    if require_exact_set:
-        held_str = (user_meta or {}).get("seats", "")
-        held_ids = sorted(int(s) for s in held_str.split(",") if s)
-        # Reconcile against any stale entries in user_meta.seats? All active seats share exp_ms,
-        # and RELEASE_SCRIPT/HOLD_SCRIPT keep user_meta.seats exact while keys are live.
-        if held_ids != ids:
+    for row in rows:
+        if (row.status != 'HOLD' or row.hold_by_user_id != user_id or row.hold_token != hold_token
+            or row.hold_expired_at <= stamp or row.hold_attempt_id
+            or (configuration_digest is not None and row.hold_configuration_digest != configuration_digest)
+            or (expected_expires_at is not None and row.hold_expired_at != expected_expires_at)):
             return None
-    return exp_dt
+    deadlines = {r.hold_expired_at for r in rows}
+    return rows[0].hold_expired_at if len(deadlines) == 1 else None
 
 
-def _release_redis(show_id: int, seat_ids: list[int], user_id: int, *, expected_expires_ms: int | None = None) -> int:
-    ids = sorted(set(seat_ids))
-    if not ids:
-        return 0
-    keys = [_user_key(show_id, user_id), *(_seat_key(show_id, sid) for sid in ids)]
-    exp_arg = str(expected_expires_ms) if expected_expires_ms is not None else ""
-    args = [str(user_id), exp_arg, *(str(sid) for sid in ids)]
-    try:
-        return int(_redis().eval(RELEASE_SCRIPT, len(keys), *keys, *args) or 0)
-    except redis.RedisError as exc:
-        raise RedisUnavailableError(_UNAVAILABLE) from exc
-
-
-def schedule_release_after_commit(db, show_id: int, seat_ids: list[int], user_id: int, expected_expires_at: datetime | None) -> None:
-    """Release Redis holds only after the owning DB transaction commits."""
-    ids = sorted(set(seat_ids))
-    if not ids:
-        return
-    exp_ms = _to_ms(expected_expires_at) if expected_expires_at is not None else None
-
-    def _on_commit(_session):
-        try:
-            _release_redis(show_id, ids, user_id, expected_expires_ms=exp_ms)
-        except Exception as exc:
-            log.warning("deferred redis hold release show=%s type=%s", show_id, type(exc).__name__)
-
-    event.listen(db, "after_commit", _on_commit, once=True)
-
-
-def expire_show(db, show_id: int) -> int:
-    lock_showtime(db, show_id)
-    stamp = now()
-    count = 0
-    expired = list(
-        db.exec(
-            select(Booking)
-            .where(Booking.showtime_id == show_id, Booking.booking_status == "PENDING", Booking.expires_at <= stamp)
-            .order_by(Booking.id)
-            .with_for_update()
-        )
-    )
-    for booking in expired:
-        booking.booking_status = "EXPIRED"
-        if booking.payment_status == "PENDING":
-            booking.payment_status = "FAILED"
-        TicketService.cancel_pending(db, booking.id)
-        from .events import checkout_event
-        checkout_event(db, booking, "BookingExpired.v1")
-        count += 1
+def release_booking(db, booking, _reservation_status=None):
+    TicketService.cancel_pending(db, booking.id)
+    ids = list(db.scalars(select(Ticket.seat_id).where(Ticket.booking_id == booking.id).order_by(Ticket.seat_id)))
+    stamp = db_now(db)
+    for row in lock_seats(db, booking.showtime_id, ids):
+        if row.status == 'HOLD' and row.hold_token == booking.hold_token and row.hold_by_user_id == booking.user_id:
+            _clear_hold(row, stamp)
     db.flush()
-    return count
 
 
-def _pending_booking(db, show_id: int, user_id: int):
-    return db.exec(
-        select(Booking).where(
-            Booking.user_id == user_id,
-            Booking.showtime_id == show_id,
-            Booking.booking_status == "PENDING",
-        )
-    ).first()
+def expire_show(db, show_id):
+    lock_showtime(db, show_id)
+    stamp = db_now(db)
+    expired = list(db.scalars(select(Booking).where(Booking.showtime_id == show_id,
+        Booking.booking_status == 'PENDING', Booking.expires_at <= stamp).order_by(Booking.id)
+        .with_for_update().execution_options(populate_existing=True)))
+    for booking in expired:
+        booking.booking_status = 'EXPIRED'
+        if booking.payment_status == 'PENDING':
+            booking.payment_status = 'FAILED'
+        release_booking(db, booking)
+        from .events import checkout_event
+        checkout_event(db, booking, 'BookingExpired.v1')
+    rows = list(db.scalars(select(SeatStatus).where(SeatStatus.showtime_id == show_id,
+        SeatStatus.status == 'HOLD', SeatStatus.hold_expired_at <= stamp)
+        .order_by(SeatStatus.seat_id).with_for_update().execution_options(populate_existing=True)))
+    for row in rows:
+        _clear_hold(row, stamp)
+    db.flush()
+    return len(expired)
+
+
+def count_live_holds(db, show_id):
+    return db.scalar(select(func.count()).select_from(SeatStatus).where(SeatStatus.showtime_id == show_id,
+        SeatStatus.status == 'HOLD', SeatStatus.hold_expired_at > db_now(db)))
+
+
+def finalize_hold(db, show_id, user_id, hold_token, attempt_id, requested_ids, added_ids, *,
+                  accepted, require_exact_selection, show_starts_at):
+    lock_showtime(db, show_id)
+    pending = _pending_booking(db, show_id, user_id)
+    rows = lock_seats(db, show_id, requested_ids)
+    stamp = db_now(db)
+    group = _user_holds(db, show_id, user_id, stamp)
+    valid = accepted and stamp < show_starts_at and all(
+        r.status == 'HOLD' and r.hold_by_user_id == user_id and r.hold_token == hold_token
+        and r.hold_expired_at > stamp and r.hold_attempt_id in {None, attempt_id} for r in rows)
+    valid = valid and not any(r.hold_attempt_id not in {None, attempt_id} for r in group)
+    valid = valid and (not require_exact_selection or sorted(requested_ids) == [r.seat_id for r in group])
+    valid = valid and all(r.hold_attempt_id == attempt_id for r in rows if r.seat_id in added_ids)
+    for row in rows:
+        if row.status == 'HOLD' and row.hold_token == hold_token and row.hold_attempt_id == attempt_id:
+            if valid:
+                row.hold_attempt_id = None
+            elif row.seat_id in added_ids and not (pending and pending.hold_token == hold_token):
+                _clear_hold(row, stamp)
+    db.flush()
+    return bool(valid)
 
 
 def hold(db, show_id, seat_ids, user_id, *, require_exact_selection=False):
     ids = sorted(set(seat_ids))
-    if len(ids) != len(seat_ids) or not ids or len(ids) > 20 or min(ids) <= 0:
-        raise HTTPException(400, "Danh sách ghế không hợp lệ")
-    config = configuration(db, show_id, require_open=True)
-    if config.status != "ACTIVE" or datetime.combine(config.show_date, config.start_time) <= datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).replace(tzinfo=None):
-        raise HTTPException(409, "Suất đã bắt đầu")
-    seats = {s["id"]: s for s in config.snapshot["seats"]}
-    if any(i not in seats or seats[i]["status"] != "ACTIVE" for i in ids):
-        raise HTTPException(409, "Ghế không thể giữ")
-    pending = _pending_booking(db, show_id, user_id)
-    if pending is not None:
-        if pending.expires_at and pending.expires_at <= now():
-            expire_show(db, show_id)
-            db.commit()
-        else:
-            raise HTTPException(409, "Bạn đang có đơn chờ thanh toán cho suất này")
-    booked = db.scalars(
-        select(SeatStatus.seat_id).where(
-            SeatStatus.showtime_id == show_id,
-            SeatStatus.seat_id.in_(ids),
-            SeatStatus.status == "BOOKED",
-        )
-    ).all()
-    if booked:
-        raise HTTPException(409, "Ghế đang được giữ hoặc đã bán")
-
-    current_dt = now()
-    now_ms = _to_ms(current_dt)
-    default_exp_dt = current_dt + timedelta(seconds=settings.hold_seconds)
-    default_exp_ms = _to_ms(default_exp_dt)
-    keys = [_user_key(show_id, user_id), *(_seat_key(show_id, sid) for sid in ids)]
-    args = [
-        str(user_id),
-        config.digest(),
-        str(now_ms),
-        str(default_exp_ms),
-        default_exp_dt.isoformat(),
-        "1" if require_exact_selection else "0",
-        f"hold:{show_id}:",
-        *(str(sid) for sid in ids),
-    ]
-    try:
-        res = _redis().eval(HOLD_SCRIPT, len(keys), *keys, *args)
-    except RedisUnavailableError as exc:
-        raise HTTPException(503, _UNAVAILABLE) from exc
-    except redis.RedisError as exc:
-        raise HTTPException(503, _UNAVAILABLE) from exc
-
-    if not res or res[0] != "OK":
-        code = res[1] if res and len(res) > 1 else "SEAT_CONFLICT"
-        if code == "TOO_MANY_SEATS":
-            raise HTTPException(400, "Tối đa 20 ghế mỗi lượt giữ")
-        if code == "DIFFERENT_SELECTION":
-            raise HTTPException(409, "Bạn đang giữ nhóm ghế khác. Hãy đổi ghế trước khi chọn lại.")
-        if code == "VERSION_MISMATCH":
-            raise HTTPException(409, "Lượt giữ thuộc phiên bản bán vé khác")
-        raise HTTPException(409, "Ghế đang được giữ hoặc đã bán")
-
-    expires_at = datetime.fromisoformat(res[1])
-    expires_ms = int(res[2])
-    added_ids = [int(s) for s in res[3].split(",") if s]
-
-    # Read Cinema before taking the Booking lock: Cinema edits call Booking state.
+    if not ids or len(ids) != len(seat_ids) or len(ids) > 20 or min(ids) <= 0:
+        raise HTTPException(400, 'Danh sách ghế không hợp lệ')
     db.rollback()
+    config = configuration(db, show_id, require_open=True)
+    seats = {s.id: s for s in config.seats}
+    if not config.accepts_new_booking or config.room.status != 'ACTIVE':
+        raise HTTPException(409, 'Suất không thể giữ ghế')
+    if any(i not in seats or seats[i].status != 'ACTIVE' for i in ids):
+        raise HTTPException(409, 'Ghế không thể giữ')
+    attempt = str(uuid4())
+    try:
+        expire_show(db, show_id)
+        if _pending_booking(db, show_id, user_id):
+            raise HTTPException(409, 'Bạn đang có đơn chờ thanh toán cho suất này')
+        require_inventory(db, config)
+        stamp = db_now(db)
+        group = _user_holds(db, show_id, user_id, stamp)
+        if any(r.hold_attempt_id for r in group):
+            raise busy()
+        if group and any(r.hold_configuration_digest != config.digest() for r in group):
+            raise HTTPException(409, 'Lượt giữ thuộc cấu hình bán vé khác')
+        group_ids = {r.seat_id for r in group}
+        if require_exact_selection and group_ids and group_ids != set(ids):
+            raise HTTPException(409, 'Bạn đang giữ nhóm ghế khác. Hãy đổi ghế trước khi chọn lại.')
+        if len(group_ids | set(ids)) > 20:
+            raise HTTPException(400, 'Tối đa 20 ghế mỗi lượt giữ')
+        rows = lock_seats(db, show_id, sorted(group_ids | set(ids)))
+        if any(r.seat_id in ids and r.status != 'AVAILABLE' and
+               not (r.status == 'HOLD' and r.hold_by_user_id == user_id) for r in rows):
+            raise HTTPException(409, 'Ghế đang được giữ hoặc đã bán')
+        token = group[0].hold_token if group else str(uuid4())
+        deadline = group[0].hold_expired_at if group else stamp + timedelta(seconds=settings.hold_seconds)
+        added = [r.seat_id for r in rows if r.seat_id in ids and r.status == 'AVAILABLE']
+        for row in rows:
+            if row.seat_id in added:
+                row.status, row.hold_by_user_id, row.hold_token = 'HOLD', user_id, token
+                row.hold_expired_at, row.hold_configuration_digest = deadline, config.digest()
+                row.hold_attempt_id, row.updated_at = attempt, stamp
+                row.version += 1
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     failure = None
     try:
-        fresh_cfg = configuration(db, show_id, require_open=True)
-        lock_showtime(db,show_id)
-        raced = fresh_cfg.digest() != config.digest() or bool(
-            db.scalars(
-                select(SeatStatus.seat_id).where(
-                    SeatStatus.showtime_id == show_id,
-                    SeatStatus.seat_id.in_(ids),
-                    SeatStatus.status == "BOOKED",
-                )
-            ).first()
-        ) or verify_user_holds(show_id,user_id,ids,config.digest(),
-            expected_expires_at=expires_at,require_exact_set=False) is None
-    except RedisUnavailableError as exc:
-        failure = HTTPException(503,_UNAVAILABLE)
-        raced = True
+        fresh = configuration(db, show_id, require_open=True)
+        accepted = fresh.digest() == config.digest() and fresh.accepts_new_booking
     except HTTPException as exc:
-        failure = exc
-        raced = True
-    finally:
-        # A subsequent create may call Cinema on this same Session.
-        db.rollback()
-    if raced:
-        if added_ids:
-            try:
-                _release_redis(show_id, added_ids, user_id, expected_expires_ms=expires_ms)
-            except RedisUnavailableError:
-                pass
-        if failure is not None:
-            raise failure
-        raise HTTPException(409, "Ghế đang được giữ hoặc đã bán")
-
-    return [
-        dict(seat_id=i, seat_name=seats[i]["seat_name"], status="HOLD", hold_expired_at=expires_at)
-        for i in ids
-    ]
-
-
-def release(db, show_id, seat_ids, user_id, *, cancel_all=False, expected_expires_at=None):
-    lock_showtime(db, show_id)
-    pending = _pending_booking(db, show_id, user_id)
-    if pending is not None:
-        if pending.expires_at and pending.expires_at <= now():
-            expire_show(db, show_id)
-        else:
-            raise HTTPException(409, "Đơn đang checkout; cần hủy đơn trước")
-    exp_ms = _to_ms(expected_expires_at) if expected_expires_at is not None else None
+        failure, accepted = exc, False
     try:
-        client = _redis()
-        if cancel_all:
-            raw_seats = client.hget(_user_key(show_id, user_id), "seats")
-            ids = sorted(int(s) for s in (raw_seats or "").split(",") if s)
-        else:
-            ids = sorted(set(seat_ids))
-        released = _release_redis(show_id, ids, user_id, expected_expires_ms=exp_ms) if ids else 0
-    except (RedisUnavailableError, redis.RedisError) as exc:
+        starts = datetime.combine(config.show_date, config.start_time, ZoneInfo('Asia/Ho_Chi_Minh'))
+        valid = finalize_hold(db, show_id, user_id, token, attempt, ids, added, accepted=accepted,
+                              require_exact_selection=require_exact_selection, show_starts_at=starts)
+        db.commit()
+    except Exception:
         db.rollback()
-        raise HTTPException(503, _UNAVAILABLE) from exc
-    db.commit()
-    return released
+        raise
+    if not valid:
+        raise failure or HTTPException(409, 'Ghế hoặc cấu hình đã thay đổi; vui lòng chọn lại')
+    return [dict(seat_id=i, seat_name=seats[i].seat_name, status='HOLD',
+                 hold_expired_at=deadline, hold_token=token) for i in ids]
+
+
+def release(db, show_id, seat_ids, user_id, *, hold_token, cancel_all=False, expected_expires_at=None):
+    try:
+        expire_show(db, show_id)
+        if _pending_booking(db, show_id, user_id):
+            raise HTTPException(409, 'Đơn đang checkout; cần hủy đơn trước')
+        ids = sorted(set(seat_ids))
+        if cancel_all:
+            ids = [r.seat_id for r in _user_holds(db, show_id, user_id, db_now(db))]
+        count, stamp = 0, db_now(db)
+        for row in lock_seats(db, show_id, ids):
+            if (row.status == 'HOLD' and row.hold_by_user_id == user_id and row.hold_token == hold_token
+                and (expected_expires_at is None or row.hold_expired_at == expected_expires_at)):
+                _clear_hold(row, stamp)
+                count += 1
+        db.commit()
+        return count
+    except Exception:
+        db.rollback()
+        raise
 
 
 def availability(db, show_id, user_id=None, *, config=None):
+    if not settings.writes_enabled:
+        raise HTTPException(503, 'Booking đang chuyển dữ liệu')
+    db.rollback()
     config = config if config is not None else configuration(db, show_id)
-    booked = set(
-        db.scalars(
-            select(SeatStatus.seat_id).where(
-                SeatStatus.showtime_id == show_id,
-                SeatStatus.status == "BOOKED",
-            )
-        )
-    )
-    all_ids = [seat["id"] for seat in config.snapshot["seats"]]
     try:
-        holds = showtime_holds(show_id, all_ids)
-    except RedisUnavailableError as exc:
-        raise HTTPException(503, _UNAVAILABLE) from exc
-    can_sell = (
-        config.is_open
-        and config.status == "ACTIVE"
-        and datetime.combine(config.show_date, config.start_time)
-        > datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).replace(tzinfo=None)
-    )
-    result = []
-    for seat in config.snapshot["seats"]:
-        sid = seat["id"]
-        status = "AVAILABLE" if can_sell and seat["status"] == "ACTIVE" else "UNAVAILABLE"
-        deadline = None
-        mine = False
-        if sid in booked:
-            status = "BOOKED"
-        elif sid in holds:
-            owner, _, deadline = holds[sid]
-            status = "HOLD"
-            mine = owner == user_id
-        result.append(
-            dict(
-                seat_id=sid,
-                seat_name=seat["seat_name"],
-                seat_type=seat["seat_type"],
-                price=float(seat["price"]),
-                status=status,
-                hold_expired_at=deadline,
-                is_held_by_me=mine,
-            )
-        )
-    return result
+        expire_show(db, show_id)
+        rows = {r.seat_id: r for r in require_inventory(db, config)}
+        pending_tokens = {r.hold_token for r in rows.values() if r.hold_attempt_id}
+        result = []
+        for seat in config.seats:
+            row = rows[seat.id]
+            status = row.status
+            mine = status == 'HOLD' and row.hold_by_user_id == user_id and row.hold_token not in pending_tokens
+            if status == 'AVAILABLE' and (not config.accepts_new_booking or config.room.status != 'ACTIVE' or seat.status != 'ACTIVE'):
+                status = 'UNAVAILABLE'
+            result.append(dict(seat_id=seat.id, seat_name=seat.seat_name, seat_type=seat.seat_type,
+                price=float(seat.price), status=status, hold_expired_at=row.hold_expired_at,
+                is_held_by_me=mine, hold_token=row.hold_token if mine else None))
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        raise
 
 
-def book_seats_optimistic(db, show_id: int, seat_ids: list[int]) -> bool:
-    """Transition seats to BOOKED under optimistic version lock + UNIQUE(showtime_id, seat_id)."""
-    stamp = now()
-    try:
-        with db.begin_nested() as savepoint:
-            for seat_id in sorted(set(seat_ids)):
-                existing = db.exec(
-                    select(SeatStatus).where(SeatStatus.showtime_id == show_id, SeatStatus.seat_id == seat_id)
-                ).first()
-                if existing is not None:
-                    if existing.status != "AVAILABLE":
-                        savepoint.rollback()
-                        return False
-                    res = db.exec(
-                        update(SeatStatus)
-                        .where(
-                            SeatStatus.id == existing.id,
-                            SeatStatus.status == "AVAILABLE",
-                            SeatStatus.version == existing.version,
-                        )
-                        .values(status="BOOKED", version=existing.version + 1, updated_at=stamp)
-                    )
-                    if res.rowcount != 1:
-                        savepoint.rollback()
-                        return False
-                    db.expire(existing)
-                else:
-                    db.add(
-                        SeatStatus(
-                            showtime_id=show_id,
-                            seat_id=seat_id,
-                            status="BOOKED",
-                            version=1,
-                            created_at=stamp,
-                            updated_at=stamp,
-                        )
-                    )
-                    db.flush()
-            db.flush()
-        return True
-    except IntegrityError:
+def book_seats_pessimistic(db, booking, seat_ids):
+    if not verify_user_holds(db, booking.showtime_id, booking.user_id, seat_ids, None,
+        hold_token=booking.hold_token, expected_expires_at=booking.expires_at, require_exact_set=False):
         return False
-
-
-def release_booking(db, booking, _reservation_status=None):
-    from .checkout import deadline
-    from .models import Ticket
-    TicketService.cancel_pending(db, booking.id)
-    ids = list(db.exec(select(Ticket.seat_id).where(Ticket.booking_id == booking.id).order_by(Ticket.seat_id)))
-    schedule_release_after_commit(db, booking.showtime_id, ids, booking.user_id, deadline(booking))
+    stamp = db_now(db)
+    for row in lock_seats(db, booking.showtime_id, seat_ids):
+        _clear_hold(row, stamp, status='BOOKED')
+    db.flush()
+    return True

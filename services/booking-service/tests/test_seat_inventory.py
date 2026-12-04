@@ -11,6 +11,8 @@ def test_inventory_initialization_is_explicit_and_additive(ready):
     assert find_spec('booking_service.seat_inventory') is not None
     from booking_service.seat_inventory import sync_inventory
     with Session(ready) as db:
+        db.execute(__import__("sqlalchemy").delete(SeatStatus))
+        db.commit()
         config = sales.configuration(db, 1)
         first = sync_inventory(db, config)
         db.commit()
@@ -28,6 +30,8 @@ def test_missing_inventory_is_not_available(ready):
     assert find_spec('booking_service.seat_inventory') is not None
     from booking_service.seat_inventory import require_inventory, InventoryNotReadyError
     with Session(ready) as db:
+        db.execute(__import__("sqlalchemy").delete(SeatStatus))
+        db.commit()
         with pytest.raises(InventoryNotReadyError):
             require_inventory(db, sales.configuration(db, 1))
         assert list(db.scalars(select(SeatStatus))) == []

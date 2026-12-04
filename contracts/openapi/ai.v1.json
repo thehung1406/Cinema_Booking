@@ -1034,6 +1034,11 @@
             "exclusiveMinimum": 0.0,
             "title": "Showtime Id"
           },
+          "hold_token": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Hold Token"
+          },
           "total_amount": {
             "anyOf": [
               {
@@ -1070,6 +1075,7 @@
         "type": "object",
         "required": [
           "showtime_id",
+          "hold_token",
           "total_amount",
           "seats"
         ],
@@ -1550,13 +1556,19 @@
               }
             ],
             "title": "Hold Expired At"
+          },
+          "hold_token": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Hold Token"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "showtime_id",
-          "seat_ids"
+          "seat_ids",
+          "hold_token"
         ],
         "title": "ReleaseSelection"
       },

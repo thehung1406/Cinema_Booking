@@ -1,3 +1,4 @@
+from booking_support import hold_token, count_live_holds, showtime_holds
 from datetime import date, time, timedelta
 from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
@@ -43,12 +44,19 @@ def ready(booking_store, monkeypatch):
         return wire
     monkeypatch.setattr(sales,'_read',cinema_read)
     monkeypatch.setattr("booking_service.bookings.contact", lambda uid: SimpleNamespace(full_name="Test", email="test@example.test", phone=None))
+    from booking_service.seat_inventory import sync_inventory
+    with Session(booking_store) as db:
+        sync_inventory(db, sales.configuration(db, 1))
+        db.commit()
+    monkeypatch.setattr(request, 'engine', booking_store, raising=False)
     return booking_store
 
 
 def request(user=1, ids=(1, 2), total=150000):
+    from booking_support import hold_token
+    token = hold_token(request.engine, user) if hasattr(request, 'engine') else None
     return BookingCreateRequest(
-        userId=user, showtimeId=1, totalAmount=total, paymentMethod="Online",
+        userId=user, showtimeId=1, holdToken=token, totalAmount=total, paymentMethod="Online",
         seats=[dict(seat_id=i, price=.01) for i in ids],
     )
 
@@ -83,7 +91,7 @@ def test_api_auth_hold_checkout_retry_and_signed_return_keep_contract(ready):
 
 def test_exact_seat_hold_rejects_a_different_selection(ready):
     state = dict(user_id=1, role="USER", is_active=True, permissions=[])
-    cfg = Settings(writes_enabled=True, redis_url=settings.redis_url, hash_secret="isolated-custom-merchant-key-32-characters")
+    cfg = Settings(writes_enabled=True, hash_secret="isolated-custom-merchant-key-32-characters")
     app = create_app(cfg, engine=ready, auth_transport=httpx.MockTransport(lambda r: httpx.Response(200, json=state)))
     headers = {"Authorization": "Bearer isolated-token"}
     body = dict(showtime_id=1, seat_ids=[1], require_exact_selection=True)
@@ -113,7 +121,7 @@ def test_atomic_multi_seat_hold_with_reverse_order_has_one_winner(ready):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(writer, [1, 2])) == [200, 409]
-    holds = reservations.showtime_holds(1, [1, 2])
+    holds = showtime_holds(ready, 1, [1, 2])
     assert set(holds) == {1, 2}
     assert len({owner for owner, _, _ in holds.values()}) == 1
 
@@ -149,9 +157,9 @@ def test_checkout_and_deadline_are_immutable_and_failed_multi_seat_hold_leaves_n
     with Session(ready) as db:
         with pytest.raises(HTTPException):
             reservations.hold(db, 1, [2, 1], 1)
-        assert reservations.showtime_holds(1, [1, 2]).keys() == {1}
-        assert reservations.showtime_holds(1, [1])[1][0] == 2
-        reservations.release(db, 1, [1], 2)
+        assert showtime_holds(ready, 1, [1, 2]).keys() == {1}
+        assert showtime_holds(ready, 1, [1])[1][0] == 2
+        reservations.release(db, 1, [1], 2, hold_token=hold_token(db.get_bind(), 2))
         reservations.hold(db, 1, [1, 2], 1)
         bookings.create(db, request(), 1, "immutable")
     for query in [
@@ -193,39 +201,31 @@ def test_expiry_and_late_payment_are_serialized_and_cannot_consume_new_hold(read
         new_exp = reservations.hold(db, 1, [1, 2], 1)[0]["hold_expired_at"]
         assert new_exp != first_exp
         payment_saga.receive(db,payload); db.commit()
-        holds = reservations.showtime_holds(1, [1, 2])
+        holds = showtime_holds(ready, 1, [1, 2])
         assert set(holds) == {1, 2} and all(exp == new_exp for _, _, exp in holds.values())
-        assert db.scalar(select(SeatStatus)) is None
+        assert all(s.status != "BOOKED" for s in db.scalars(select(SeatStatus)))
 
 
-def test_redis_unavailable_fails_closed_503(ready, monkeypatch):
-    state = dict(user_id=1, role="USER", is_active=True, permissions=[])
-    cfg = Settings(writes_enabled=True, redis_url="redis://127.0.0.1:1/0", hash_secret="isolated-custom-merchant-key-32-characters")
-    monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1/0")
-    reservations._REDIS_CLIENTS.clear()
-    app = create_app(cfg, engine=ready, auth_transport=httpx.MockTransport(lambda r: httpx.Response(200, json=state)))
-    headers = {"Authorization": "Bearer isolated-token"}
+def test_booking_has_no_redis_dependency(ready, monkeypatch):
+    monkeypatch.setenv('BOOKING_REDIS_URL', 'redis://127.0.0.1:1/0')
+    state = dict(user_id=1, role='USER', is_active=True, permissions=[])
+    app = create_app(Settings(writes_enabled=True), engine=ready,
+        auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=state)))
     with TestClient(app) as client:
-        assert client.get("/health/ready").status_code == 503
-        assert client.post("/seats/hold", headers=headers, json=dict(showtime_id=1, seat_ids=[1])).status_code == 503
-        assert client.post("/bookings", headers={**headers, "Idempotency-Key": "down-1"}, json=request().model_dump(mode="json")).status_code == 503
+        assert client.get('/health/ready').status_code == 200
+        assert client.post('/seats/hold', headers={'Authorization':'Bearer test'},
+            json=dict(showtime_id=1,seat_ids=[1])).status_code == 200
 
 
-def test_optimistic_lock_prevents_double_booking(ready):
+def test_pessimistic_transition_prevents_double_booking(ready):
     with Session(ready) as db:
-        db.add(SeatStatus(showtime_id=1, seat_id=1, status="AVAILABLE", version=3))
+        reservations.hold(db, 1, [1, 2], 1)
+        order = bookings.create(db, request(), 1, 'pessimistic')
+        booking = db.get(Booking, order['bookingId'])
+        assert reservations.book_seats_pessimistic(db, booking, [1, 2]) is True
         db.commit()
-    with Session(ready) as db1, Session(ready) as db2:
-        row1 = db1.scalar(select(SeatStatus).where(SeatStatus.showtime_id == 1, SeatStatus.seat_id == 1))
-        row2 = db2.scalar(select(SeatStatus).where(SeatStatus.showtime_id == 1, SeatStatus.seat_id == 1))
-        assert row1.version == row2.version == 3
-        assert reservations.book_seats_optimistic(db1, 1, [1]) is True
-        db1.commit()
-        assert reservations.book_seats_optimistic(db2, 1, [1]) is False
-        db2.rollback()
-    with Session(ready) as db:
-        final = db.scalar(select(SeatStatus).where(SeatStatus.showtime_id == 1, SeatStatus.seat_id == 1))
-        assert (final.status, final.version) == ("BOOKED", 4)
+        assert reservations.book_seats_pessimistic(db, booking, [1, 2]) is False
+        db.rollback()
 
 
 def test_store_has_no_external_domain_tables_or_imports(ready):
@@ -238,7 +238,7 @@ def test_store_has_no_external_domain_tables_or_imports(ready):
     names = set(inspect(ready).get_table_names(schema=schema))
     assert not names & {"users", "films", "showtimes", "seats", "theaters", "reviews", "ai_conversations", "reservations", "booking_sales_gates"}
     seat_cols = {col["name"] for col in inspect(ready).get_columns("seat_status", schema=schema)}
-    assert seat_cols == {"id", "seat_id", "showtime_id", "status", "version", "created_at", "updated_at"}
+    assert seat_cols == {"id", "seat_id", "showtime_id", "status", "version", "created_at", "updated_at", "hold_token", "hold_by_user_id", "hold_expired_at", "hold_configuration_digest", "hold_attempt_id"}
 
 
 def test_failure_after_provider_validation_preserves_paid_evidence_and_retries_once(ready,monkeypatch):
@@ -284,7 +284,6 @@ def test_showtime_facts_apply_start_time_before_limit(booking_store,monkeypatch)
     app = create_app(
         Settings(
             service_key="b" * 32,
-            redis_url=settings.redis_url,
             caller_key_hashes={
                 "ai": hash_service_key(ai_key),
                 "payment": hash_service_key(payment_key),
@@ -420,7 +419,7 @@ def test_upgrade_booking_007_to_008_preserves_bookings_tickets_prices_and_schema
     with Session(booking_store) as db:
         cfg_row = db.execute(text("SELECT * FROM booking_sales_configurations WHERE showtime_id=1 AND sales_version=1")).mappings().one()
         assert (cfg_row['is_current'], cfg_row['is_open'], cfg_row['epoch'], cfg_row['action']) == (True, True, 3, "OPEN")
-        assert {s.seat_id: s.status for s in db.scalars(select(SeatStatus))} == {
+        assert {s.seat_id: s.status for s in db.execute(text("SELECT seat_id,status FROM seat_status"))} == {
             1: "BOOKED", 2: "BOOKED", 3: "AVAILABLE", 4: "AVAILABLE", 5: "AVAILABLE"
         }
         assert len(list(db.scalars(select(Ticket.id)))) == 5
@@ -449,9 +448,13 @@ def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
         return wire
     monkeypatch.setattr(sales,'_read',read)
 
+    from booking_service.seat_inventory import sync_inventory
+    with Session(booking_store) as db:
+        sync_inventory(db, sales.configuration(db, 1))
+        db.commit()
     state = dict(user_id=1, role="USER", is_active=True, permissions=[])
     app = create_app(
-        Settings(writes_enabled=True, redis_url=settings.redis_url, hash_secret="isolated-custom-merchant-key-32-characters"),
+        Settings(writes_enabled=True, hash_secret="isolated-custom-merchant-key-32-characters"),
         engine=booking_store,
         auth_transport=httpx.MockTransport(lambda _: httpx.Response(200, json=state)),
     )
@@ -461,6 +464,7 @@ def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
         total = max(len(seats), 1) * 50000
         return dict(
             userId=user_id, showtimeId=showtime_id, totalAmount=total, paymentMethod="Online",
+            holdToken=hold_token(booking_store, user_id) or "00000000-0000-0000-0000-000000000001",
             seats=[dict(seat_id=s, price=50000) for s in seats],
         )
 
@@ -496,20 +500,20 @@ def test_create_booking_ticket_line_boundaries(booking_store, monkeypatch):
 
 def test_release_respects_expected_hold_expiry(ready, monkeypatch):
     t0 = reservations.now()
-    monkeypatch.setattr(reservations, "now", lambda: t0)
+    monkeypatch.setattr(reservations, "db_now", lambda db: t0)
     with Session(ready) as db:
         first = reservations.hold(db, 1, [1], 1)
         old_exp = first[0]["hold_expired_at"]
-        assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp) == 1
+        assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp, hold_token=hold_token(db.get_bind(), 1)) == 1
 
     t1 = t0 + timedelta(seconds=5)
-    monkeypatch.setattr(reservations, "now", lambda: t1)
+    monkeypatch.setattr(reservations, "db_now", lambda db: t1)
     with Session(ready) as db:
         second = reservations.hold(db, 1, [1], 1)
         new_exp = second[0]["hold_expired_at"]
         assert new_exp > old_exp
         # Stale release carrying the previous hold's expiry leaves the newer hold intact.
-        assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp) == 0
-        assert reservations.count_live_holds(1) == 1
-        assert reservations.release(db, 1, [1], 1, expected_expires_at=new_exp) == 1
-        assert reservations.count_live_holds(1) == 0
+        assert reservations.release(db, 1, [1], 1, expected_expires_at=old_exp, hold_token=hold_token(db.get_bind(), 1)) == 0
+        assert count_live_holds(ready, 1) == 1
+        assert reservations.release(db, 1, [1], 1, expected_expires_at=new_exp, hold_token=hold_token(db.get_bind(), 1)) == 1
+        assert count_live_holds(ready, 1) == 0
