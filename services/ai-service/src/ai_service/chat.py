@@ -31,6 +31,7 @@ CHAT_INFERENCE_BUDGET = 16
 RECOMMENDATION_FILTERS = ("show_date", "genre", "party_size", "budget_amount", "budget_scope", "start_after")
 SHOWTIME_SCOPE = ("film_id", "theater_id", "show_date")
 SHOWTIME_DETAIL_TOOLS = {"get_ticket_prices", "get_seat_availability"}
+FILM_LIST_TOOLS = {"get_showing_films", "get_upcoming_films"}
 SHOWTIME_PATTERN = r"(?:ma suat|suat chieu so)\s*(\d+)"
 SHOWTIME_ORDINAL = re.compile(
     r"\bsuat\s+(?:(dau(?:\s+tien)?)|thu\s*(\d{1,2}|nhat|hai|ba|tu|bon|nam|sau|bay|tam|chin|muoi))\b"
@@ -354,19 +355,26 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     values = previous.get("context", {}) | submitted
     from .grounding import covers_specifics, explicit_questions
     message_text = folded(request.message)
-    deterministic = detect_intent(request.message) if config.llm_provider == "disabled" else None
+    model_enabled = config.llm_provider != "disabled"
+    rule_intent = detect_intent(request.message)
+    deterministic = None if model_enabled else rule_intent
     personal_lookup = deterministic == "get_my_booking"
-    explicit_recommendation = deterministic == "recommend" and (
-        BOOKING_REQUEST.search(message_text) or is_filtered_film_discovery(message_text)
-    )
     explicit_showtime = re.search(SHOWTIME_PATTERN, message_text) or (
         request.context.showtime_id is not None and request.context.showtime_id != previous_context.showtime_id
     )
     ordinal = None if explicit_showtime else showtime_ordinal(message_text)
     pending_ordinal = None if explicit_showtime else previous.get("pending_ordinal")
     pending_tool = previous.get("pending_tool")
-    listing = deterministic in {"get_showing_films", "get_upcoming_films"}
+    explicit_detail = rule_intent if explicit_showtime and rule_intent in SHOWTIME_DETAIL_TOOLS else None
+    # Plain list requests can go straight to the catalog. Let the planner interpret dates such as "thứ Sáu".
+    listing = rule_intent in FILM_LIST_TOOLS and (
+        not model_enabled or (
+            re.search(FILM_LIST_PATTERN, message_text)
+            and all(re.fullmatch(CURRENT_FILM_PATTERN, cue) for cue in DATE_CUE.findall(message_text))
+        )
+    )
     if listing:
+        deterministic = rule_intent
         # A list request starts a new film lookup even when the UI echoes a selected film or an old date.
         selected_date = request.context.show_date if request.context.show_date != previous_context.show_date else None
         values = {"theater_id": values.get("theater_id"), "show_date": selected_date}
@@ -395,9 +403,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     proposed_intent, planner_mode = None, "retrieval_only"
     planned_listing_date = None
     agent_result, agent_context_ready = None, False
-    if config.llm_provider == "disabled":
-        pass
-    elif config.llm_provider != "disabled":
+    if model_enabled and not listing:
         try:
             from .llm import plan
             planner_start = monotonic()
@@ -415,24 +421,27 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 bool(previous.get("active_recommendation")),
                 planner_deadline,
             )
-            patch = proposed.context.model_dump(mode="json", exclude_unset=True, exclude_none=True,
-                exclude={"film_id", "theater_id", "showtime_id"})
-            patch = {key: value for key, value in patch.items() if value != ""}
-            if patch.get("start_after") == "00:00:00" and not re.search(r"\b0{1,2}(?:h|\s*gio|:00)\b", message_text):
-                patch.pop("start_after", None)
-            for field in ("party_size", "budget_scope", "knowledge_scope"):
-                default = ToolContext.model_fields[field].default
-                if patch.get(field) == default and getattr(context, field) != default:
-                    patch.pop(field)  # A model default must not erase a known preference.
-            context = ToolContext.model_validate(context.model_dump(mode="json") | patch)
-            if DATE_CUE.search(message_text):
-                planned_listing_date = proposed.context.show_date
-            proposed_intent, planner_mode = proposed.intent, "model_planned"
+            if explicit_detail and proposed.intent != explicit_detail:
+                proposed_intent = explicit_detail
+            else:
+                patch = proposed.context.model_dump(mode="json", exclude_unset=True, exclude_none=True,
+                    exclude={"film_id", "theater_id", "showtime_id"})
+                patch = {key: value for key, value in patch.items() if value != ""}
+                if patch.get("start_after") == "00:00:00" and not re.search(r"\b0{1,2}(?:h|\s*gio|:00)\b", message_text):
+                    patch.pop("start_after", None)
+                for field in ("party_size", "budget_scope", "knowledge_scope"):
+                    default = ToolContext.model_fields[field].default
+                    if patch.get(field) == default and getattr(context, field) != default:
+                        patch.pop(field)  # A model default must not erase a known preference.
+                context = ToolContext.model_validate(context.model_dump(mode="json") | patch)
+                if DATE_CUE.search(message_text):
+                    planned_listing_date = proposed.context.show_date
+                proposed_intent, planner_mode = proposed.intent, "model_planned"
         except Exception:
             planner_mode = "model_unavailable"
-            deterministic = detect_intent(request.message)
+            deterministic = rule_intent
     preliminary = proposed_intent or deterministic
-    is_listing = preliminary in {"get_showing_films", "get_upcoming_films"}
+    is_listing = preliminary in FILM_LIST_TOOLS
     is_personal = preliminary == "get_my_booking"
     if is_listing and not listing:
         selected_date = request.context.show_date if request.context.show_date != previous_context.show_date else None

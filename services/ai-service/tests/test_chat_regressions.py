@@ -376,6 +376,7 @@ def test_film_discovery_keeps_group_budget_through_date_followup(monkeypatch, me
 
 @pytest.mark.parametrize('message,planned_date,selected_date,expected', [
     ('Rạp có gì xem thứ Sáu này?', '2030-12-06', '2030-12-07', '2030-12-06'),
+    ('Phim nào có suất chiếu thứ Sáu này?', '2030-12-06', '2030-12-07', '2030-12-06'),
     ('Rạp có gì xem 2030-12-08?', '2030-12-06', '2030-12-07', '2030-12-08'),
     ('Dạo này rạp có gì xem?', None, '2030-12-07', '2030-12-07'),
     ('Dạo này rạp có gì xem?', None, None, None),
