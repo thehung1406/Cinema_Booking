@@ -5,7 +5,6 @@ from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
 import pytest
-import redis as redis_lib
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, event, text
@@ -15,20 +14,10 @@ from sqlmodel import Session
 @pytest.fixture
 def booking_store(monkeypatch, request):
     url = os.environ.get("BOOKING_DATABASE_URL", "")
-    redis_url = os.environ.get("BOOKING_REDIS_URL", "")
     if "test" not in url:
         pytest.skip("Isolated Booking PostgreSQL required")
-    if "test" not in redis_url:
-        pytest.skip("Isolated Booking Redis required")
-    from booking_service import reservations
     from booking_service.config import settings
-
-    rclient = redis_lib.Redis.from_url(redis_url, decode_responses=True, socket_timeout=3)
-    rclient.flushdb()
-    monkeypatch.setenv("BOOKING_REDIS_URL", redis_url)
-    monkeypatch.setattr(settings, "redis_url", redis_url)
-    reservations._REDIS_CLIENTS.clear()
-
+    monkeypatch.setattr(settings, 'writes_enabled', True)
     root = create_engine(url)
     schema = "booking_test_" + uuid4().hex
     with root.begin() as conn:
@@ -42,9 +31,6 @@ def booking_store(monkeypatch, request):
         command.upgrade(config, getattr(request, "param", "head"))
         yield engine
     finally:
-        rclient.flushdb()
-        rclient.close()
-        reservations._REDIS_CLIENTS.clear()
         engine.dispose()
         with root.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
@@ -102,6 +88,31 @@ def run_during_expiry(engine, showtime_id, operation):
             expired_count = reservations.expire_show(expiry_db, showtime_id)
         result = worker.result(timeout=20)
 
-    assert [table for table, _ in lock_statements] == ["bookings"], lock_statements
+    assert lock_statements[0][0] == "bookings", lock_statements
+    assert all(table in {"bookings", "seat_status"} for table, _ in lock_statements), lock_statements
     assert all(re.search(r"\bfor update\b", sql) for _, sql in lock_statements), lock_statements
     return expired_count, result
+
+
+def hold_token(engine, user_id=1):
+    from booking_service.models import SeatStatus
+    from sqlalchemy import select
+    with Session(engine) as db:
+        return db.scalar(select(SeatStatus.hold_token).where(SeatStatus.showtime_id == 1,
+            SeatStatus.hold_by_user_id == user_id, SeatStatus.status == 'HOLD').limit(1))
+
+
+def count_live_holds(engine, show_id):
+    from booking_service.reservations import count_live_holds as count
+    with Session(engine) as db:
+        return count(db, show_id)
+
+
+def showtime_holds(engine, show_id, seat_ids):
+    from booking_service.models import SeatStatus
+    from booking_service.reservations import db_now
+    from sqlalchemy import select
+    with Session(engine) as db:
+        return {r.seat_id: (r.hold_by_user_id, r.hold_configuration_digest, r.hold_expired_at)
+            for r in db.scalars(select(SeatStatus).where(SeatStatus.showtime_id == show_id,
+                SeatStatus.seat_id.in_(seat_ids), SeatStatus.status == 'HOLD', SeatStatus.hold_expired_at > db_now(db)))}

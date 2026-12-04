@@ -150,13 +150,6 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
-  redis-test:
-    image: redis:7-alpine
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 2s
-      timeout: 3s
-      retries: 20
   service-tests:
     build:
       context: ../..
@@ -199,7 +192,6 @@ services:
       BOOKING_AMQP_PAYMENT_CONSUMER_URL: amqp://booking-saga-consumer:isolated-booking-consumer-test-only@rabbitmq-test:5672/%2Fcinema-public
       BOOKING_DATABASE_URL: postgresql+psycopg2://booking_owner_test:booking-test-only@booking-db-test:5432/cinema_booking_test
       BOOKING_CINEMA_ORIGIN: http://cinema-service:8086
-      BOOKING_REDIS_URL: redis://redis-test:6379/0
       BOOKING_SERVICE_KEY: isolated-booking-service-key-32-characters-test-only
       BOOKING_CALLER_KEY_HASHES: '{"ai":"03c3b0c75cea6e291d622fd1675600263dcea719ff323a63f285da973e72a598","booking":"a8f0030227ab88475886ee76f66c554bf145225fcd48a72056043eed9a3a4847","cinema":"a83718426ccafdea1d913fe1b7e3144b332fb6345ca7eac3fe7fedddcb663a8b","payment":"7fcd6f39665b099df24bd851fc8f3e4cd6c0a3aa172fdbf5333e4989fdb9117b","review":"83002592e7d0521312ae72d62354f5673792f78f36544deb39e1fc860762bb47","gateway":"76e23a0f52cbc861524b446c8dd9b6d8db0395fe74545c0aa7dbf0ed2f53602e","operator":"f1a9f4e9e753690f20f7f991279798693b2c692b483c3ffbdf1fb582e4294d05"}'
       CINEMA_DATABASE_URL: postgresql+psycopg2://cinema_owner_test:cinema-test-only@cinema-db-test:5432/cinema_cinema_test
@@ -216,8 +208,6 @@ services:
       IDENTITY_SIGNING_KEYS: '{"test-key":"isolated-signing-key-32-characters-test-only"}'
     depends_on:
       postgres-test:
-        condition: service_healthy
-      redis-test:
         condition: service_healthy
       rabbitmq-test:
         condition: service_healthy

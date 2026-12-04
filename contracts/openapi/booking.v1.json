@@ -508,6 +508,15 @@
             }
           },
           {
+            "name": "hold_token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Hold Token"
+            }
+          },
+          {
             "name": "hold_expired_at",
             "in": "query",
             "required": false,
@@ -716,6 +725,17 @@
             "type": "array",
             "maxItems": 50,
             "title": "Fooditems"
+          },
+          "holdToken": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holdtoken"
           }
         },
         "type": "object",
@@ -1052,6 +1072,10 @@
             "type": "string",
             "format": "date-time",
             "title": "Hold Expired At"
+          },
+          "hold_token": {
+            "type": "string",
+            "title": "Hold Token"
           }
         },
         "type": "object",
@@ -1059,7 +1083,8 @@
           "seat_id",
           "seat_name",
           "status",
-          "hold_expired_at"
+          "hold_expired_at",
+          "hold_token"
         ],
         "title": "HoldSeatResponse",
         "description": "Response sau khi giữ ghế"
@@ -1093,12 +1118,19 @@
             ],
             "title": "Hold Expired At",
             "description": "Mốc hết hạn của lượt giữ cần hủy"
+          },
+          "hold_token": {
+            "type": "string",
+            "maxLength": 36,
+            "minLength": 36,
+            "title": "Hold Token"
           }
         },
         "type": "object",
         "required": [
           "showtime_id",
-          "seat_ids"
+          "seat_ids",
+          "hold_token"
         ],
         "title": "ReleaseSeatRequest",
         "description": "Request để hủy giữ ghế"
@@ -1170,6 +1202,17 @@
             "type": "boolean",
             "title": "Is Held By Me",
             "default": false
+          },
+          "hold_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hold Token"
           }
         },
         "type": "object",

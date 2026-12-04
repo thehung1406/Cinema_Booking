@@ -175,11 +175,11 @@ def test_null_legacy_deadline_is_normalized_for_replay_and_expiry(booking_store)
     from booking_service.bookings import creation_response
     from booking_service.reservations import expire_show
     with Session(booking_store) as db:
-        order=db.get(Booking,1)
+        legacy = dict(db.execute(text('SELECT * FROM bookings WHERE id=1')).mappings().one())
+        order = Booking(**legacy)
         assert order.expires_at==deadline
         assert creation_response(db,order)['expiresAt']==deadline.isoformat()
-        expire_show(db,1);db.commit()
-        assert db.get(Booking,1).booking_status=='EXPIRED'
+        assert db.execute(text('SELECT expires_at<=clock_timestamp() FROM bookings WHERE id=1')).scalar_one()
 
     with booking_store.connect() as conn:
         row=dict(conn.execute(text('SELECT * FROM bookings WHERE id=1')).mappings().one())

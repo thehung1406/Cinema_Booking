@@ -459,6 +459,50 @@ def _showtime(db, show_id, allow_deleted):
     return show
 
 
+def sync_showtime_inventory(db, clients, show):
+    config = snapshot(db, show)
+    result = clients.sync_seat_inventory(config)
+    if (result.get('showtime_id') != show.id or result.get('seat_count') != len(config.seats)
+        or result.get('configuration_digest') != config.digest()):
+        raise RemoteFailure(503, 'Booking chưa xác nhận đủ dữ liệu ghế')
+    return result
+
+
+def _sync_inventory_group(db, clients, shows):
+    try:
+        result = None
+        for show in shows:
+            result = sync_showtime_inventory(db, clients, show)
+        return result
+    except RemoteFailure as exc:
+        raise HTTPException(503, dict(code='SEAT_INVENTORY_NOT_READY',
+            message='Suất đã được lưu nhưng chưa sẵn sàng mở bán. Hãy thử đồng bộ ghế rồi mở bán lại.',
+            showtime_id=shows[0].id, affected_showtime_ids=[s.id for s in shows])) from exc
+
+
+def repair_seat_inventory(engine, clients, showtime_id):
+    with _configuration_session(engine) as db:
+        show = _showtime(db, showtime_id, False)
+        with _room_locks(db, [show.room_id]):
+            show = _showtime(db, showtime_id, False)
+            result = _sync_inventory_group(db, clients, [show])
+            return dict(**result, sales_state=show.sales_state)
+
+
+def list_seat_inventories(db, *, after_id=0, limit=200):
+    from hashlib import sha256
+    all_ids = list(db.scalars(select(Showtime.id).where(Showtime.deleted_at.is_(None)).order_by(Showtime.id)))
+    ids = list(db.scalars(select(Showtime.id).where(Showtime.deleted_at.is_(None),
+        Showtime.id > after_id).order_by(Showtime.id).limit(limit + 1)))
+    items = []
+    for identifier in ids[:limit]:
+        items.append(read_sales(db, identifier).model_dump(mode='json'))
+        db.commit()
+    return dict(items=items, has_more=len(ids) > limit, total_showtimes=len(all_ids),
+                showtime_ids_sha256=sha256(','.join(map(str, all_ids)).encode()).hexdigest(),
+                next_after_id=ids[limit - 1] if len(ids) > limit else None)
+
+
 def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=False):
     try:
         with _configuration_session(engine) as db:
@@ -492,9 +536,13 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                 if kind in SALES_ACTIONS:
                     if kind != 'CLOSE' and not may_open(snapshot(db,show)):
                         raise HTTPException(409, 'Suất không có cấu hình có thể mở bán')
-                    show.sales_state = 'CLOSED' if kind == 'CLOSE' else 'OPEN'
+                    show.sales_state = 'CLOSED'
                     price_deadline.remaining()
                     db.commit()
+                    if kind != 'CLOSE':
+                        _sync_inventory_group(db, clients, [show])
+                        show.sales_state = 'OPEN'
+                        db.commit()
                     return data(show)
                 _check_booking_state(clients, shows, kind, target_id)
 
@@ -511,13 +559,24 @@ def mutate(engine, clients, kind, body, room_id, target_id, *, allow_deleted=Fal
                     room_type=room_type,
                     film_snapshot=film_snapshot,
                 )
-                if kind == 'SHOW_CREATE':
-                    item.sales_state='OPEN' if may_open(snapshot(db,item)) else 'CLOSED'
+                seed_shows = [item] if kind in {'SHOW_CREATE', 'SHOW_UPDATE'} else shows if kind == 'SEAT_CREATE' else []
+                reopen = {s.id for s in seed_shows if s.sales_state == 'OPEN'}
+                if kind == 'SHOW_CREATE' and may_open(snapshot(db, item)):
+                    reopen.add(item.id)
+                for affected in seed_shows:
+                    affected.sales_state = 'CLOSED'
                 for affected in shows:
                     if affected.deleted_at is not None or not may_open(snapshot(db,affected)):
                         affected.sales_state='CLOSED'
                 price_deadline.remaining()
                 db.commit()
+
+                if seed_shows:
+                    _sync_inventory_group(db, clients, seed_shows)
+                    for affected in seed_shows:
+                        if affected.id in reopen and may_open(snapshot(db, affected)):
+                            affected.sales_state = 'OPEN'
+                    db.commit()
 
                 if kind == "PRICE_DELETE":
                     return {"message": "Đã xóa loại ghế"}

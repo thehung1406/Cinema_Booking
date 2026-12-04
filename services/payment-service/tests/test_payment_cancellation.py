@@ -1,3 +1,4 @@
+from booking_support import showtime_holds
 from sqlalchemy import select
 from sqlmodel import Session
 
@@ -33,8 +34,8 @@ def test_late_capture_after_cancellation_needs_reconciliation(pair):
     with Session(pair.book) as db:
         booking = db.get(Booking, booking_id)
         assert (booking.booking_status, booking.payment_status) == ("CANCELLED", "PAID")
-        assert list(db.scalars(select(SeatStatus))) == []
-        holds = reservations.showtime_holds(1, [1, 2])
+        assert all(s.status == "HOLD" and s.hold_by_user_id == 2 for s in db.scalars(select(SeatStatus)))
+        holds = showtime_holds(pair.book, 1, [1, 2])
         assert set(holds)=={1,2} and all(owner==2 and expiry==new_exp for owner,_,expiry in holds.values())
         receipt = payment_result(db,payment_id)
         assert receipt['outcome'] == 'REJECTED' and receipt == result.data

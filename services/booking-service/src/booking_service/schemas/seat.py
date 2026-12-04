@@ -16,6 +16,7 @@ class ReleaseSeatRequest(BaseModel):
     showtime_id: int = Field(..., description="ID suất chiếu", gt=0)
     seat_ids: List[int] = Field(..., min_length=1, description="Danh sách ID ghế cần hủy giữ")
     hold_expired_at: Optional[datetime] = Field(default=None, description="Mốc hết hạn của lượt giữ cần hủy")
+    hold_token: str = Field(min_length=36, max_length=36)
 
 
 class SeatStatusResponse(BaseModel):
@@ -27,6 +28,7 @@ class SeatStatusResponse(BaseModel):
     status: SeatStatusEnum
     hold_expired_at: Optional[datetime] = None
     is_held_by_me: bool = False
+    hold_token: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -38,6 +40,7 @@ class HoldSeatResponse(BaseModel):
     seat_name: str
     status: SeatStatusEnum
     hold_expired_at: datetime
+    hold_token: str
 
     class Config:
         from_attributes = True

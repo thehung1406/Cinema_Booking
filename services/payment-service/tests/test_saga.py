@@ -1,3 +1,4 @@
+from booking_support import showtime_holds, count_live_holds
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
@@ -221,8 +222,8 @@ def test_late_paid_cannot_take_seats_from_new_hold(pair,monkeypatch):
     with Session(pair.book) as db:
         assert db.get(Booking,bid).payment_status=='PAID' and db.get(Booking,bid).booking_status=='EXPIRED'
         assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED']))))
-        assert list(db.scalars(select(SeatStatus)))==[]
-        assert all(owner==2 and expiry==new_exp for owner,_,expiry in reservations.showtime_holds(1,[1,2]).values())
+        assert all(s.status == 'HOLD' and s.hold_by_user_id == 2 for s in db.scalars(select(SeatStatus)))
+        assert all(owner==2 and expiry==new_exp for owner,_,expiry in showtime_holds(pair.book, 1,[1,2]).values())
     with Session(pair.pay) as db:
         payment = db.scalar(select(Payment))
         assert payment.fulfillment_outcome=='REJECTED' and payment.reconciliation_reason=='BOOKING_REJECTED' and payment.reconciliation_status=='OPEN'
@@ -237,7 +238,7 @@ def test_booking_transaction_rolls_back_tickets_inbox_and_outbox_then_recovers(p
     with Session(pair.book) as db:
         assert not list(db.scalars(select(Ticket).where(Ticket.status.in_(['ISSUED','USED'])))) and not list(db.scalars(select(OutboxRecord).where(OutboxRecord.event_type=='PaymentBookingResult.v1'))) and not list(db.scalars(select(InboxRecord)))
         assert db.get(Booking,bid).booking_status=='PENDING'
-        assert reservations.count_live_holds(1)==2
+        assert count_live_holds(pair.book, 1)==2
     monkeypatch.setattr(payment_saga,'booking_confirmed',original); deliver(pair,event)
 
 

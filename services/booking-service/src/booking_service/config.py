@@ -6,11 +6,11 @@ from cinema_platform.auth import CallerKeyHashes
 
 class Settings(BaseSettings):
     database_url:str
-    redis_url:str=""
     service_key:str=""
     caller_key_hashes:CallerKeyHashes=Field(default_factory=dict,repr=False)
     identity_origin:str="http://identity-service:8084"
     cinema_origin:str="http://cinema-service:8086"
+    booking_origin:str="http://booking-service:8087"
     catalog_origin:str="http://catalog-service:8085"
     amqp_payment_consumer_url:str=""
     writes_enabled:bool=False
@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     amqp_public_url:str=""
     amqp_notification_url:str=""
     model_config=SettingsConfigDict(env_prefix="BOOKING_",extra="ignore",hide_input_in_errors=True)
-    @field_validator('identity_origin','catalog_origin','cinema_origin')
+    @field_validator('identity_origin','catalog_origin','cinema_origin','booking_origin')
     @classmethod
     def origin(cls,value):
         url=httpx.URL(value)
