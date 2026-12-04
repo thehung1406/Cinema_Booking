@@ -518,3 +518,38 @@ def test_fallback_to_deterministic_on_tools_unsupported_or_timeout(monkeypatch, 
     assert result["status"] == "ok"
     assert "75,000" in result["answer"]
     assert result["mode"] == "model_planned"
+
+
+def test_tool_agent_conditional_first_or_next_showtime(monkeypatch):
+    monkeypatch.setattr(tool_agent, "sleep", lambda _: None)
+    day = date.today() + timedelta(days=2)
+    reader = MultiFilmReader()
+    settings = _settings()
+
+    # Branch A: first showtime (#11) has 1 seat (enough for 1) -> fetch prices for #11
+    branch_a = iter([
+        llm.LoopTurn(calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": day.isoformat()}, [], "a1")], text="", reply=[]),
+        llm.LoopTurn(calls=[llm.FunctionCall("get_seat_availability", {"showtime_id": 11}, [], "a2")], text="", reply=[]),
+        llm.LoopTurn(calls=[llm.FunctionCall("get_ticket_prices", {"showtime_id": 11}, [], "a3")], text="", reply=[]),
+        llm.LoopTurn(calls=[], text="Suất 19:00 còn 1 ghế, giá 90,000 VND.", reply=[]),
+    ])
+    monkeypatch.setattr(llm, "tool_loop_step", lambda *_args, **_kw: next(branch_a))
+    res_a = tool_agent.run(reader, settings, "Nếu suất đầu đủ 1 ghế thì báo giá", ToolContext(), [], 10**12)
+    assert res_a is not None
+    assert res_a.status == "ok"
+    assert res_a.reason_code == "final_answer"
+    assert res_a.used_tools == ["get_showtimes", "get_seat_availability", "get_ticket_prices"]
+
+    # Branch B: first showtime (#11) has 1 seat (short for 3) -> check next showtime (#12)
+    branch_b = iter([
+        llm.LoopTurn(calls=[llm.FunctionCall("get_showtimes", {"film_id": 1, "theater_id": 1, "show_date": day.isoformat()}, [], "b1")], text="", reply=[]),
+        llm.LoopTurn(calls=[llm.FunctionCall("get_seat_availability", {"showtime_id": 11}, [], "b2")], text="", reply=[]),
+        llm.LoopTurn(calls=[llm.FunctionCall("get_seat_availability", {"showtime_id": 12}, [], "b3")], text="", reply=[]),
+        llm.LoopTurn(calls=[], text="Suất 19:00 chỉ còn 1 ghế; suất tiếp theo 21:00 còn 8 ghế.", reply=[]),
+    ])
+    monkeypatch.setattr(llm, "tool_loop_step", lambda *_args, **_kw: next(branch_b))
+    res_b = tool_agent.run(reader, settings, "Nếu suất đầu không đủ 3 ghế thì kiểm tra suất tiếp theo", ToolContext(party_size=3), [], 10**12)
+    assert res_b is not None
+    assert res_b.status == "ok"
+    assert res_b.reason_code == "final_answer"
+    assert res_b.used_tools == ["get_showtimes", "get_seat_availability", "get_seat_availability"]

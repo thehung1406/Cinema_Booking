@@ -103,7 +103,6 @@ class AssistantPlan(BaseModel):
         "get_seat_availability",
         "get_positive_films",
         "get_my_booking",
-        "react_lookup",
         "out_of_scope",
     ]
     context: PlannerContext = Field(default_factory=PlannerContext)

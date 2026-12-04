@@ -105,7 +105,7 @@ def test_plan_forwards_dialogue_state_to_structured(monkeypatch):
     assert captured["payload"]["active_recommendation"] is True
 
 
-@pytest.mark.parametrize('method', ['structured', 'function_step'])
+@pytest.mark.parametrize('method', ['structured', 'tool_loop_step'])
 @pytest.mark.parametrize('slot_wait', [0.5, 1.0])
 def test_model_call_spends_only_the_budget_remaining_after_acquiring_a_slot(monkeypatch, method, slot_wait):
     from ai_service import llm
@@ -140,7 +140,7 @@ def test_model_call_spends_only_the_budget_remaining_after_acquiring_a_slot(monk
     def invoke():
         if method == 'structured':
             return llm.structured(settings, AssistantPlan, 'Plan', {})
-        return llm.function_step(settings, 'Plan', [], [], 1.0)
+        return llm.tool_loop_step(settings, 'Plan', [], [], 1.0)
 
     if slot_wait == 1.0:
         with pytest.raises(TimeoutError):

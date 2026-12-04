@@ -314,21 +314,6 @@ def _clarify_missing(missing, suggestions):
     return "Bạn vui lòng chọn hoặc cung cấp " + ", ".join(LABELS[f] for f in missing) + " để mình tra cứu chính xác."
 
 
-def _execute_react_lookup(reader, config, message, context, message_text, party, inference_deadline, suggestions=None):
-    from . import react_lookup
-
-    needed = [name for name in SHOWTIME_SCOPE if not getattr(context, name)]
-    if not 1 <= party <= 20:
-        return react_lookup.LookupResult("Bạn muốn kiểm tra từ 1 đến 20 ghế cho bao nhiêu người?", "needs_clarification", [], []), False
-    if needed:
-        return react_lookup.LookupResult(_clarify_missing(needed, suggestions or {}), "needs_clarification", [], needed), False
-    context.party_size = party
-    result = react_lookup.run_lookup(reader, config, message, context, "toi nay" in message_text, party, inference_deadline)
-    if result is None and monotonic() >= inference_deadline:
-        return react_lookup.LookupResult("Chưa tra được dữ liệu trong thời gian cho phép. Bạn có thể thử lại.", "tool_unavailable", [], []), True
-    return result, True
-
-
 def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=None):
     inference_deadline = monotonic() + CHAT_INFERENCE_BUDGET
     if hasattr(reader, "deadline"):
@@ -403,7 +388,6 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     )
     proposed_intent, planner_mode = None, "retrieval_only"
     planned_listing_date = None
-    agent_result, agent_context_ready = None, False
     if model_enabled and not listing:
         try:
             from .llm import plan
@@ -450,7 +434,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         context = context.model_copy(update={
             "film_id": None, "showtime_id": None, "show_date": planned_listing_date or selected_date,
         })
-    read_context = not (is_listing or agent_result is not None or agent_context_ready) and (
+    read_context = not is_listing and (
         preliminary not in {"knowledge", "out_of_scope", "get_my_booking"}
         or (bool(pending_tool) and preliminary == "knowledge" and not explicit_knowledge)
     )
@@ -461,7 +445,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                                 _ambiguous=ambiguous_fields, _suggestions=entity_suggestions)
     if not is_personal:
         context = infer_preferences(request.message, context)
-    if (is_listing or is_personal or preliminary == "out_of_scope" or agent_result is not None or agent_context_ready
+    if (is_listing or is_personal or preliminary == "out_of_scope"
             or (preliminary == "knowledge" and explicit_knowledge)):
         ordinal = None
     detail_lookup = preliminary in SHOWTIME_DETAIL_TOOLS or pending_tool in SHOWTIME_DETAIL_TOOLS
@@ -499,7 +483,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         validate_context(reader, context)
     intent = proposed_intent or (preliminary if not read_context or preliminary == "recommend" and not pending_tool
         else resolve_intent(reader, request.message, context, pending_tool))
-    if pending_tool and read_context and not explicit_knowledge and not (agent_result is not None or agent_context_ready):
+    if pending_tool and read_context and not explicit_knowledge:
         resolved = resolve_intent(reader, request.message, context, pending_tool)
         if resolved == pending_tool:
             intent = pending_tool
@@ -559,25 +543,11 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
             loop_result = None
         if loop_result is not None:
             answer, status, sources, cards, has_more, missing, context, used_tools, _ = loop_result
-            mode = "react_lookup" if intent == "react_lookup" else "tool_loop"
+            mode = "tool_loop"
             loop_handled = True
 
-    if not loop_handled and intent == "react_lookup" and agent_result is None:
-        if config.react_lookup_enabled and config.llm_provider != "disabled":
-            agent_result, ready = _execute_react_lookup(
-                reader, config, request.message, context, message_text, context.party_size, inference_deadline,
-                entity_suggestions,
-            )
-            if agent_result is not None:
-                mode = "react_lookup"
-            elif ready:
-                intent, mode = "get_showtimes", "react_fallback"
-        else:
-            intent = "get_showtimes"
     if loop_handled:
         pass
-    elif agent_result is not None:
-        answer, status, sources, missing = agent_result
     elif ordinal_notice is not None:
         answer, status, missing = ordinal_notice
     elif intent == "get_my_booking":
@@ -701,18 +671,12 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 }
                 answer = "\n\n".join(s["text"] for s in sources) if sources else empty_answers[intent]
                 status = "ok" if sources else "no_results"
-                if mode == "react_fallback" and sources:
-                    from . import react_lookup
-
-                    answer = "\n\n".join(react_lookup.showtime_description(source) for source in sources)
-                    answer += "\n\nMình mới tìm được lịch chiếu. Hãy chọn suất để kiểm tra ghế và giá."
-                    status = "partial"
             except Exception:
                 answer = "Không thể tra cứu dữ liệu lúc này. Bạn có thể tiếp tục đặt vé trực tiếp hoặc thử lại sau."
                 status = "tool_unavailable"
     links = [dict(title=s["title"], url=s["url"]) for s in sources if s["kind"] != "document"]
     showtime_sources = [s for s in sources if str(s.get("id", "")).startswith("showtime:")]
-    if intent in {"get_showtimes", "react_lookup"} or (loop_handled and showtime_sources and not cards):
+    if intent == "get_showtimes" or (loop_handled and showtime_sources and not cards):
         options = showtime_choices(showtime_sources if loop_handled else sources, context)
     elif ordinal_choices is not None:
         options = ordinal_choices
@@ -720,13 +684,13 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
         options = cards
     else:
         options = previous.get("options", [])
-    state = dict(context=context.model_dump(mode="json"), pending_tool=intent if missing and intent != "react_lookup" else None,
+    state = dict(context=context.model_dump(mode="json"), pending_tool=intent if missing else None,
                  active_recommendation=intent == "recommend", evening=evening, options=options)
     if ordinal_choices is not None and missing:
         state["pending_ordinal"] = scoped_ordinal
     if intent == "get_my_booking":
         state = previous | {"context": context.model_dump(mode="json")}
-    reported_tool = intent if intent.startswith(("get_", "search_")) or intent == "react_lookup" else None
+    reported_tool = intent if intent.startswith(("get_", "search_")) else None
     if reported_tool is None and used_tools:
         last_tool = used_tools[-1]
         if last_tool.startswith(("get_", "search_")):
@@ -737,7 +701,7 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     if intent == "knowledge" and graph is not None:
         result["graph_retrieval"] = graph_state
     if (
-        intent in {"recommend", "get_showtimes", "react_lookup"}
+        intent in {"recommend", "get_showtimes"}
         or cards
         or any(t in {"get_showtimes", "recommend_showtimes"} for t in used_tools)
         or request.reset_filters

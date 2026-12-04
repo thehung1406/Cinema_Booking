@@ -96,10 +96,9 @@ def plan(settings, message, context, today, pending_tool=None, active_recommenda
         "Với danh sách phim, chỉ điền show_date khi câu hiện tại nhắc ngày, không sao chép ngày trong current_context. "
         "get_upcoming_films = hỏi phim sắp chiếu/sắp ra mắt; "
         "recommend = tư vấn/tìm phim theo ngày, thể loại, giờ, số người hoặc ngân sách; "
-        "get_showtimes = hỏi lịch chiếu/giờ chiếu của một phim hoặc rạp; "
+        "get_showtimes = lịch chiếu, giờ chiếu hoặc kiểm tra nhiều bước có điều kiện trên suất chiếu (như suất đầu đủ ghế thì báo giá, thiếu thì xem suất tiếp); "
         "search_films = hỏi nội dung/tóm tắt/thông tin về một phim cụ thể; "
         "get_ticket_prices = hỏi giá vé; get_seat_availability = hỏi ghế trống; "
-        "react_lookup = yêu cầu kiểm tra nhiều bước có điều kiện trên suất chiếu (như kiểm tra suất đầu đủ ghế thì báo giá, thiếu thì kiểm tra suất tiếp); "
         "get_positive_films = hỏi phim được khen/đánh giá tích cực; "
         "get_my_booking = tra cứu đơn đặt vé/vé đã mua của bản thân; "
         "knowledge = hỏi chính sách, hướng dẫn, giờ mở cửa rạp (scope=policy) hoặc kiến thức điện ảnh (scope=film_education); "
@@ -201,39 +200,6 @@ def tool_loop_step(settings, instructions, tools, transcript, deadline, *, max_c
             if isinstance(part, dict) and part.get("type") == "output_text" and isinstance(part.get("text"), str)
         ).strip()
         return LoopTurn([], text, output, input_tokens, output_tokens)
-    finally:
-        slots.release()
-
-
-def function_step(settings, instructions, tools, transcript, deadline):
-    if settings.llm_provider == "disabled":
-        raise ToolsUnsupported("LLM is disabled")
-    request_deadline = min(deadline, monotonic() + settings.llm_timeout_seconds)
-    slots = _acquire_slot(_remaining_time(request_deadline))
-    try:
-        body = {"model": settings.openai_model, "instructions": instructions, "input": transcript,
-                "tools": tools, "parallel_tool_calls": False, "store": False, "max_output_tokens": 500,
-                "include": ["reasoning.encrypted_content"]}
-        result = _responses_request(settings, body, request_deadline, native_tools=True)
-        if not isinstance(result, dict):
-            raise ValueError("Invalid function step response")
-        output = result.get("output") if result.get("status") == "completed" else None
-        if not isinstance(output, list) or len(output) > 16 or any(not isinstance(item, dict) for item in output):
-            raise ValueError("Invalid Responses output")
-        calls = [item for item in output if item.get("type") == "function_call"]
-        if len(calls) > 1:
-            raise ValueError("Expected at most one function call")
-        if not calls:
-            return None
-        call = calls[0]
-        call_id = call.get("call_id")
-        if not isinstance(call_id, str) or not call_id or len(call_id) > 128:
-            raise ValueError("Invalid call ID")
-        arguments = json.loads(call.get("arguments", ""))
-        name = call.get("name")
-        if not isinstance(name, str) or not isinstance(arguments, dict):
-            raise ValueError("Invalid function name or arguments")
-        return FunctionCall(name, arguments, output, call_id)
     finally:
         slots.release()
 
