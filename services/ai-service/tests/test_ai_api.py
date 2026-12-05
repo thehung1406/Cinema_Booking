@@ -382,6 +382,7 @@ def test_explicit_live_fact_request_overrides_wrong_model_tool(ai_store, ai_sett
     from ai_service import llm
     ai_settings.llm_provider = 'openai'
     monkeypatch.setattr(llm, 'plan', lambda *args: AssistantPlan(intent='search_films'))
+    monkeypatch.setattr(llm, 'tool_loop_step', lambda *args, **kwargs: (_ for _ in ()).throw(llm.ToolsUnsupported('offline')))
     client, _ = client_for(ai_store, ai_settings)
     with client:
         response = client.post('/ai/chat', headers=HEADERS, json={'message': message})

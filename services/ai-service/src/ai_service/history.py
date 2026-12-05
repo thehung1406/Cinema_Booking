@@ -5,7 +5,11 @@ from fastapi import HTTPException
 from sqlalchemy import delete
 from sqlmodel import select
 
+from .booking_tools import SAVED_LOOKUP
 from .models import AIConversation, AIMessage
+
+RECENT_MESSAGE_LIMIT = 6
+RECENT_MESSAGE_MAX_CHARS = 400
 
 
 def owned_conversation(db, user_id: int, conversation_id: UUID):
@@ -44,3 +48,27 @@ def delete_conversation(db, user_id, conversation_id, redis=None):
     db.execute(delete(AIMessage).where(AIMessage.conversation_id == conversation.id))
     db.delete(conversation)
     db.commit()
+
+
+def recent_messages(db, conversation_id, limit=RECENT_MESSAGE_LIMIT, max_chars=RECENT_MESSAGE_MAX_CHARS) -> list[dict[str, str]]:
+    """Return up to `limit` sanitized recent messages, excluding personal order lookups."""
+    if limit <= 0:
+        return []
+    rows = db.exec(
+        select(AIMessage)
+        .where(AIMessage.conversation_id == conversation_id)
+        .order_by(AIMessage.id.desc())
+        .limit(limit * 3)
+    ).all()
+    items: list[dict[str, str]] = []
+    for row in reversed(rows):
+        if row.role == "assistant" and (
+            row.content == SAVED_LOOKUP or (row.details or {}).get("tool") == "get_my_booking"
+        ):
+            if items and items[-1]["role"] == "user":
+                items.pop()
+            continue
+        text = " ".join((row.content or "").split())[:max_chars]
+        if text:
+            items.append({"role": row.role, "content": text})
+    return items[-limit:]

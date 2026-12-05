@@ -58,7 +58,7 @@ def session():
 
 def settings(provider='disabled'):
     return Settings(database_url='sqlite://', redis_url='redis://localhost/0', llm_provider=provider,
-                    openai_api_key='test-key')
+                    openai_api_key='test-key', react_lookup_enabled=False)
 
 
 def turn(db, message, *, previous=None, context=None, provider='disabled'):

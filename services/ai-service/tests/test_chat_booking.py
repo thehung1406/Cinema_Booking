@@ -276,7 +276,7 @@ def test_film_discovery_uses_explicit_filters_when_the_model_is_unavailable(
 
 @pytest.mark.parametrize("conditional", [False, True])
 def test_ordinal_followups_use_the_latest_showtime_lookup(client_factory, monkeypatch, conditional):
-    from ai_service import llm, react_lookup
+    from ai_service import llm
     from ai_service.schemas import AssistantPlan
 
     day = (date.today() + timedelta(days=3)).isoformat()
@@ -311,18 +311,40 @@ def test_ordinal_followups_use_the_latest_showtime_lookup(client_factory, monkey
         if call["name"] == "get_showtimes":
             return httpx.Response(200, json=[evidence(f"showtime:{id}", f"/seat-selection/{id}")
                                              for id in (31, 29)])
+        if call["name"] == "get_seat_availability":
+            return httpx.Response(200, json=[evidence("seat:31", "/seat-selection/31")])
         assert call["name"] == "get_ticket_prices"
         showtime_id = call["context"]["showtime_id"]
         price_checks.append(showtime_id)
         return httpx.Response(200, json=[evidence("price:1", f"/seat-selection/{showtime_id}")])
 
-    actions = iter([
-        llm.FunctionCall("get_showtimes", {}, [], "call_0"),
-        llm.FunctionCall("get_seat_availability", {"showtime_id": 31}, [], "call_1"),
-        llm.FunctionCall("get_ticket_prices", {"showtime_id": 31}, [], "call_2"),
+    turns = iter([
+        llm.LoopTurn(
+            calls=[llm.FunctionCall("get_showtimes", {"film_id": 2, "theater_id": 1, "show_date": day}, [], "c0")],
+            text="",
+            reply=[],
+        ),
+        llm.LoopTurn(
+            calls=[llm.FunctionCall("get_seat_availability", {"showtime_id": 31}, [], "c1")],
+            text="",
+            reply=[],
+        ),
+        llm.LoopTurn(
+            calls=[llm.FunctionCall("get_ticket_prices", {"showtime_id": 31}, [], "c2")],
+            text="",
+            reply=[],
+        ),
+        llm.LoopTurn(calls=[], text="Suất đầu còn 4 ghế, giá 90,000 VND.", reply=[]),
     ])
-    monkeypatch.setattr(react_lookup, "function_step", lambda *args: next(actions))
-    planned = iter(["recommend", "react_lookup", "get_ticket_prices"])
+
+    def fake_tool_loop(_settings, _inst, _tools, transcript, _deadline, **_kw):
+        last_user = next((m.get("content", "") for m in reversed(transcript) if m.get("role") == "user"), "")
+        if last_user.startswith("Lịch chiếu Phim B?"):
+            return next(turns)
+        raise llm.ToolsUnsupported("deterministic turn")
+
+    monkeypatch.setattr(llm, "tool_loop_step", fake_tool_loop)
+    planned = iter(["recommend", "get_showtimes", "get_ticket_prices", "get_ticket_prices"])
     monkeypatch.setattr(llm, "plan", lambda *args, **kwargs: AssistantPlan(intent=next(planned)))
     with client_factory(owner, llm_provider="openai" if conditional else "disabled", direct_reads_enabled=False) as client:
         def ask(message, **fields):
@@ -337,7 +359,9 @@ def test_ordinal_followups_use_the_latest_showtime_lookup(client_factory, monkey
             question += " Nếu suất đầu còn đủ hai ghế thì báo giá. Nếu không đủ thì kiểm tra suất tiếp theo."
         lookup = ask(question, **turn)
         assert lookup.status_code == 200, lookup.text
-        assert lookup.json()["tool"] == ("react_lookup" if conditional else "get_showtimes")
+        assert lookup.json()["tool"] == "get_showtimes"
+        if conditional:
+            assert lookup.json()["mode"] == "tool_loop"
         assert lookup.json()["showtime_options"] is True
         missing = ask("Giá vé suất thứ ba?", **turn)
         assert missing.status_code == 422, missing.text
