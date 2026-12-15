@@ -28,6 +28,8 @@
 .review-composer-footer small{color:var(--muted,#aeb2c0);font-size:12px}
 .review-composer-footer>div{display:flex;gap:8px;flex-shrink:0}
 .reviews-login,.reviews-empty{color:var(--muted,#aeb2c0);padding:20px 0;font-size:14px}
+.reviews-ineligible{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line,#383b48)}
+.reviews-ineligible p{margin:0}
 .reviews-login a{color:var(--warm,#f4b85a);text-decoration:underline;text-underline-offset:4px}
 .reviews-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:20px;border-top:1px solid var(--line,#383b48);font-size:13px}
 .reviews-notice{color:#a5c5b1;margin:12px 0}.reviews-error{color:#efaaa9;margin:12px 0}

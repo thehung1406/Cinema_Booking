@@ -11,6 +11,7 @@ from gateway.app.routing import owner
 @pytest.mark.parametrize("path,domain", [
     ("/reviews", "review"), ("/reviews/1", "review"),
     ("/films/positive-trending", "review"), ("/films/1/reviews/mine", "review"),
+    ("/films/1/reviews/eligibility", "review"),
     ("/films/1/sentiment-summary", "review"), ("/films/1", "catalog"),
     ("/admin/theaters", "cinema"),
     ("/admin/room-types", "cinema"), ("/admin/room-types/1/", "cinema"), ("/admin/room-types-old", "legacy"),

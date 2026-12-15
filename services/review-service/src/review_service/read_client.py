@@ -83,6 +83,26 @@ class ReadClient:
         except (ValidationError, ValueError) as exc:
             raise HTTPException(503, "Invalid author facts") from exc
 
+    def verified_purchase(self, user_id, film_id):
+        if self.settings.direct_reads_enabled:
+            verified = self.direct(
+                self.settings.booking_origin,
+                "POST",
+                "/internal/v1/booking-read/verified",
+                json={"items": [{"user_id": user_id, "film_id": film_id}]},
+            )
+            try:
+                proof = {(r["user_id"], r["film_id"]): r["verified_purchase"] for r in verified}
+                value = proof[(user_id, film_id)]
+                if not isinstance(value, bool):
+                    raise ValueError("Invalid purchase evidence")
+                return value
+            except (KeyError, TypeError, ValueError) as exc:
+                raise HTTPException(503, "Incomplete purchase evidence") from exc
+        from types import SimpleNamespace
+
+        return self.authors([SimpleNamespace(user_id=user_id, film_id=film_id)])[(user_id, film_id)].verified_purchase
+
     def candidates(self, theater_id=None, show_date=None, evening=False):
         params = {"evening": str(evening).lower()}
         if theater_id is not None:
