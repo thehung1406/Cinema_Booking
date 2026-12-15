@@ -24,7 +24,6 @@ def receive(db, event):
     db.execute(text("SET LOCAL lock_timeout = '5s'"))
 
     def apply():
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,8))"), {'key': f'booking.payment:{data.payment_id}'})
         booking = BookingRepository.get_booking_by_id(db, data.booking_id, for_update=True)
         if booking is None:
             raise ValueError("Unknown booking for capture")
