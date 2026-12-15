@@ -14,8 +14,8 @@ Booking Service tách rõ **giữ ghế tạm thời** (trên Redis `booking-red
 - **Trạng thái ghế bền vững (`SeatStatus` trong PostgreSQL):**
   - Chỉ còn 7 cột: `id, seat_id, showtime_id, status ('AVAILABLE' | 'BOOKED'), version, created_at, updated_at`.
   - Chốt bán dùng **optimistic locking** (`WHERE status = 'AVAILABLE' AND version = :old_version`) kết hợp `UNIQUE (showtime_id, seat_id)`.
-- **Khóa tuần tự theo suất chiếu & chống tạo đơn song song:**
-  - Dùng `pg_advisory_xact_lock(7810, showtime_id)` thay cho khóa hàng trên `booking_sales_gates`; cấu hình bán hiện hành đọc từ Cinema qua HTTP; không còn bảng cấu hình trong Booking. Không giữ khóa ghi Booking khi gọi Cinema.
+- **Thứ tự khóa & chống tạo đơn song song:**
+  - Dùng khóa hàng bi quan (`SELECT ... FOR UPDATE`) theo thứ tự cố định `bookings` (theo `id` tăng) → `seat_status` (theo `seat_id` tăng, một lượt duy nhất qua `lock_seats`) → ghi `tickets`, với `SET LOCAL lock_timeout = '5s'` (`ADR 0014`). Cấu hình bán hiện hành đọc từ Cinema qua HTTP; không giữ khóa ghi Booking khi gọi Cinema.
   - Partial unique index `uq_pending_user_show_booking ON bookings (user_id, showtime_id) WHERE booking_status = 'PENDING'` chặn tạo 2 đơn song song cùng user và suất chiếu.
 
 ## Luồng giữ ghế và xử lý yêu cầu đồng thời
@@ -30,7 +30,7 @@ Booking Service tách rõ **giữ ghế tạm thời** (trên Redis `booking-red
    - Xác minh khóa giữ ghế trên Redis thuộc đúng `user_id`, khớp digest cấu hình và tập ghế yêu cầu; giữ nguyên `expires_at` từ Redis.
    - Lưu `Booking` (`PENDING` + `expires_at`), `Ticket` (`PENDING`, đã gộp `BookingDetail` theo `#114`), `BookingFoodItem`, checkout digest bất biến trên Booking và outbox `CheckoutCreated.v1` trong 1 transaction PostgreSQL.
 4. **Xác nhận thanh toán (`PaymentCaptured.v1`):**
-   - Lấy advisory lock suất chiếu + khóa hàng `Booking`; xác minh đơn còn `PENDING`, chưa quá `booking.expires_at` (`checkout.deadline`), và khóa giữ trên Redis vẫn thuộc `booking.user_id` với đúng `expires_at`.
+   - Claim inbox (`INSERT ... ON CONFLICT DO NOTHING`), khóa hàng `Booking` (`FOR UPDATE`), rồi khóa ghế theo `seat_id`; xác minh đơn còn `PENDING`, chưa quá `booking.expires_at` (`checkout.deadline`), và khóa giữ vẫn thuộc `booking.user_id` với đúng `expires_at`.
    - Chuyển `seat_status` sang `BOOKED` bằng optimistic lock (`version + 1`), phát hành `Ticket` (`ISSUED`), rồi giải phóng key giữ ghế trên Redis trong hook `after_commit` (chỉ xóa khi khớp `expires_ms`, không cướp hold mới nếu đơn đã hết hạn).
 5. **Dọn đơn quá hạn (`booking-worker`):**
    - Chỉ quét `bookings` `PENDING` có `expires_at <= now()`, chuyển sang `EXPIRED` + `Ticket` sang `CANCELLED` và phát `BookingExpired.v1`.
