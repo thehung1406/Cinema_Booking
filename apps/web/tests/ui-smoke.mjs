@@ -201,6 +201,7 @@ await context.route("**/*", async (route) => {
       window_days: 30,
     };
   else if (path.endsWith("/reviews/mine")) body = null;
+  else if (path.endsWith("/reviews/eligibility")) body = { eligible: true };
   else if (path.endsWith("/reviews")) body = [];
   else if (path.startsWith("/theaters")) body = [theater];
   else if (path === "/showtimes") {

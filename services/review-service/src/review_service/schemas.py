@@ -44,5 +44,9 @@ class AdminReviewList(BaseModel):
     total: int
 
 
+class ReviewEligibility(BaseModel):
+    eligible: bool
+
+
 class SentimentRetryWrite(BaseModel):
     reason: str = Field(min_length=3, max_length=1000)

@@ -53,6 +53,7 @@ export default function FilmReviews({ filmId }) {
   const [summary, setSummary] = useState(null);
   const [reviews, setReviews] = useState([]);
   const [mine, setMine] = useState(null);
+  const [eligible, setEligible] = useState(false);
   const [content, setContent] = useState("");
   const [editVersion, setEditVersion] = useState(null);
   const [error, setError] = useState("");
@@ -66,7 +67,7 @@ export default function FilmReviews({ filmId }) {
   const isAdmin = loggedIn && getCurrentUser()?.role === "ADMIN";
   const load = useCallback(
     async (signal) => {
-      const [stats, list, own] = await Promise.all([
+      const [stats, list, own, access] = await Promise.all([
         isAdmin ? api.get(`/films/${filmId}/sentiment-summary`, { signal }) : Promise.resolve({ data: null }),
         api.get(`/films/${filmId}/reviews`, {
           signal,
@@ -75,10 +76,14 @@ export default function FilmReviews({ filmId }) {
         loggedIn
           ? api.get(`/films/${filmId}/reviews/mine`, { signal })
           : Promise.resolve({ data: null }),
+        loggedIn
+          ? api.get(`/films/${filmId}/reviews/eligibility`, { signal })
+          : Promise.resolve({ data: { eligible: false } }),
       ]);
       setSummary(stats.data);
       setReviews(list.data);
       setMine(own.data);
+      setEligible(Boolean(access.data?.eligible));
       setLoadError("");
     },
     [filmId, loggedIn, isAdmin, page],
@@ -159,17 +164,22 @@ export default function FilmReviews({ filmId }) {
     {error && <p role="alert" className="reviews-error">{error}</p>}
     {notice && <p role="status" className="reviews-notice">{notice}</p>}
     {mine && <ReviewEntry review={mine} own showSentiment={isAdmin} busy={busy} onEdit={() => { setContent(mine.content); setEditVersion(mine.content_version); setNotice(""); }} onRemove={remove} />}
-    {loggedIn ? (!mine || editVersion !== null) && <form onSubmit={save} className="review-composer">
-      <label htmlFor="review-content">{mine ? "Cập nhật cảm nhận" : "Viết cảm nhận về phim"}</label>
-      <textarea id="review-content" value={content} onChange={e => setContent(e.target.value)} minLength={5} maxLength={3000}
-        required rows={4} autoFocus={Boolean(mine)} placeholder="Chia sẻ điều bạn thích hoặc chưa thích về bộ phim…" />
-      <div className="review-composer-footer"><small>Mỗi tài khoản có một nhận xét cho mỗi phim.</small><div>
-        {mine && <Button variant="secondary" onClick={() => { setEditVersion(null); setContent(""); }}>Hủy chỉnh sửa</Button>}
-        <Button type="submit" busy={busy} disabled={busy || content.trim().length < 5}>{mine ? "Lưu chỉnh sửa" : "Gửi đánh giá"}</Button>
-      </div></div>
-    </form> : <div className="reviews-login"><Button to="/login" variant="secondary">Đăng nhập để nhận xét</Button></div>}
+    {loggedIn ? (
+      (mine ? editVersion !== null : !loading && !loadError && eligible) ? <form onSubmit={save} className="review-composer">
+        <label htmlFor="review-content">{mine ? "Cập nhật cảm nhận" : "Viết cảm nhận về phim"}</label>
+        <textarea id="review-content" value={content} onChange={e => setContent(e.target.value)} minLength={5} maxLength={3000}
+          required rows={4} autoFocus={Boolean(mine)} placeholder="Chia sẻ điều bạn thích hoặc chưa thích về bộ phim…" />
+        <div className="review-composer-footer"><small>Mỗi tài khoản có một nhận xét cho mỗi phim.</small><div>
+          {mine && <Button variant="secondary" onClick={() => { setEditVersion(null); setContent(""); }}>Hủy chỉnh sửa</Button>}
+          <Button type="submit" busy={busy} disabled={busy || content.trim().length < 5}>{mine ? "Lưu chỉnh sửa" : "Gửi đánh giá"}</Button>
+        </div></div>
+      </form> : !mine && !loading && !loadError && <div className="reviews-login reviews-ineligible">
+        <p>Chỉ khán giả đã mua vé xem phim này mới có thể viết đánh giá.</p>
+        <Button to={`/ticket-booking?filmId=${filmId}`} variant="secondary">Đặt vé xem phim</Button>
+      </div>
+    ) : <div className="reviews-login"><Button to="/login" variant="secondary">Đăng nhập để nhận xét</Button></div>}
     <div className="review-list">{publicReviews.map(review => <ReviewEntry key={review.id} review={review} showSentiment={isAdmin} />)}</div>
-    {!loading && !loadError && !mine && !reviews.length && <p className="reviews-empty">Chưa có nhận xét. Hãy chia sẻ cảm nhận đầu tiên về bộ phim.</p>}
+    {!loading && !loadError && !mine && !reviews.length && <p className="reviews-empty">{eligible ? "Chưa có nhận xét. Hãy chia sẻ cảm nhận đầu tiên về bộ phim." : "Chưa có nhận xét nào cho bộ phim này."}</p>}
     {(page > 0 || reviews.length >= 20) && <nav className="reviews-pagination" aria-label="Phân trang nhận xét">
       <Button variant="secondary" disabled={!page} onClick={() => setPage(v => v - 1)}>Trang trước</Button><span>Trang {page + 1}</span>
       <Button variant="secondary" disabled={reviews.length < 20} onClick={() => setPage(v => v + 1)}>Trang sau</Button>
