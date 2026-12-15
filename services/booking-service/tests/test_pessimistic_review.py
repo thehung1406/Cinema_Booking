@@ -91,8 +91,11 @@ def test_payment_timeout_is_set_before_inbox_lock(stock):
         finally:
             event.remove(stock, 'before_cursor_execute', record)
         timeout = next(i for i,s in enumerate(statements) if 'set local lock_timeout' in s)
-        advisory = next(i for i,s in enumerate(statements) if 'pg_advisory' in s)
-        assert timeout < advisory
+        first_lock = next(
+            i for i,s in enumerate(statements)
+            if 'insert into inbox_events' in s or 'for update' in s
+        )
+        assert timeout < first_lock
 
 
 def test_worker_cursor_progresses_past_a_full_batch_of_broken_shows(stock, monkeypatch):

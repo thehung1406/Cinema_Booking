@@ -201,10 +201,11 @@ def test_database_hold_waits_for_payment_and_rechecks_state(live,monkeypatch,out
     verified,resume,pre_read=Event(),Event(),Event()
     original=payment_saga.book_seats_pessimistic
     def paused(db,*args):
+        booked = original(db,*args)
         verified.set()
         assert resume.wait(15)
         if outcome!='commit': raise RuntimeError('rollback capture')
-        return original(db,*args)
+        return booked
     monkeypatch.setattr(payment_saga,'book_seats_pessimistic',paused)
     def confirm():
         with Session(engine) as db,db.begin():

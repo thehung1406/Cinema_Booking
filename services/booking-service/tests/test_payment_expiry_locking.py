@@ -124,22 +124,22 @@ def test_release_waits_for_showtime_lock(ready):
     worker_pid = Future()
 
     def run_release():
-        with Session(ready) as db:
-            db.execute(text("SET LOCAL lock_timeout = '15s'"))
+        with ready.connect() as connection, Session(connection) as db:
             worker_pid.set_result(db.scalar(text("SELECT pg_backend_pid()")))
-            reservations.release(db, 1, [1], 1, hold_token=hold_token(db.get_bind(), 1))
+            db.rollback()
+            reservations.release(db, 1, [1], 1, hold_token=hold_token(ready, 1))
 
     with ThreadPoolExecutor(max_workers=1) as pool, Session(ready) as checkout_db:
         with checkout_db.begin():
             checkout_db.execute(text("SET LOCAL lock_timeout = '15s'"))
             checkout_pid = checkout_db.scalar(text("SELECT pg_backend_pid()"))
-            sales.lock_showtime(checkout_db, 1)
+            reservations.lock_seats(checkout_db, 1, [1])
             worker = pool.submit(run_release)
             deadline = monotonic() + 10
             while monotonic() < deadline:
                 if worker.done():
                     worker.result()
-                    pytest.fail("release() finished without waiting for showtime lock")
+                    pytest.fail("release() finished without waiting for seat row lock")
                 if worker_pid.done() and checkout_db.scalar(
                     text("SELECT :checkout_pid = ANY(pg_blocking_pids(:worker_pid))"),
                     {"checkout_pid": checkout_pid, "worker_pid": worker_pid.result()},
@@ -147,7 +147,7 @@ def test_release_waits_for_showtime_lock(ready):
                     break
                 sleep(0.01)
             else:
-                pytest.fail("release() did not wait for showtime lock")
+                pytest.fail("release() did not wait for seat row lock")
             checkout_db.add(
                 Booking(
                     film_id=101,theater_id=1,theater_name="Cinema",room_name="Room",show_date=__import__("datetime").date.today(),start_time=__import__("datetime").time(18),checkout_digest="a"*64,
