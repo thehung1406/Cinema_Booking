@@ -24,13 +24,14 @@ flowchart LR
   AI --> E5[Embedding hoặc reranker inference]
   AI --> AIDB[(AI PostgreSQL)]
   AI --> Cache[(AI Redis)]
+  AI --> Graph[(Neo4j)]
   Review --> ReviewDB[(Review PostgreSQL)]
   Worker[Review worker] --> ReviewDB
-  Worker --> Artifact[Artifact sentiment đã nghiệm thu]
+  Worker --> Artifact[Mô hình cảm xúc thử nghiệm]
   Train[Offline ML pipelines] --> Artifact
 ```
 
-AI không được cấp database credential của owner khác. Web tiếp tục đặt vé qua các API nghiệp vụ sau khi người dùng mở link chọn ghế; LLM không gọi thao tác giữ ghế/thanh toán. Runtime sentiment vẫn tắt trong khi chưa có model được nghiệm thu trên review phim. Model ngân hàng được lưu trong research runs, chưa được promote vào worker.
+AI không được cấp database credential của owner khác. Web tiếp tục đặt vé qua các API nghiệp vụ sau khi người dùng mở link chọn ghế; LLM không gọi thao tác giữ ghế/thanh toán. Compose mặc định chạy Neo4j và worker phân tích cảm xúc với hai mô hình thử nghiệm LR và ViSoBERT. Cả hai giữ trạng thái `production_promoted=false`.
 
 Trong `ai-service/llm.py`, mỗi tiến trình có tối đa 16 lượt gọi LLM đồng thời. Lượt chờ slot có giới hạn 1,5 giây và nằm trong thời gian còn lại của yêu cầu. Image mặc định chạy một worker `uvicorn`. Tăng số worker sẽ nhân giới hạn tương ứng.
 

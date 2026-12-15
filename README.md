@@ -81,8 +81,8 @@ flowchart TD
 
 ## AI và báo cáo
 
-- **Phân tích cảm xúc.** Review lưu đánh giá và kiểm duyệt. Khi bật suy luận, worker đọc mô hình đã duyệt ở chế độ chỉ đọc rồi cập nhật nhãn cảm xúc theo phiên bản đánh giá. Compose mặc định tắt suy luận. [Thiết kế Review và AI](docs/AI_ARCHITECTURE.md#huấn-luyện-và-suy-luận-cảm-xúc)
-- **Trợ lý AI.** Trợ lý tra lịch, giá và ghế qua API của service phụ trách. RAG truy xuất tài liệu đã duyệt để trả lời kèm nguồn. Neo4j và mô hình sinh câu trả lời cần cấu hình riêng. Người dùng có thể yêu cầu giữ ghế trong chat, xác nhận tạo đơn trên giao diện rồi sang trang thanh toán. [Thiết kế trợ lý và RAG](docs/AI_ARCHITECTURE.md#rag-kết-nối-knowledge-base)
+- **Phân tích cảm xúc.** Review lưu đánh giá và kiểm duyệt. Compose tự khởi động worker dùng Logistic Regression và gọi ViSoBERT khi độ tin cậy thấp. Cả hai là mô hình thử nghiệm. [Thiết kế Review và AI](docs/AI_ARCHITECTURE.md#huấn-luyện-và-suy-luận-cảm-xúc)
+- **Trợ lý AI.** Trợ lý tra lịch, giá và ghế qua API của service phụ trách. RAG truy xuất tài liệu đã duyệt để trả lời kèm nguồn. Compose tự khởi động Neo4j. Mô hình sinh câu trả lời cần cấu hình riêng. Người dùng có thể yêu cầu giữ ghế trong chat, xác nhận tạo đơn trên giao diện rồi sang trang thanh toán. [Thiết kế trợ lý và RAG](docs/AI_ARCHITECTURE.md#rag-kết-nối-knowledge-base)
 - **Báo cáo.** Gateway kiểm tra quyền `reports.view` qua Identity rồi tổng hợp đồng bộ `/admin/reports` và `/admin/reports.csv` từ Booking, Cinema, Catalog và Review (`#120`). [Runbook báo cáo](docs/runbooks/reporting.md)
 
 ## Mã nguồn

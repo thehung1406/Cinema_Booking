@@ -1,7 +1,27 @@
 const ORDINALS = ['nhat', 'hai', 'ba', 'tu', 'nam', 'sau', 'bay', 'tam', 'chin', 'muoi'];
 
+// Only handle direct requests locally. Leave questions about pricing, policy or a new date to chat.
+function seatMapCommand(text) {
+  const request = text.replace(/\s+/g, ' ').replace(/[.!?]+$/, '').replace(/ (?:nhe|nha|a|di|voi|duoc khong)$/, '')
+    .replace(/^(?:ban |lam on |vui long )?(?:(?:dua|cho|gui) )?(?:(?:toi|minh|em) )?(?:muon |can )?/, '')
+    .replace(/^(mo|xem|hien thi) (?:cho |giup )?(?:toi|minh|em) /, '$1 ')
+    .replace(/ (?:cho|giup) (?:toi|minh|em)$/, '')
+    .replace(/ (?:de|cho) (?:(?:toi|minh|em) )?chon\w?(?: ghe)?$/, '');
+  const match = /^(?:(?:xem |mo |hien thi |lay )?(?:danh sach|so do|ban do|vi tri) (?:cac )?ghe|(?:xem|hien thi|chon) ghe)(?: (?:con )?trong)?(?: (?:cua |cho )?(suat .+))?$/.exec(request);
+  if (!match) return null;
+  if (!match[1] || /^suat (?:chieu )?(?:nay|do)$/.test(match[1])) {
+    return { seatMap: true, ordinal: null, seatNames: [] };
+  }
+  const selection = showtimeCommand(match[1]);
+  return selection && !selection.seatNames.length ? { ...selection, seatMap: true } : null;
+}
+
 export function bookingCommand(message) {
   const text = message.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').trim().toLowerCase();
+  return showtimeCommand(text) || seatMapCommand(text);
+}
+
+function showtimeCommand(text) {
   const clock = /^(?:(?:toi|minh|em)\s+)?(?:(?:muon\s+)?(?:xem|chon|lay|dat)(?:\s+ve)?\s+)?suat(?:\s+chieu)?\s+(\d{1,2})(?::(\d{2})|\s*(?:h|gio)(?:\s*(\d{2}))?)(?:\s+(?:nhe|nha|a))?[.!]?$/.exec(text);
   if (clock) {
     const hour = Number(clock[1]), minute = Number(clock[2] || clock[3] || 0);
@@ -16,44 +36,62 @@ export function bookingCommand(message) {
 
 export function shouldInterceptBookingCommand(messages, command) {
   if (!command) return false;
+  if (command.seatMap) return true;
   const lastAssistant = messages.findLast(message => message.role === 'assistant');
   const awaitingClarification = lastAssistant?.status === 'needs_clarification' || Boolean(lastAssistant?.missing_fields?.length);
   return !(awaitingClarification && !command.seatNames.length);
 }
 
-export function showtimeAtOrdinal(messages, ordinal) {
-  const latest = messages.findLast(message => message.showtime_options || message.cards?.length
+function latestSchedule(messages) {
+  return messages.findLast(message => message.showtime_options || message.cards?.length
     || message.tool === 'get_showtimes' || message.tool === 'react_lookup');
-  if (latest?.tool !== 'get_showtimes' && latest?.tool !== 'react_lookup') {
-    return latest?.cards?.[ordinal - 1];
-  }
+}
 
-  const showtimeIds = new Set();
-  for (const source of latest.sources || []) {
-    const match = /^showtime:([1-9]\d*)$/.exec(source.id);
-    if (!match || source.url !== `/seat-selection/${match[1]}`) continue;
-    const id = Number(match[1]);
-    if (Number.isSafeInteger(id)) showtimeIds.add(id);
+function sourceShowtime(source, prefix) {
+  const id = Number(String(source.id).split(':')[1]);
+  return Number.isSafeInteger(id) && id > 0 && source.id === prefix + ':' + id
+    && source.url === '/seat-selection/' + id ? id : undefined;
+}
+
+function scheduleChoices(message, clock) {
+  if (message?.cards?.length) {
+    return message.cards.filter(card => Number.isSafeInteger(card.showtime_id) && card.showtime_id > 0
+      && card.url === '/seat-selection/' + card.showtime_id
+      && (!clock || (/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(card.start_time)
+        && card.start_time.slice(0, 5) === clock)));
   }
-  const showtimeId = [...showtimeIds][ordinal - 1];
-  if (showtimeId !== undefined) return { showtime_id: showtimeId, party_size: latest.context?.party_size };
+  const ids = new Set();
+  for (const source of message?.sources || []) {
+    const id = sourceShowtime(source, 'showtime');
+    if (id && (!clock || source.title === 'Suất ' + clock)) ids.add(id);
+  }
+  return [...ids].map(showtime_id => ({ showtime_id, party_size: message.context?.party_size }));
+}
+
+export function showtimeAtOrdinal(messages, ordinal) {
+  return scheduleChoices(latestSchedule(messages))[ordinal - 1];
 }
 
 export function showtimeAtClock(messages, clock) {
-  const latest = messages.findLast(message => message.showtime_options || message.cards?.length
-    || message.tool === 'get_showtimes' || message.tool === 'react_lookup');
-  const choices = latest?.tool === 'get_showtimes' || latest?.tool === 'react_lookup'
-    ? (latest.sources || []).flatMap(source => {
-      const id = /^showtime:([1-9]\d*)$/.exec(source.id);
-      const time = /^Suất ((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(source.title);
-      if (!id || !time || time[1] !== clock || source.url !== `/seat-selection/${id[1]}`) return [];
-      return [{ showtime_id: Number(id[1]), party_size: latest.context?.party_size }];
-    })
-    : (latest?.cards || []).filter(card => /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(card.start_time)
-      && card.start_time.slice(0, 5) === clock && card.url === `/seat-selection/${card.showtime_id}`);
-  const unique = new Map(choices.filter(card => Number.isSafeInteger(card.showtime_id) && card.showtime_id > 0)
-    .map(card => [card.showtime_id, card]));
-  if (unique.size === 1) return unique.values().next().value;
+  const choices = scheduleChoices(latestSchedule(messages), clock);
+  if (choices.length === 1) return choices[0];
+}
+
+export function seatMapTarget(message, context = {}) {
+  if (!message || (message.status && message.status !== 'ok') || message.missing_fields?.length) return;
+  if (['film_id', 'theater_id', 'show_date', 'showtime_id'].some(key =>
+    (message.context?.[key] ?? null) !== (context[key] ?? null))) return;
+
+  // A comparison can leave the last tool's ID in context. Never treat it as a selection.
+  const seats = (message.sources || []).filter(source => /^seats:/.test(source.id));
+  const choices = scheduleChoices(message);
+  if (seats.length > 1 || choices.length > 1 || message.has_more) return;
+  const id = context.showtime_id;
+  if (message.sources?.some(s => /^price:/.test(s.id) && s.url !== '/seat-selection/' + id)) return;
+  if (seats.length && (!id || sourceShowtime(seats[0], 'seats') !== id)) return;
+  if (choices.length) return !id || choices[0].showtime_id === id ? choices[0] : undefined;
+  if (!seats.length && (message.showtime_options || message.cards?.length || message.tool === 'get_showtimes')) return;
+  if (Number.isSafeInteger(id) && id > 0) return { showtime_id: id, party_size: context.party_size };
 }
 
 export function seatIdsForCommand(names, seats) {

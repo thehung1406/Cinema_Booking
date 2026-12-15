@@ -23,20 +23,20 @@ Lệnh kiểm tra chỉ cần Python 3.11/3.12; không tải model từ nơi kh�
 
 ## Chạy trong ứng dụng
 
-Khởi tạo các dịch vụ/tài khoản trên máy mới theo [hướng dẫn máy mới](../../../docs/AI_PORTABLE_SETUP.md). Profile `compose.ai-sentiment-demo.yml` mặc định gắn hai thư mục trong gói này ở chế độ chỉ đọc; không cần trỏ về `.local` của máy tác giả. Nếu đã đặt `REVIEW_DEMO_LR_ARTIFACT` hoặc `REVIEW_DEMO_VISOBERT_ARTIFACT`, các giá trị riêng đó vẫn được ưu tiên.
+Khởi tạo các dịch vụ/tài khoản trên máy mới theo [hướng dẫn máy mới](../../../docs/AI_PORTABLE_SETUP.md). `compose.yml` tự động gắn hai thư mục trong gói này ở chế độ chỉ đọc; không cần trỏ về `.local` của máy tác giả. Nếu đã đặt `REVIEW_DEMO_LR_ARTIFACT` hoặc `REVIEW_DEMO_VISOBERT_ARTIFACT`, các giá trị riêng đó vẫn được ưu tiên.
 
 Với runtime đầy đủ đã khởi tạo có project name `backend`, từ root chạy:
 
 ```powershell
 python scripts/ai/check_sentiment_models.py
 if ($LASTEXITCODE -ne 0) { throw 'Download and verify the shared models first' }
-$sentimentCompose = @('--env-file', '.env.microservices', '-p', 'backend', '-f', 'compose.yml', '-f', 'compose.ai-sentiment-demo.yml')
+$sentimentCompose = @('--env-file', '.env.microservices', '-p', 'backend', '-f', 'compose.yml')
 docker compose @sentimentCompose up -d --no-deps --build --wait review-service review-worker
 ```
 
 Giữ project name và các tệp Compose theo runtime đang dùng; ví dụ này không tự khởi tạo database hay bật các dịch vụ nền còn thiếu. Hai artifact được mount ở runtime, không đóng vào image Docker. Đăng nhập tài khoản có quyền `reviews.moderate`, mở **Quản trị rạp chiếu → Nhận xét người dùng** để xem kết quả. API so sánh hai mô hình được mô tả trong [hướng dẫn demo](../../../docs/AI_GRAPH_DEMO.md#demo-so-sánh-hai-mô-hình-cảm-xúc).
 
-Nhận xét được công khai ngay. Worker dùng Logistic Regression trước, chỉ gọi ViSoBERT khi điểm cao nhất dưới ngưỡng cấu hình (`REVIEW_SENTIMENT_REVIEW_THRESHOLD`) và chỉ thay thế kết quả nếu ViSoBERT đạt độ tin cậy cao hơn model chính; không có luật heuristic ghi đè và không cần nhân viên xác nhận nhãn. Lưu ý số liệu Macro-F1 trong báo cáo pilot đo từng mô hình riêng lẻ, chưa phải phép đo end-to-end của chuỗi fallback hai tầng. Chỉ có file trên Git chưa làm worker hoạt động: nếu chạy riêng `compose.yml`, cấu hình mặc định vẫn tắt phân tích. Khi cập nhật hoặc khởi động lại các dịch vụ Review, tiếp tục dùng cả hai tệp Compose trong lệnh trên để giữ mô hình được gắn đúng. Hai artifact vẫn là mô hình demo, giữ nguyên metadata `production_promoted=false`.
+Nhận xét được công khai ngay. Worker dùng Logistic Regression trước, chỉ gọi ViSoBERT khi điểm cao nhất dưới ngưỡng cấu hình (`REVIEW_SENTIMENT_REVIEW_THRESHOLD`) và chỉ thay thế kết quả nếu ViSoBERT đạt độ tin cậy cao hơn model chính; không có luật heuristic ghi đè và không cần nhân viên xác nhận nhãn. Lưu ý số liệu Macro-F1 trong báo cáo pilot đo từng mô hình riêng lẻ, chưa phải phép đo end-to-end của chuỗi fallback hai tầng. Worker cần `REVIEW_WRITES_ENABLED=true` và mặc định dùng `REVIEW_SENTIMENT_BACKEND=sklearn`. Hai mô hình vẫn giữ metadata `production_promoted=false`.
 
 ## Thử riêng bằng Python, không cần Docker
 

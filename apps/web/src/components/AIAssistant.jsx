@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronDown, Film, History, MapPin, MessageCircle, Send, SlidersHorizontal, SquarePen, Ticket, X } from 'lucide-react';
 import { formatCurrency, formatDate, formatTime } from '../utils/formatters';
 import { safeInternalUrl, safeWebUrl } from '../utils/webUrls';
 import api from '../config/api';
 import { getAccessToken, getCurrentUser, AUTH_SESSION_CHANGED_EVENT } from '../services/authStorage';
-import { bookingCommand, shouldInterceptBookingCommand, showtimeAtOrdinal, showtimeAtClock } from '../services/chatBooking';
+import { bookingCommand, seatMapTarget, shouldInterceptBookingCommand, showtimeAtOrdinal, showtimeAtClock } from '../services/chatBooking';
 import ChatBooking from './ChatBooking';
 import './AIAssistant.css';
 
@@ -22,10 +22,14 @@ const CHAT_FAILURE_MESSAGES = {
   429: 'Bạn thử gửi lại sau khoảng một phút nhé.',
 };
 
-function readDraft(userId) {
+function readDraft(userId, conversationId) {
   if (!userId) return null;
   try {
-    const draft = JSON.parse(sessionStorage.getItem(`chat-booking:${userId}`));
+    const key = `chat-booking:${userId}`;
+    // The active entry lets a reload resume a checkout. Older entries held the draft itself.
+    const active = conversationId ? { conversationId } : JSON.parse(sessionStorage.getItem(key));
+    const draft = active?.conversationId
+      ? JSON.parse(sessionStorage.getItem(`${key}:${active.conversationId}`)) : active;
     return Number.isSafeInteger(draft?.showtimeId) && draft.showtimeId > 0 ? draft : null;
   } catch { return null; }
 }
@@ -56,6 +60,8 @@ function ShowtimeCard({ card, onNavigate, onBook }) {
 function AssistantMessage({ message, onNavigate, onBook }) {
   const sourcesPanel = useRef(null);
   const cards = message.cards || [];
+  const seatMap = !cards.length && message.sources?.some(source => /^seats:/.test(source.id))
+    && seatMapTarget(message, message.context);
   const booking = message.booking;
   const documents = (message.sources || []).filter(source => source.kind === 'document');
   const cardUrls = new Set(cards.map(card => safeInternalUrl(card.url)).filter(Boolean));
@@ -101,7 +107,10 @@ function AssistantMessage({ message, onNavigate, onBook }) {
         {cards.map(card => <ShowtimeCard key={card.showtime_id} card={card} onNavigate={onNavigate} onBook={onBook} />)}
       </div>}
       {message.has_more && <p className="assistant-note">Còn suất khác. Thêm rạp, giờ hoặc ngân sách để thu hẹp kết quả.</p>}
-      {links.length > 0 && <div className="assistant-message-links">
+      {(links.length > 0 || seatMap) && <div className="assistant-message-links">
+        {seatMap && <button type="button" className="assistant-primary" onClick={() => onBook(seatMap)}>
+          Xem sơ đồ ghế
+        </button>}
         {links.map(link => <Link key={link.url + link.title} to={link.url} onClick={onNavigate}>
           {link.title} <ArrowUpRight size={15} aria-hidden="true" />
         </Link>)}
@@ -196,22 +205,33 @@ export default function AIAssistant() {
       restoreHistoryFocus.current = false;
     }
   }, [busy, conversationId]);
-  function reset() {
+  const activateBooking = useCallback(draft => {
+    bookingDraftRef.current = draft;
+    setBookingDraft(draft);
+    const ownerId = getCurrentUser()?.id;
+    if (!ownerId) return;
+    try {
+      const key = `chat-booking:${ownerId}`;
+      if (draft?.conversationId) sessionStorage.setItem(key, JSON.stringify({ conversationId: draft.conversationId }));
+      else if (!draft) sessionStorage.removeItem(key);
+    } catch { /* Continue in memory when session storage is unavailable. */ }
+  }, []);
+
+  const reset = useCallback((draft = null) => {
     activeRequest.current?.abort(); activeRequest.current = null;
+    activateBooking(draft);
     setBusy(false); setConversationId(null); setMessages([]); setContext({}); setBeforeId(null);
     setQuestion(''); setPendingQuestion(''); setError(''); setChatNotice(''); setResetFiltersPending(false);
-  }
+  }, [activateBooking]);
   useEffect(() => {
     const changed = () => {
-      reset(); historyRequest.current?.abort(); setConversations([]); setHasMoreConversations(false);
+      reset(readDraft(getCurrentUser()?.id)); historyRequest.current?.abort(); setConversations([]); setHasMoreConversations(false);
       setLoggedIn(Boolean(getAccessToken())); setSessionVersion(v => v + 1);
-      bookingDraftRef.current = readDraft(getCurrentUser()?.id);
-      setBookingDraft(bookingDraftRef.current);
     };
     window.addEventListener(AUTH_SESSION_CHANGED_EVENT, changed);
     window.addEventListener('storage', changed);
     return () => { window.removeEventListener(AUTH_SESSION_CHANGED_EVENT, changed); window.removeEventListener('storage', changed); activeRequest.current?.abort(); historyRequest.current?.abort(); };
-  }, []);
+  }, [reset]);
   useEffect(() => {
     if (!open || !loggedIn) return;
     const controller = new AbortController(); historyRequest.current = controller;
@@ -245,16 +265,23 @@ export default function AIAssistant() {
     }
   }, [open, messages, pendingQuestion, chatNotice, bookingDraft?.showtimeId]);
 
+  function switchConversation(id) {
+    if (id !== conversationId) activateBooking(id ? readDraft(userId, id) : null);
+    setConversationId(id);
+  }
+
   function updateBooking(draft) {
     if (!userId || getCurrentUser()?.id !== userId) return;
-    bookingDraftRef.current = draft;
-    setBookingDraft(draft);
+    const id = bookingDraftRef.current?.conversationId ?? conversationId;
+    activateBooking(draft && { ...draft, conversationId: id });
+    if (!id) return;
     try {
-      const key = `chat-booking:${userId}`;
-      if (draft) sessionStorage.setItem(key, JSON.stringify({ showtimeId: draft.showtimeId, partySize: draft.partySize,
-        seatIds: draft.seatIds, holdExpiredAt: draft.holdExpiredAt, holdToken: draft.holdToken }));
+      const key = `chat-booking:${userId}:${id}`;
+      // Never replay a typed seat command when returning from history.
+      if (draft) sessionStorage.setItem(key, JSON.stringify({ conversationId: id, showtimeId: draft.showtimeId,
+        partySize: draft.partySize, seatIds: draft.seatIds, holdExpiredAt: draft.holdExpiredAt, holdToken: draft.holdToken }));
       else sessionStorage.removeItem(key);
-    } catch { /* Continue with the draft in this tab when storage is unavailable. */ }
+    } catch { /* The current booking is still usable without session storage. */ }
   }
 
   function startBooking(card, seatNames = []) {
@@ -284,22 +311,30 @@ export default function AIAssistant() {
     event.preventDefault(); if (busy || historyBusy || !question.trim()) return;
     const text = question.trim();
     setChatNotice('');
-    const rawCommand = bookingCommand(text);
-    const command = shouldInterceptBookingCommand(messages, rawCommand) ? rawCommand : null;
-    if (command) {
-      if ((command.ordinal !== null || command.clock) && resetFiltersPending) {
+    const command = bookingCommand(text);
+    if (shouldInterceptBookingCommand(messages, command)) {
+      if ((command.seatMap || command.ordinal !== null || command.clock) && resetFiltersPending) {
         setError('');
         setChatNotice('Bạn hãy tra lịch chiếu lại để chọn suất.');
         return;
       }
-      const card = command.clock ? showtimeAtClock(messages, command.clock)
-        : command.ordinal !== null ? showtimeAtOrdinal(messages, command.ordinal) : bookingDraft && { showtime_id: bookingDraft.showtimeId };
+      let card;
+      if (command.clock) card = showtimeAtClock(messages, command.clock);
+      else if (command.ordinal !== null) card = showtimeAtOrdinal(messages, command.ordinal);
+      else if (command.seatMap) card = seatMapTarget(messages.findLast(m => m.role === 'assistant'), context);
+      else if (bookingDraft) card = { showtime_id: bookingDraft.showtimeId };
       if (command.clock && !card) setError(`Mình chưa xác định được một suất duy nhất lúc ${command.clock}. Bạn chọn suất trong danh sách nhé.`);
-      else if (!card && command.ordinal === null) setError('Hãy chọn một suất trước khi nhập tên ghế.');
+      else if (command.seatMap && !card) {
+        setError('');
+        setMessages(old => [...old, { role: 'user', answer: text }]);
+        setQuestion('');
+        setChatNotice('Bạn muốn xem sơ đồ ghế của suất nào? Chọn một suất trong danh sách hoặc tra lịch chiếu theo phim, rạp và ngày xem nhé.');
+      } else if (!card && command.ordinal === null) setError('Hãy chọn một suất trước khi nhập tên ghế.');
       else if (startBooking(card, command.seatNames)) {
         setMessages(old => [...old, { role: 'user', answer: text }]);
         setQuestion('');
         if (command.clock) setChatNotice(`Đã chọn suất ${command.clock}. Bạn chọn ghế bên dưới nhé.`);
+        else if (command.seatMap) setChatNotice('Bạn chọn ghế trên sơ đồ bên dưới, rồi bấm “Giữ ghế” để xác nhận nhé.');
       }
       return;
     }
@@ -311,7 +346,7 @@ export default function AIAssistant() {
       const { data } = await api.post('/ai/chat', payload, { timeout: 30000, signal: controller.signal });
       if (controller.signal.aborted) return;
       setMessages(old => [...old, { role: 'user', answer: text }, { role: 'assistant', ...data }]);
-      setConversationId(data.conversation_id); setContext(data.context); setQuestion('');
+      switchConversation(data.conversation_id); setContext(data.context); setQuestion('');
       setResetFiltersPending(false);
       setConversations(old => {
         const existing = old.find(c => c.id === data.conversation_id);
@@ -346,7 +381,8 @@ export default function AIAssistant() {
       setChatNotice(CHAT_FAILURE_MESSAGES[status] || 'Mình chưa tra được lúc này. Bạn thử gửi lại nhé.');
       if (status === 404) {
         setConversations(old => old.filter(c => c.id !== conversationId));
-        setConversationId(null); setMessages([]); setBeforeId(null);
+        updateBooking(null);
+        switchConversation(null); setMessages([]); setBeforeId(null);
         if (!resetFiltersPending) setContext({});
       }
     } finally {
@@ -371,7 +407,7 @@ export default function AIAssistant() {
       setBeforeId(data.next_before_id);
       if (!older) {
         const sameConversation = id === conversationId;
-        setConversationId(data.id); setTool(null); setChatNotice('');
+        switchConversation(data.id); setTool(null); setChatNotice('');
         if (!sameConversation || !resetFiltersPending) setContext(data.context);
         if (!sameConversation) {
           setQuestion('');
@@ -406,6 +442,7 @@ export default function AIAssistant() {
     try {
       await api.delete(`/ai/conversations/${id}`, { signal: controller.signal });
       if (controller.signal.aborted) return;
+      updateBooking(null);
       setConversations(old => old.filter(c => c.id !== id)); reset();
       restoreHistoryFocus.current = true;
     } catch (e) {
@@ -570,7 +607,7 @@ export default function AIAssistant() {
                 {pendingQuestion && <p className="assistant-user-message"><span className="sr-only">Bạn: </span>{pendingQuestion}</p>}
                 {chatNotice && <AssistantMessage message={{ answer: chatNotice }} />}
                 {busy && <p className="assistant-loading" role="status"><span aria-hidden="true" />{pendingQuestion ? 'Đang tìm thông tin…' : 'Đang xử lý…'}</p>}
-                {userId && bookingDraft && <ChatBooking key={`${userId}:${bookingDraft.showtimeId}`} draft={bookingDraft} userId={userId}
+                {userId && bookingDraft && <ChatBooking key={`${userId}:${bookingDraft.conversationId}:${bookingDraft.showtimeId}`} draft={bookingDraft} userId={userId}
                   consumeCommand={consumeBookingCommand} pendingSeatHolds={pendingSeatHolds.current}
                   onSeatIds={(seatIds, holdExpiredAt = null, holdToken = null) => updateBooking({ ...bookingDraftRef.current, seatIds, holdExpiredAt, holdToken })}
                   onDiscard={() => updateBooking(null)} />}

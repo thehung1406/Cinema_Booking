@@ -148,6 +148,16 @@ try {
   assert.equal(await page.getByLabel('Phim cho trợ lý').count(), 0);
   await page.getByRole('button', { name: 'Bộ lọc', exact: true }).click();
   await page.getByLabel('Phim cho trợ lý').waitFor();
+  await assistant.getByText('Nâng cao', { exact: true }).click();
+  for (const label of ['Phim cho trợ lý', 'Rạp cho trợ lý', 'Ngày xem cho trợ lý', 'Mã suất chiếu']) {
+    const field = assistant.getByLabel(label, { exact: true });
+    assert.ok(await field.isVisible(), label);
+    const colors = await field.evaluate(el => {
+      const style = getComputedStyle(el);
+      return [style.backgroundColor, style.color];
+    });
+    assert.deepEqual(colors, ['rgb(16, 17, 23)', 'rgb(250, 246, 238)'], `${label} uses the customer theme`);
+  }
   await page.getByRole('button', { name: 'Bộ lọc', exact: true }).click();
   await page.getByRole('button', { name: 'Cách đặt vé', exact: true }).click();
   assert.equal(await page.getByLabel('Câu hỏi cho trợ lý').inputValue(), 'Tôi đặt vé trên website như thế nào?');

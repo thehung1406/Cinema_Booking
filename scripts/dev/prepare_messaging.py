@@ -171,6 +171,11 @@ def main():
         parser.error(str(exc))
     for key in ("PAYMENT_DB_PASSWORD", "BROKER_PAYMENT_PASSWORD", "BROKER_BOOKING_CONSUMER_PASSWORD", "NOTIFICATION_DB_PASSWORD", "AI_DB_PASSWORD", "IDENTITY_DB_PASSWORD", "CATALOG_DB_PASSWORD", "CINEMA_DB_PASSWORD", "BOOKING_DB_PASSWORD", "REVIEW_DB_PASSWORD", "BROKER_REVIEW_PASSWORD", "BROKER_PUBLISHER_PASSWORD", "BROKER_NOTIFICATION_PASSWORD", "BROKER_OPERATOR_PASSWORD"):
         values.setdefault(key, secrets.token_hex(32))
+    if not values.get("AI_GRAPH_PASSWORD"):
+        values["AI_GRAPH_PASSWORD"] = secrets.token_hex(32)
+    if not values.get("AI_GRAPH_RELEASE_ID"):
+        manifest = ROOT / "pipelines/knowledge/snapshot/manifest.json"
+        values["AI_GRAPH_RELEASE_ID"] = json.loads(manifest.read_text(encoding="utf-8"))["graph"]["release_id"]
     # Credentials are generated/preserved in the private root env. A fresh
     # deployment configures Payment directly; no retired application .env reads.
     for key in ('TMN_CODE','HASH_SECRET','VNPAY_URL','FRONTEND_URL'):

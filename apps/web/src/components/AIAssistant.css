@@ -190,14 +190,15 @@ body:has(.assistant-panel[open]) { overflow: hidden; }
   width: 100%;
   min-width: 0;
   padding: 0 8px;
-  border: 1px solid #d8ccce;
-  border-radius: 8px;
-  background: #fff;
+  border-width: 1px;
+  border-style: solid;
   font-size: 14px;
   font-weight: 400;
 }
 
 .assistant-transcript {
+  /* Keep absolutely positioned screen-reader labels inside the scrolling log. */
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   min-width: 0;

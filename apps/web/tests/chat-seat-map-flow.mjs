@@ -32,7 +32,8 @@ try {
         if (path === '/showtimes/80') body = { film_title: 'Dune: Phần 2', theater_name: 'CGV Landmark 81', room_name: 'IMAX', show_date: '2030-12-01', start_time: '10:00:00' };
         if (path === '/seats/showtime/80') body = inventory;
         if (path === '/ai/chat') body = { conversation_id: '11111111-1111-4111-8111-111111111111', context: {}, status: 'ok',
-          answer: 'Có suất lúc 10:00.', tool: 'get_showtimes', sources: [{ id: 'showtime:80', title: 'Suất 10:00', kind: 'live', url: '/seat-selection/80' }] };
+          answer: 'Có suất lúc 10:00.\n' + 'Chi tiết suất chiếu.\n'.repeat(45), tool: 'get_showtimes',
+          sources: [{ id: 'showtime:80', title: 'Suất 10:00', kind: 'live', url: '/seat-selection/80' }] };
         if (request.method() === 'POST' && (path.includes('/booking/') || path.startsWith('/seats/'))) {
           writes.push({ path, payload: request.postDataJSON() });
           body = [{ seat_id: 1, seat_name: 'A01', status: 'HOLD', hold_expired_at: new Date(Date.now() + 600000).toISOString() , hold_token: '00000000-0000-0000-0000-000000000001'}];
@@ -48,13 +49,26 @@ try {
         for (const message of ['Lịch chiếu Dune', 'tôi muốn xem suất 10 giờ']) {
           await view.getByLabel('Câu hỏi cho trợ lý').fill(message);
           await view.getByRole('button', { name: 'Gửi', exact: true }).click();
-          if (message.startsWith('Lịch')) await view.getByText('Có suất lúc 10:00.', { exact: true }).waitFor();
+          if (message.startsWith('Lịch')) await view.getByText(/^Có suất lúc 10:00/).waitFor();
         }
       }
       await view.getByRole('button', { name: /^Ghế A01,/ }).waitFor();
       await view.getByText('Màn hình', { exact: true }).waitFor({ timeout: 3000 });
       const region = view.getByRole('region', { name: 'Sơ đồ ghế có thể cuộn ngang' });
       await region.waitFor();
+      if (mode === 'chat') {
+        assert.equal(await view.evaluate(dialog => dialog.scrollTop), 0,
+          'Opening the seat map in a long chat must not scroll the dialog itself');
+        const frame = await view.boundingBox();
+        const header = await view.getByRole('button', { name: 'Hội thoại mới' }).boundingBox();
+        const footer = await view.locator('footer').boundingBox();
+        assert.ok(header.y >= frame.y && Math.abs(footer.y + footer.height - frame.y - frame.height) < 2,
+          'Chat actions remain visible and the composer stays at the bottom');
+        const viewport = await view.getByRole('log').boundingBox();
+        const map = await region.boundingBox();
+        assert.ok(map.y >= viewport.y && map.y + 44 <= viewport.y + viewport.height,
+          'The first row of seats is in view once inventory loads');
+      }
       const layout = await region.getByRole('button').evaluateAll(buttons => buttons.map(button => {
         const rect = button.getBoundingClientRect();
         return { name: button.textContent, y: rect.y, width: rect.width, height: rect.height };

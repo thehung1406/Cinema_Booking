@@ -1,4 +1,4 @@
-# Hướng dẫn đặt vé Cinema Booking — bản chờ duyệt ngày 20/11/2026
+# Hướng dẫn đặt vé Cinema Booking — cập nhật ngày 12/12/2026
 
 Người dùng chọn phim, rạp, ngày và suất chiếu trên trang đặt vé. Sau đó mở màn hình chọn ghế để kiểm tra ghế và giá hiện hành. Việc tra cứu trong trợ lý chưa giữ ghế.
 
@@ -14,6 +14,8 @@ Người dùng thực hiện thanh toán qua giao diện của hệ thống. Tr�
 
 Người dùng có thể hỏi trạng thái đơn của chính tài khoản mình. Trợ lý chỉ đưa liên kết xem vé khi hệ thống báo vé đã được phát hành. Nếu chưa xác minh được trạng thái thanh toán, trợ lý không coi đơn là đã thanh toán.
 
-Bản nháp này không quy định thời gian giữ ghế cố định, điều kiện hoàn tiền, đổi vé hoặc hủy đơn. Các chính sách đó cần người quản lý xác nhận bằng nguồn riêng trước khi công bố.
+Hướng dẫn này không quy định điều kiện hoàn tiền, đổi vé hoặc hủy đơn. Các chính sách đó cần người quản lý xác nhận bằng nguồn riêng trước khi công bố.
 
 Hội thoại có thể được xem lại và xóa trong khung trợ lý sau khi đăng nhập. Mỗi người chỉ xem được lịch sử thuộc tài khoản của mình.
+
+Ghế được giữ chỗ trong 10 phút (600 giây) kể từ khi hệ thống xác nhận giữ ghế thành công. Thời gian giữ ghế không được tính lại khi bạn tạo đơn. Nếu bạn chưa hoàn tất thanh toán khi hết hạn, hệ thống tự động giải phóng ghế.

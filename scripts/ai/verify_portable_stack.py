@@ -34,7 +34,7 @@ def main():
     services={'gateway':(8180,8080),'ai-service':(8182,8082),'review-service':(8183,8083),
         'identity-service':(8184,8084),'catalog-service':(8185,8085),'cinema-service':(8186,8086),
         'booking-service':(8187,8087),'web':(5174,80)}
-    ports.write_text('services:\n'+''.join(f'  {name}:\n    ports: !override ["127.0.0.1:{host}:{container}"]\n' for name,(host,container) in services.items()),encoding='utf-8')
+    ports.write_text('services:\n  neo4j:\n    ports: !override []\n'+''.join(f'  {name}:\n    ports: !override ["127.0.0.1:{host}:{container}"]\n' for name,(host,container) in services.items()),encoding='utf-8')
     compose=['docker','compose','--project-name',args.project,'--env-file',str(source/'.env.microservices'),
         '-f',str(source/'compose.yml'),'-f',str(source/'compose.ai-local.yml'),'-f',str(ports)]
     def docker(*command,input=None,capture=False):
@@ -45,7 +45,7 @@ def main():
     if any(not value['name'].startswith(args.project+'_') for value in config['volumes'].values()):
         raise ValueError('Portability run would reuse a differently scoped volume')
     docker('up','-d','--build','identity-service','catalog-service','cinema-service','booking-service',
-        'review-service','ai-service','gateway','web')
+        'review-service','review-worker','ai-service','gateway','web')
     start=time.monotonic()
     print('Waiting for fresh owner APIs...',flush=True)
     while True:

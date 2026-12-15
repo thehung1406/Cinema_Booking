@@ -40,9 +40,9 @@ Lệnh yêu cầu `REVIEW_WRITES_ENABLED=true`: công khai bài đang chờ, đ�
 
 Theo [runtime chung](../../docs/runbooks/final-runtime.md) khi chạy đầy đủ API/worker/relay. Cấu hình private ở `.env.microservices`; health riêng tại `http://127.0.0.1:8083/health/ready`. Chỉ migrate bằng schema thuộc Review.
 
-Worker có image stage riêng với sklearn/joblib; API image không chứa thư viện huấn luyện. Mặc định `REVIEW_SENTIMENT_BACKEND=disabled`, công việc giữ pending. Chỉ đưa artifact đáng tin cậy, được đánh giá trên review phim vào `model-store/sentiment/`, mount read-only rồi cấu hình worker. Image mặc định hỗ trợ sklearn; transformers cần image/dependencies/Java/segmenter phù hợp. Baseline chạy trên dữ liệu ngân hàng chưa được coi là model phim đã nghiệm thu.
+Compose mặc định dùng image `cinema-review:sentiment-demo` cho API so sánh mô hình và worker. Worker chạy Logistic Regression trước rồi dùng ViSoBERT khi độ tin cậy thấp. Hai thư mục mô hình được gắn ở chế độ chỉ đọc.
 
-Hai artifact phim đã chia sẻ trên Git LFS có thể chạy bằng profile `compose.ai-sentiment-demo.yml`; xem [hướng dẫn kích hoạt](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Profile này gắn đúng thư mục mô hình và dùng image có đủ thư viện. Giữ cả `compose.yml` và overlay này khi cập nhật các dịch vụ Review; chỉ rebuild bằng Compose cơ bản sẽ trở về cấu hình phân tích mặc định.
+Trên máy mới, [tải và kiểm tra hai mô hình thử nghiệm](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Worker chỉ xử lý hàng đợi khi `REVIEW_WRITES_ENABLED=true`. Đặt `REVIEW_SENTIMENT_BACKEND=disabled` để tạm dừng phân tích.
 
 Lease phục hồi worker crash; retry có giới hạn. Model lỗi không xóa review hoặc tạo nhãn giả. Train/evaluate ở `pipelines/ml`, ngoài API request.
 

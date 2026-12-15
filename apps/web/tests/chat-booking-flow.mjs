@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 const browser = await chromium.launch(process.env.BROWSER_EXECUTABLE ? { executablePath: process.env.BROWSER_EXECUTABLE } : {});
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:5174';
 
-async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expires, releaseAction, reopen, reloadMenu }) {
+async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expires, releaseAction, reopen, reloadMenu, switchChat }) {
   const page = await browser.newPage({ viewport: { width: 375, height: 760 } });
   await page.addInitScript(() => localStorage.setItem('userInfo', JSON.stringify({ id: 7, access_token: 'mock-token', role: 'USER' })));
   const holdDuration = 600000;
@@ -12,6 +12,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
   const expiry = new Date(now + holdDuration).toISOString();
   if (expires) await page.clock.install({ time: now });
   const conversation = '11111111-1111-4111-8111-111111111111';
+  const other = '22222222-2222-4222-8222-222222222222';
   const show = { film_title: 'Phim test', theater_name: 'Rạp test', room_name: 'Phòng 1', show_date: '2030-12-01', start_time: '19:30:00' };
   const cards = [10, 11].map(id => ({ ...show, showtime_id: id, party_size: 2, available_seats: 10, min_ticket_price: '90000', minimum_total: '180000', url: `/seat-selection/${id}` }));
   const recommendations = lookupTool ? [20, 21, 22].map(id => ({
@@ -34,6 +35,12 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     const path = new URL(request.url()).pathname.slice(4);
     let body = [];
     let status = 200;
+    if (switchChat && path === '/ai/conversations') body = [{ id: other, title: 'Hỏi phim khác' }];
+    if (switchChat && path.startsWith('/ai/conversations/')) {
+      const id = path.split('/').pop();
+      body = { id, context: {}, messages: [{ id: 1, role: 'assistant',
+        content: id === conversation ? 'Suất đặt ban đầu' : 'Hội thoại khác', metadata: {} }] };
+    }
     if (path === '/ai/chat') {
       const message = request.postDataJSON().message;
       const response = { conversation_id: conversation, answer: 'Có suất phù hợp.', context: {}, cards: recommendations, showtime_options: true, as_of: new Date().toISOString() };
@@ -211,6 +218,25 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
     assert.equal(menuReads, 0);
     assert.equal(checkouts.length, 0);
 
+    if (switchChat) {
+      const selectHistory = async title => {
+        await chat.getByRole('button', { name: 'Lịch sử', exact: true }).click();
+        await chat.getByRole('button', { name: title }).click();
+      };
+      await chat.getByRole('button', { name: 'Hội thoại mới' }).click();
+      await booking.waitFor({ state: 'detached', timeout: 3000 });
+      await selectHistory(/^Đặt 2 vé/);
+      await booking.getByText(/^Ghế đang giữ A5, A6/).waitFor({ timeout: 3000 });
+      await selectHistory(/^Hỏi phim khác/);
+      await chat.getByText('Hội thoại khác', { exact: true }).waitFor();
+      assert.equal(await booking.count(), 0);
+      assert.equal(holds.length, 1, 'Switching conversations cannot repeat a hold');
+      assert.deepEqual(releases, [], 'A new chat must not release held seats');
+      assert.deepEqual(checkouts, []);
+      assert.deepEqual(errors, []);
+      return;
+    }
+
     if (releaseAction) {
       await booking.getByRole('button', { name: releaseAction, exact: true }).click();
       if (releaseAction === 'Đổi ghế') await booking.getByRole('region', { name: 'Sơ đồ ghế có thể cuộn ngang' }).waitFor();
@@ -287,6 +313,7 @@ async function run({ typed, lookupTool, food, retry, conflict, holdFailure, expi
 }
 
 try {
+  await run({ typed: true, switchChat: true });
   await run({ typed: true, food: true, retry: true });
   await run({ typed: true, lookupTool: 'get_showtimes', food: false });
   await run({ typed: true, lookupTool: 'react_lookup', food: false });

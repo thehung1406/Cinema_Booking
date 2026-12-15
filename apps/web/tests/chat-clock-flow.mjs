@@ -8,7 +8,7 @@ const browser = await chromium.launch({ headless: true,
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:5173';
 
 try {
-  for (const scenario of ['schedule', 'recommendation', 'ambiguous', 'stale', 'question', 'clarification']) {
+  for (const scenario of ['schedule', 'recommendation', 'ambiguous', 'stale', 'question', 'clarification', 'seat-map', 'seat-button', 'choose-show']) {
     const page = await browser.newPage();
     const errors = [], opened = [], writes = [];
     let chats = 0;
@@ -28,6 +28,12 @@ try {
           answer: 'Lịch chiếu đã tra.', status: 'ok', tool: 'get_showtimes', sources, showtime_options: true };
         if (scenario === 'recommendation') body = { ...body, tool: null, sources: [], cards: [
           { ...show, showtime_id: 80, party_size: 1, available_seats: 5, min_ticket_price: '90000', minimum_total: '90000', url: '/seat-selection/80' }] };
+        if (scenario === 'seat-map' || scenario === 'seat-button') {
+          body = { ...body, context: { showtime_id: 80, party_size: 2 }, showtime_options: false, cards: [],
+            tool: 'get_seat_availability', answer: 'Còn 40 ghế trống.',
+            sources: [{ id: 'seats:80', kind: 'live', title: 'Ghế trống', url: '/seat-selection/80' }],
+            links: [{ title: 'Ghế trống', url: '/seat-selection/80' }] };
+        }
         if (request.postDataJSON().message === 'Đổi ngày tra cứu') body = { ...body, sources: [], cards: [], answer: 'Chưa có suất.', showtime_options: true };
         if (scenario === 'clarification' && chats === 2) {
           body = { conversation_id: '11111111-1111-4111-8111-111111111111', context: {},
@@ -49,6 +55,48 @@ try {
     async function ask(message) {
       await dialog.getByLabel('Câu hỏi cho trợ lý').fill(message);
       await dialog.getByRole('button', { name: 'Gửi', exact: true }).click();
+    }
+    if (scenario === 'seat-map' || scenario === 'seat-button' || scenario === 'choose-show') {
+      if (scenario === 'choose-show') {
+        await ask('Lịch chiếu Dune');
+        await dialog.getByText('Lịch chiếu đã tra.', { exact: true }).waitFor();
+        await ask('Xem sơ đồ ghế');
+        await dialog.getByText(/Bạn muốn xem sơ đồ ghế của suất nào/).waitFor();
+        assert.deepEqual(opened, []);
+        await ask('Suất thứ hai');
+      } else {
+        await ask('Suất này còn bao nhiêu ghế?');
+        const button = dialog.getByRole('button', { name: 'Xem sơ đồ ghế', exact: true });
+        await button.waitFor();
+        assert.deepEqual(opened, [], 'Just asking for the count does not start booking');
+        if (scenario === 'seat-button') await button.click();
+        else await ask('đưa tôi danh sách ghế để tôi chonk');
+      }
+      const seat = dialog.getByRole('button', { name: /^Ghế A5,/ });
+      await seat.waitFor();
+      await dialog.getByText(/Còn 1 ghế trống · Đã chọn 0 ghế/).waitFor();
+      await seat.click();
+      assert.equal(await seat.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(opened, [scenario === 'choose-show' ? '/showtimes/83' : '/showtimes/80']);
+      assert.equal(chats, 1, 'A seat map request does not need another model call');
+      if (scenario === 'seat-map') {
+        await dialog.getByRole('button', { name: 'Hội thoại mới' }).click();
+        await dialog.getByText('Trợ lý điện ảnh của bạn').waitFor();
+        assert.equal(await dialog.getByRole('region', { name: 'Đặt vé trong chat' }).count(), 0,
+          'New conversation must not inherit the seat picker');
+        await ask('Ghế A5');
+        await dialog.getByText('Hãy chọn một suất trước khi nhập tên ghế.').waitFor({ timeout: 3000 });
+        await page.reload();
+        await page.getByRole('button', { name: 'Hỏi trợ lý', exact: true }).click();
+        await dialog.getByText('Trợ lý điện ảnh của bạn').waitFor();
+        assert.equal(await dialog.getByRole('region', { name: 'Đặt vé trong chat' }).count(), 0,
+          'A reload after starting a new chat must not restore the old picker');
+      }
+      assert.deepEqual(writes, [], 'Opening the map and selecting a seat do not create a hold');
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log(`PASS ${scenario}`);
+      continue;
     }
     await ask('Lịch chiếu Dune');
     await dialog.getByText('Lịch chiếu đã tra.', { exact: true }).waitFor();

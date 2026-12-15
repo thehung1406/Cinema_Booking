@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../config/api';
 import { getCurrentUser } from '../services/authStorage';
@@ -38,11 +38,17 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
   const [now, setNow] = useState(Date.now());
   const operation = useRef(false);
   const mounted = useRef(false);
+  const bookingPanel = useRef(null);
   const held = (seats || []).filter(isHeldByCustomer);
   const hasHeld = held.length > 0;
   const seconds = hasHeld ? Math.max(0, Math.ceil((Math.min(...held.map(seat => Date.parse(seat.hold_expired_at))) - now) / 1000)) : 0;
 
   const hasActiveHold = hasHeld && seconds > 0;
+
+  // The inventory arrives after the chat has already scrolled to the loading message.
+  useLayoutEffect(() => {
+    if (seats && !hasHeld && !pending) bookingPanel.current?.scrollIntoView({ block: 'start' });
+  }, [seats, hasHeld, pending]);
 
   useEffect(() => {
     mounted.current = true;
@@ -220,7 +226,7 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
     } finally { finishOperation(); }
   }
 
-  return <section className="assistant-booking" aria-label="Đặt vé trong chat">
+  return <section ref={bookingPanel} className="assistant-booking" aria-label="Đặt vé trong chat">
     <h3>{show?.film_title || 'Đặt vé trong chat'}</h3>
     {show && <p>{[show.theater_name, show.room_name, formatDate(show.show_date), formatTime(show.start_time)].filter(Boolean).join(' · ')}</p>}
     {error && <p className="assistant-error" role="alert">{error}</p>}
@@ -280,7 +286,11 @@ export default function ChatBooking({ draft, userId, consumeCommand, pendingSeat
       </div>
     </> : <>
       {busy ? <p role="status">Đang giữ ghế…</p> :
-        <p>Đã chọn {selected.length} ghế{draft.partySize ? ` · yêu cầu ban đầu ${draft.partySize} vé` : ''}. Gõ “ghế A5 A6” để giữ ngay.</p>}
+        <p>
+          Còn {seats.filter(seat => seat.status === 'AVAILABLE').length} ghế trống · Đã chọn {selected.length} ghế
+          {draft.partySize ? ` · yêu cầu ban đầu ${draft.partySize} vé` : ''}.
+          {' '}Gõ “ghế” kèm mã trên sơ đồ để giữ ngay.
+        </p>}
       <SeatMap seats={seats} selectedSeatIds={selected} disabled={busy} maxSelected={20}
         onSelect={seat => setSelected(old => old.includes(seat.seat_id) ? old.filter(id => id !== seat.seat_id) : [...old, seat.seat_id])} />
       <div className="assistant-booking-actions">
