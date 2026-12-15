@@ -1,7 +1,6 @@
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from cinema_platform.dberrors import violated_constraint
@@ -14,7 +13,7 @@ from .models import Booking, SeatStatus, Ticket
 from .reservations import expire_show, now, db_now, verify_user_holds
 from .seat_inventory import require_inventory
 
-from .sales import configuration
+from .sales import configuration, set_lock_timeout
 from .schemas.booking import BookingResponse
 
 
@@ -45,7 +44,7 @@ def _amount(request, ticket_lines, food_total):
 
 
 def _require_holds(db, showtime_id, user_id, ids, configuration_digest, *, hold_token, expected_expires_at=None):
-    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    set_lock_timeout(db)
     expires_at = verify_user_holds(db, showtime_id, user_id, ids, configuration_digest,
         hold_token=hold_token, expected_expires_at=expected_expires_at, require_exact_set=True)
     if expires_at is None:
@@ -161,7 +160,7 @@ def _complete_checkout(
     failure,
     config,
 ):
-    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    set_lock_timeout(db)
     if key:
         response = _replay(db, user_id, key, request_hash, explicit=True)
         if response is not None:
@@ -173,6 +172,12 @@ def _complete_checkout(
             return response
 
     expire_show(db, showtime_id)
+    db.commit()
+    set_lock_timeout(db)
+    if replay_key:
+        response = _replay(db, user_id, replay_key, request_hash, explicit=bool(key))
+        if response is not None:
+            return response
     pending = db.exec(
         select(Booking.id).where(
             Booking.user_id == user_id,

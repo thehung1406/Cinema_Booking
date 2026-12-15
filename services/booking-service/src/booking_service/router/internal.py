@@ -29,7 +29,15 @@ def migration(request:Request): return dict(writes_enabled=request.app.state.set
 
 @router.get('/internal/v1/sales/{showtime_id}/state',dependencies=[allow('cinema')])
 def state(showtime_id:int,seat_id:int|None=None,db=Depends(get_session)):
-    sales.lock_showtime(db,showtime_id)
+    from sqlalchemy import select
+    from ..models import SeatStatus
+    sales.set_lock_timeout(db)
+    db.scalars(
+        select(SeatStatus.id)
+        .where(SeatStatus.showtime_id==showtime_id)
+        .order_by(SeatStatus.seat_id)
+        .with_for_update(read=True)
+    ).all()
     result=sales.stats(db,showtime_id,seat_id=seat_id)
     db.commit()
     return result

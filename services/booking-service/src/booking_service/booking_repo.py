@@ -1,24 +1,21 @@
 from sqlmodel import select
 from .models import Booking
-from .sales import lock_showtime
+from .sales import set_lock_timeout
 from .history import booking_detail, booking_list
 
 
 class BookingRepository:
     @staticmethod
     def get_booking_by_id(db, booking_id, for_update=False):
-        booking = db.get(Booking, booking_id)
-        if booking is None:
-            return None
         if for_update:
-            lock_showtime(db, booking.showtime_id)
-            booking = db.exec(
+            set_lock_timeout(db)
+            return db.exec(
                 select(Booking)
                 .where(Booking.id == booking_id)
                 .with_for_update()
                 .execution_options(populate_existing=True)
-            ).one()
-        return booking
+            ).first()
+        return db.get(Booking, booking_id)
 
     @staticmethod
     def get_booking_with_details(db, booking_id):
