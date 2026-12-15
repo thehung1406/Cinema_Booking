@@ -284,7 +284,7 @@ def create_router(app, engine, settings):
         payment = db.get(Payment, int(case_id))
         if payment is None or payment.reconciliation_status is None:
             raise HTTPException(404, "Không có hồ sơ")
-        service.lock(db, payment.booking_id)
+        service.lock_booking_payments(db, payment.booking_id)
         queued = retry_capture(db, payment.id)
         db.add(
             ReplayAudit(

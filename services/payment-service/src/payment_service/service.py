@@ -3,7 +3,9 @@ from decimal import Decimal, InvalidOperation
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from fastapi import HTTPException
 from sqlalchemy import case, select, text
+from sqlalchemy.exc import IntegrityError
 from cinema_platform.consume import once
+from cinema_platform.dberrors import violated_constraint
 from cinema_platform.events import EventEnvelope, OutboxRecord
 from cinema_platform.outbox import enqueue
 from cinema_platform.payment_contracts import BookingResult, Captured
@@ -23,8 +25,17 @@ _REASON_PRIORITY = {
 }
 
 
-def lock(db, booking_id):
-    db.execute(text("SELECT pg_advisory_xact_lock(8812,:id)"), {"id": booking_id})
+def lock_booking_payments(db, booking_id):
+    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    return list(
+        db.scalars(
+            select(Payment)
+            .where(Payment.booking_id == booking_id)
+            .order_by(Payment.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
 
 
 def _reason_rank(reason):
@@ -76,7 +87,7 @@ def open_case(db, payment_id, reason, reference="", detail=None):
 def attempt(db, fact, user_id):
     if fact.user_id != user_id:
         raise HTTPException(403, "Bạn không có quyền thanh toán đơn này")
-    lock(db, fact.booking_id)
+    lock_booking_payments(db, fact.booking_id)
     existing = db.scalar(
         select(Payment)
         .where(Payment.booking_id == fact.booking_id, Payment.checkout_version == fact.booking_version)
@@ -126,8 +137,25 @@ def attempt(db, fact, user_id):
             amount=fact.amount,
             currency=fact.currency,
         )
-        db.add(payment)
-        db.flush()
+        try:
+            db.add(payment)
+            db.flush()
+        except IntegrityError as exc:
+            if violated_constraint(exc) != "uq_payment_pending_checkout":
+                raise
+            db.rollback()
+            existing_pending = db.scalar(
+                select(Payment)
+                .where(
+                    Payment.booking_id == fact.booking_id,
+                    Payment.checkout_version == fact.booking_version,
+                    Payment.status == "PENDING",
+                )
+                .order_by(Payment.id)
+            )
+            if existing_pending is not None:
+                return existing_pending
+            raise HTTPException(409, "Giao dịch đang được xử lý; vui lòng thử lại") from exc
     db.commit()
     return payment
 
@@ -160,8 +188,7 @@ def record(db, params):
     payment = db.scalar(select(Payment).where(Payment.merchant_ref == params.get("vnp_TxnRef")))
     if payment is None:
         raise HTTPException(404, "Giao dịch không tồn tại")
-    lock(db, payment.booking_id)
-    db.refresh(payment)
+    lock_booking_payments(db, payment.booking_id)
     if params.get("vnp_TmnCode") != settings.tmn_code:
         raise HTTPException(400, "Merchant không khớp")
     try:
@@ -285,8 +312,7 @@ def receive_result(db, event):
         payment = db.get(Payment, result.payment_id)
         if payment is None:
             raise ValueError("Unknown payment result")
-        lock(db, payment.booking_id)
-        db.refresh(payment)
+        lock_booking_payments(db, payment.booking_id)
         if (
             payment.status != "PAID"
             or result.booking_id != payment.booking_id

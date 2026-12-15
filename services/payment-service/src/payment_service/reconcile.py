@@ -59,8 +59,7 @@ def tick(engine):
                     data=result.model_dump(mode="json"),
                 )
                 service.receive_result(db, event)
-            service.lock(db, payment.booking_id)
-            db.refresh(payment)
+            service.lock_booking_payments(db, payment.booking_id)
             if payment.fulfillment_outcome in {"CONFIRMED", "REJECTED"}:
                 continue
             outbox = db.get(OutboxRecord, str(uuid5(NAMESPACE_URL, f"payment:{payment_id}:PaymentCaptured.v1")))
