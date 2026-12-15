@@ -3,7 +3,7 @@
 import logging
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError, DisconnectionError, OperationalError, TimeoutError
 from sqlalchemy.orm import Session
 
@@ -20,16 +20,22 @@ class RetryableEventError(RuntimeError):
     """The handler cannot process the event yet, but redelivery may succeed."""
 
 
-def once(db,consumer,event,apply):
-    key=consumer+':'+str(event.event_id)
-    db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:key,9))'),{'key':key})
-    old=db.get(InboxRecord,(consumer,str(event.event_id)))
-    checksum=fingerprint(event.model_dump(mode='json'))
-    if old:
-        if old.payload_sha256!=checksum: raise ValueError('Event ID reused with different payload')
+def once(db, consumer, event, apply):
+    event_id = str(event.event_id)
+    checksum = fingerprint(event.model_dump(mode="json"))
+    claim = db.execute(
+        insert(InboxRecord)
+        .values(consumer=consumer, event_id=event_id, payload_sha256=checksum)
+        .on_conflict_do_nothing()
+        .returning(InboxRecord.event_id)
+    ).scalar_one_or_none()
+    if claim is None:
+        old = db.get(InboxRecord, (consumer, event_id), populate_existing=True)
+        if old is None or old.payload_sha256 != checksum:
+            raise ValueError("Event ID reused with different payload")
         return False
     apply()
-    db.add(InboxRecord(consumer=consumer,event_id=str(event.event_id),payload_sha256=checksum)); db.flush()
+    db.flush()
     return True
 
 

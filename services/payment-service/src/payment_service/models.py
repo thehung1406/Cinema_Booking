@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
-from sqlalchemy import Integer, String, Numeric, DateTime, JSON, UniqueConstraint, CheckConstraint
+from sqlalchemy import Integer, String, Numeric, DateTime, JSON, Index, UniqueConstraint, CheckConstraint, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -16,6 +16,13 @@ class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
         UniqueConstraint("provider", "transaction_ref", name="uq_payment_provider_transaction"),
+        Index(
+            "uq_payment_pending_checkout",
+            "booking_id",
+            "checkout_version",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+        ),
         CheckConstraint("amount>0", name="ck_payment_amount_positive"),
         CheckConstraint("status IN ('PENDING','PAID','FAILED','CANCELLED')", name="ck_payment_status"),
         CheckConstraint(

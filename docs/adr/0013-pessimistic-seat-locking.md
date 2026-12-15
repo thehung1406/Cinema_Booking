@@ -1,5 +1,7 @@
 # ADR 0013 — PostgreSQL pessimistic seat holds
 
+> Đã thay một phần bởi [ADR 0014](0014-row-lock-concurrency.md): bỏ advisory lock theo suất, chỉ còn row lock + ràng buộc.
+
 Ngày: 04/12/2026. Thay thế phần Redis holds của ADR 0012; giữ bốn bảng nghiệp vụ
 và ranh giới Cinema/Booking hiện có.
 

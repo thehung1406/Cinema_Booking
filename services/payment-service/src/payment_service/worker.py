@@ -41,11 +41,12 @@ def receive(db, event):
 
     def apply():
         if event.event_type == "BookingExpired.v1":
-            service.lock(db, bid)
+            payments = service.lock_booking_payments(db, bid)
             stamp = now()
-            for payment in db.scalars(select(Payment).where(Payment.booking_id == bid, Payment.status == "PENDING")):
-                payment.status = "CANCELLED"
-                payment.updated_at = stamp
+            for payment in payments:
+                if payment.status == "PENDING":
+                    payment.status = "CANCELLED"
+                    payment.updated_at = stamp
 
     return once(db, "payment.booking.v1", event, apply)
 

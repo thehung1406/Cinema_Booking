@@ -1,8 +1,9 @@
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
+from cinema_platform.dberrors import violated_constraint
 
 from .booking_repo import BookingRepository
 from .checkout import digest
@@ -12,7 +13,7 @@ from .models import Booking, SeatStatus, Ticket
 from .reservations import expire_show, now, db_now, verify_user_holds
 from .seat_inventory import require_inventory
 
-from .sales import configuration
+from .sales import configuration, set_lock_timeout
 from .schemas.booking import BookingResponse
 
 
@@ -43,8 +44,7 @@ def _amount(request, ticket_lines, food_total):
 
 
 def _require_holds(db, showtime_id, user_id, ids, configuration_digest, *, hold_token, expected_expires_at=None):
-    from .sales import lock_showtime
-    lock_showtime(db, showtime_id)
+    set_lock_timeout(db)
     expires_at = verify_user_holds(db, showtime_id, user_id, ids, configuration_digest,
         hold_token=hold_token, expected_expires_at=expected_expires_at, require_exact_set=True)
     if expires_at is None:
@@ -160,21 +160,24 @@ def _complete_checkout(
     failure,
     config,
 ):
-    db.execute(text("SET LOCAL lock_timeout = '5s'"))
+    set_lock_timeout(db)
     if key:
-        db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,2))"), {"key": f"{user_id}:{key}"})
         response = _replay(db, user_id, key, request_hash, explicit=True)
         if response is not None:
             return response
     showtime_id = request.showtimeId
-    from .sales import lock_showtime
-    lock_showtime(db, showtime_id)
     if replay_key:
         response = _replay(db, user_id, replay_key, request_hash)
         if response is not None:
             return response
 
     expire_show(db, showtime_id)
+    db.commit()
+    set_lock_timeout(db)
+    if replay_key:
+        response = _replay(db, user_id, replay_key, request_hash, explicit=bool(key))
+        if response is not None:
+            return response
     pending = db.exec(
         select(Booking.id).where(
             Booking.user_id == user_id,
@@ -231,17 +234,30 @@ def _complete_checkout(
         customer_email=customer.email,
         customer_phone=customer.phone,
     )
-    db.add(booking)
-    db.flush()
-    for seat in ticket_lines:
-        db.add(Ticket(booking_id=booking.id, **seat))
-    db.flush()
-    FoodService.save(db, booking.id, lines)
-    from .events import checkout_event
-    checkout_event(db, booking, "CheckoutCreated.v1")
-    response = creation_response(db, booking)
-    db.commit()
-    return response
+    try:
+        db.add(booking)
+        db.flush()
+        for seat in ticket_lines:
+            db.add(Ticket(booking_id=booking.id, **seat))
+        db.flush()
+        FoodService.save(db, booking.id, lines)
+        from .events import checkout_event
+        checkout_event(db, booking, "CheckoutCreated.v1")
+        response = creation_response(db, booking)
+        db.commit()
+        return response
+    except IntegrityError as exc:
+        constraint = violated_constraint(exc)
+        db.rollback()
+        if constraint in {"uq_booking_user_idempotency", "uq_pending_user_show_booking"}:
+            if replay_key:
+                response = _replay(db, user_id, replay_key, request_hash, explicit=bool(key))
+                if response is not None:
+                    return response
+            if constraint == "uq_pending_user_show_booking":
+                raise HTTPException(409, "Bạn đã có đơn đang chờ thanh toán cho suất này") from exc
+            raise HTTPException(409, "Yêu cầu trùng lặp đang được xử lý") from exc
+        raise
 
 
 def cancel(db, booking_id, status):

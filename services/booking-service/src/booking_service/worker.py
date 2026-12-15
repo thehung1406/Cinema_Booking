@@ -1,4 +1,4 @@
-"""Dedicated expiry owner; per-show advisory lock serializes with checkout/payment/check-in."""
+"""Dedicated expiry owner; row locks (booking -> seat_id) serialize with checkout/payment/check-in."""
 import logging
 import time
 from sqlalchemy import create_engine, select, func

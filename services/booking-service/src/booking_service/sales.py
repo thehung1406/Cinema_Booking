@@ -8,9 +8,8 @@ from .config import settings
 import httpx
 
 
-def lock_showtime(db, showtime_id):
+def set_lock_timeout(db):
     db.execute(text("SET LOCAL lock_timeout = '5s'"))
-    db.execute(text("SELECT pg_advisory_xact_lock(7810,:id)"), {"id": showtime_id})
 
 
 def _read(path, **params):

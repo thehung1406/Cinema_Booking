@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from .models import SeatStatus, Booking
-from .sales import lock_showtime
 
 
 class InventoryNotReadyError(RuntimeError):
@@ -23,7 +22,6 @@ def require_inventory(db, config, *, for_update=False):
 
 
 def sync_inventory(db, config):
-    lock_showtime(db, config.showtime_id)
     stamp = datetime.now(timezone.utc)
     values = [dict(showtime_id=config.showtime_id, seat_id=seat.id, status='AVAILABLE',
                    version=0, created_at=stamp, updated_at=stamp) for seat in config.seats]

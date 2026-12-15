@@ -44,8 +44,10 @@ def _start_lock_transaction(db):
 
 
 def run_during_expiry(engine, showtime_id, operation):
-    """Run an operation that owns its commit or rollback while expiry holds the showtime advisory lock."""
-    from booking_service import reservations, sales
+    """Run an operation that owns its commit or rollback while expiry holds row locks."""
+    from sqlalchemy import select
+    from booking_service import reservations
+    from booking_service.models import Booking, SeatStatus
 
     worker_pid = Future()
     lock_statements = []
@@ -68,23 +70,33 @@ def run_during_expiry(engine, showtime_id, operation):
     with ThreadPoolExecutor(max_workers=1) as pool, Session(engine) as expiry_db:
         with expiry_db.begin():
             expiry_pid = _start_lock_transaction(expiry_db)
-            sales.lock_showtime(expiry_db, showtime_id)
+            list(expiry_db.scalars(
+                select(Booking)
+                .where(Booking.showtime_id == showtime_id, Booking.booking_status == "PENDING")
+                .order_by(Booking.id)
+                .with_for_update()
+            ))
+            list(expiry_db.scalars(
+                select(SeatStatus)
+                .where(SeatStatus.showtime_id == showtime_id)
+                .order_by(SeatStatus.seat_id)
+                .with_for_update()
+            ))
             worker = pool.submit(run_operation)
             blocked_by_expiry = text("SELECT :expiry_pid = ANY(pg_blocking_pids(:worker_pid))")
             deadline = monotonic() + 10
             while monotonic() < deadline:
                 if worker.done():
                     worker.result()
-                    pytest.fail(f"Operation finished without waiting for the showtime lock: {lock_statements}")
+                    pytest.fail(f"Operation finished without waiting for expiry row locks: {lock_statements}")
                 if worker_pid.done() and expiry_db.scalar(
                     blocked_by_expiry, {"expiry_pid": expiry_pid, "worker_pid": worker_pid.result()}
                 ):
                     break
                 sleep(0.01)
             else:
-                pytest.fail(f"Operation did not wait for expiry's showtime lock: {lock_statements}")
+                pytest.fail(f"Operation did not wait for expiry row locks: {lock_statements}")
 
-            assert lock_statements == [], lock_statements
             expired_count = reservations.expire_show(expiry_db, showtime_id)
         result = worker.result(timeout=20)
 
