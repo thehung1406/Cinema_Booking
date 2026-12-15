@@ -362,6 +362,55 @@
         }
       }
     },
+    "/films/{film_id}/reviews/eligibility": {
+      "get": {
+        "summary": "Eligibility",
+        "operationId": "eligibility_films__film_id__reviews_eligibility_get",
+        "parameters": [
+          {
+            "name": "film_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Film Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewEligibility"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/reviews/{review_id}": {
       "patch": {
         "summary": "Edit",
@@ -1026,6 +1075,19 @@
           "content_version"
         ],
         "title": "ReviewEdit"
+      },
+      "ReviewEligibility": {
+        "properties": {
+          "eligible": {
+            "type": "boolean",
+            "title": "Eligible"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eligible"
+        ],
+        "title": "ReviewEligibility"
       },
       "ReviewRead": {
         "properties": {
