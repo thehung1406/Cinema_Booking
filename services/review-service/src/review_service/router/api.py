@@ -19,7 +19,7 @@ from ..predictor import InputTooLong, validate_scores
 
 from ..read_client import ReadClient
 
-from ..schemas import ReviewWrite, ReviewEdit, ReviewRead, AdminReviewList, SentimentRetryWrite
+from ..schemas import ReviewWrite, ReviewEdit, ReviewRead, ReviewEligibility, AdminReviewList, SentimentRetryWrite
 
 from datetime import date, datetime, time, timedelta
 
@@ -255,6 +255,11 @@ def create_router(app, engine, settings, logger):
         ).first()
         return present(db, [row], user.user_id)[0] if row else None
 
+    @router.get("/films/{film_id}/reviews/eligibility", response_model=ReviewEligibility)
+    def eligibility(film_id: int, user=Depends(current_user)):
+        reader().film(film_id)
+        return {"eligible": reader().verified_purchase(user.user_id, film_id)}
+
     @router.post(
         "/films/{film_id}/reviews",
         response_model=ReviewRead,
@@ -268,6 +273,8 @@ def create_router(app, engine, settings, logger):
         db=Depends(db_session),
     ):
         reader().film(film_id)
+        if not reader().verified_purchase(user.user_id, film_id):
+            raise HTTPException(403, "Chỉ khán giả đã mua vé xem phim này mới được viết đánh giá")
         return present(
             db,
             [service.create_review(db, film_id, user.user_id, body.content, settings)],

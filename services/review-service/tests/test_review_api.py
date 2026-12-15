@@ -69,6 +69,30 @@ def test_permissions_ownership_edit_delete_recreate(review_store, review_setting
         assert all("content" not in r.payload["data"] and "user_id" not in r.payload["data"] for r in events)
 
 
+def test_unverified_user_cannot_create_review_and_eligibility_reflects_purchase(review_store, review_settings):
+    def unverified_reads(request):
+        if "/films/" in request.url.path:
+            if request.url.path.endswith("/999"):
+                return httpx.Response(404)
+            return httpx.Response(200, json={"id": 1, "title": "Phim test", "image": None})
+        return httpx.Response(200, json=[
+            r | {"author": f"User {r['user_id']}", "author_avatar": None, "verified_purchase": r["user_id"] == 1}
+            for r in json.loads(request.content)["items"]
+        ])
+
+    client, state = client_for(review_store, review_settings, read=unverified_reads)
+    with client:
+        assert client.get("/films/1/reviews/eligibility").status_code == 401
+        assert client.get("/films/999/reviews/eligibility", headers=HEADERS).status_code == 404
+        assert client.get("/films/1/reviews/eligibility", headers=HEADERS).json() == {"eligible": True}
+        state["user_id"] = 2
+        assert client.get("/films/1/reviews/eligibility", headers=HEADERS).json() == {"eligible": False}
+        assert client.post("/films/1/reviews", headers=HEADERS, json={"content": "Chưa mua vé"}).status_code == 403
+    with Session(review_store) as db:
+        assert db.scalar(select(func.count()).select_from(Review)) == 0
+        assert db.scalar(select(func.count()).select_from(OutboxRecord)) == 0
+
+
 def test_review_is_public_while_sentiment_is_pending(review_store, review_settings):
     client, _ = client_for(review_store, review_settings)
     with client:

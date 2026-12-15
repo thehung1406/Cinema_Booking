@@ -12,7 +12,7 @@ await page.addInitScript(value => {
 }, user);
 const errors = [], writes = [];
 page.on('pageerror', error => errors.push(error.message));
-let failList = false, failDelete = false, reviewOnly = true, mine = null;
+let failList = false, failDelete = false, reviewOnly = true, mine = null, eligible = false;
 const rows = Array.from({ length: 25 }, (_, index) => ({ id: index + 1, film_id: index % 2 + 1,
   author: `Khán giả ${index + 1}`, content: `Nhận xét phim số ${index + 1}`, content_version: 1,
   updated_at: '2026-11-20T05:00:00Z', moderation_status: index === 1 ? 'rejected' : 'approved',
@@ -41,6 +41,7 @@ await page.route('**/api/**', async route => {
   if (path === '/films/1/sentiment-summary') return respond({ total: 0, positive: 0, neutral: 0, negative: 0,
     pending: 1, needs_review: 0, window_days: 30, min_reviews: 10, eligible: false });
   if (path === '/films/1/reviews/mine') return respond(mine);
+  if (path === '/films/1/reviews/eligibility') return respond({ eligible });
   if (path === '/films/1/reviews') {
     if (request.method() === 'POST') {
       mine = { ...rows[0], id: 100, author_avatar: '/review-avatar.svg', content: request.postDataJSON().content, analysis_status: 'pending', sentiment: null,
@@ -106,6 +107,10 @@ try {
   await page.reload();
   await page.getByRole('heading', { name: 'Không đủ quyền', exact: true }).waitFor();
   await page.goto(base + '/movie/1');
+  await page.getByText('Chỉ khán giả đã mua vé xem phim này mới có thể viết đánh giá.', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Viết cảm nhận về phim').count(), 0);
+  eligible = true;
+  await page.reload();
   await page.getByLabel('Viết cảm nhận về phim').fill('Nhận xét được đăng ngay');
   assert.equal(await page.getByRole('link', { name: 'Duyệt đánh giá phim', exact: false }).count(), 0);
   await page.getByRole('button', { name: 'Gửi đánh giá', exact: true }).click();
