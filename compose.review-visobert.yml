@@ -1,0 +1,9 @@
+# Use the fine-tuned DL model for every new or edited review in this demo.
+# The shared model directory is mounted read-only by compose.ai-sentiment-demo.yml.
+services:
+  review-worker:
+    environment:
+      REVIEW_SENTIMENT_BACKEND: transformers
+      REVIEW_SENTIMENT_MODEL_PATH: /opt/demo-visobert
+      REVIEW_SENTIMENT_FALLBACK_BACKEND: disabled
+      REVIEW_SENTIMENT_FALLBACK_MODEL_PATH: ""

@@ -138,7 +138,14 @@ services:
     networks:
       backend: null
     image: cinema-ai:local
+  neo4j:
+    extends:
+      file: compose.ai-graph.yml
+      service: neo4j
   ai-service:
+    extends:
+      file: compose.ai-graph.yml
+      service: ai-service
     build:
       context: .
       dockerfile: services/ai-service/Dockerfile
@@ -160,7 +167,6 @@ services:
       AI_OPENAI_MODEL: ${AI_OPENAI_MODEL:-gpt-4.1-mini}
       AI_REACT_LOOKUP_ENABLED: ${AI_REACT_LOOKUP_ENABLED:-true}
       AI_PAYMENT_ORIGIN: ${AI_PAYMENT_ORIGIN:-http://payment-service:8088}
-      AI_RETRIEVAL_STRATEGY: ${AI_RETRIEVAL_STRATEGY:-lexical}
       AI_EMBEDDING_URL: ${AI_EMBEDDING_URL:-}
       AI_RERANKER_URL: ${AI_RERANKER_URL:-}
       AI_REDIS_URL: redis://ai-redis:6379/0
@@ -916,10 +922,12 @@ services:
     image: cinema-review:local
     restart: 'no'
   review-service:
+    extends:
+      file: compose.ai-sentiment-demo.yml
+      service: review-service
     build:
       context: .
       dockerfile: services/review-service/Dockerfile
-      target: api
     depends_on:
       review-migrate:
         condition: service_completed_successfully
@@ -953,13 +961,14 @@ services:
         protocol: tcp
         published: '8083'
         target: 8083
-    image: cinema-review:local
     restart: 'no'
   review-worker:
+    extends:
+      file: compose.ai-sentiment-demo.yml
+      service: review-worker
     build:
       context: .
       dockerfile: services/review-service/Dockerfile
-      target: worker
     cpus: 1
     depends_on:
       review-migrate:
@@ -967,21 +976,10 @@ services:
         required: true
     environment:
       REVIEW_DATABASE_URL: postgresql+psycopg2://review_owner:${REVIEW_DB_PASSWORD}@review-db:5432/cinema_review
-      REVIEW_SENTIMENT_BACKEND: ${REVIEW_SENTIMENT_BACKEND:-disabled}
-      REVIEW_SENTIMENT_MODEL_PATH: /models/sentiment
       REVIEW_SENTIMENT_REVIEW_THRESHOLD: ${REVIEW_SENTIMENT_REVIEW_THRESHOLD:-0.65}
       REVIEW_WRITES_ENABLED: ${REVIEW_WRITES_ENABLED:-false}
-    mem_limit: 1g
     networks:
       backend: null
-    volumes:
-      - bind:
-          create_host_path: true
-        read_only: true
-        source: ./model-store
-        target: /models
-        type: bind
-    image: cinema-review-worker:local
     restart: 'no'
   web:
     build:
@@ -1007,6 +1005,7 @@ networks:
         - subnet: ${WEB_EDGE_SUBNET:-172.31.248.0/28}
           ip_range: ${WEB_EDGE_DYNAMIC_RANGE:-172.31.248.8/29}
 volumes:
+  ai-graph-data:
   aidata:
   bookingdata:
   catalogdata:

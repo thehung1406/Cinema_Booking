@@ -1,4 +1,4 @@
-# Compare the two trusted pilot artifacts through the authenticated sentiment demo API.
+# Default local inference worker and authenticated model comparison API.
 services:
   review-service:
     image: cinema-review:sentiment-demo
@@ -19,7 +19,7 @@ services:
     command: ["python", "-m", "review_service.worker"]
     mem_limit: 2g
     environment:
-      REVIEW_SENTIMENT_BACKEND: sklearn
+      REVIEW_SENTIMENT_BACKEND: ${REVIEW_SENTIMENT_BACKEND:-sklearn}
       REVIEW_SENTIMENT_MODEL_PATH: /models
       REVIEW_SENTIMENT_FALLBACK_BACKEND: transformers
       REVIEW_SENTIMENT_FALLBACK_MODEL_PATH: /opt/demo-visobert

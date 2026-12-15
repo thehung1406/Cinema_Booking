@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 ROOT=Path(__file__).resolve().parents[2]
-SERVICES=['identity-service','catalog-service','cinema-service','booking-service','review-service','ai-service','gateway','web']
+SERVICES=['identity-service','catalog-service','cinema-service','booking-service','review-service','review-worker','ai-service','gateway','web']
 
 
 def prepare():
@@ -16,7 +16,7 @@ def prepare():
         print('Updated service credentials and kept existing flags and passwords. Review docs/AI_PORTABLE_SETUP.md before changing its project or volumes.')
         return
     flags={name+'_WRITES_ENABLED':'true' for name in ('IDENTITY','CATALOG','CINEMA','BOOKING','REVIEW','AI')}
-    flags.update(PAYMENT_WRITES_ENABLED='false',REPORTING_WRITES_ENABLED='false',REVIEW_SENTIMENT_BACKEND='disabled')
+    flags.update(PAYMENT_WRITES_ENABLED='false',REPORTING_WRITES_ENABLED='false')
     with env.open('a',encoding='utf-8') as stream:
         stream.write('\n# Portable AI development; configure full runtime separately.\n')
         stream.writelines(f'{key}={value}\n' for key,value in flags.items())

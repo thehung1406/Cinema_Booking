@@ -52,7 +52,9 @@ def test_graph_curation_v3_validates_against_all_seven_sources():
                 "blocks": _clean_md_blocks(ROOT / src["input"]),
             }
 
-    assert len(docs) == 8
+    # The frozen pilot and the current booking guide are two versions of one source.
+    assert len({source_id for source_id, _ in docs}) == 8
+    assert len(docs) == 9
     curation_v2 = json.loads((ROOT / "pipelines/knowledge/graph-curation.v2.json").read_text(encoding="utf-8"))
     curation_v3 = json.loads((ROOT / "pipelines/knowledge/graph-curation.v3.json").read_text(encoding="utf-8"))
 
@@ -106,6 +108,13 @@ def test_graph_curation_v3_validates_against_all_seven_sources():
                 aliases_by_scope[scope].add(norm)
 
     assert len(seen_sources) == 8
+    current = {(src["source_id"], src["version"]) for src in sources_cfg}
+    assert current <= {(c["source_id"], c["version"]) for c in curation_v3["claims"]}
+    holds = [c for c in curation_v3["claims"] if c["concept_id"] == "seat-hold-duration"
+             and (c["source_id"], c["version"]) in current]
+    assert len(holds) == 1
+    assert holds[0]["value"] == "600" and "10 phút (600 giây)" in holds[0]["excerpt"]
+    assert alias_concepts["giu cho"] == alias_concepts["thoi gian giu ghe"] == {"seat-hold-duration"}
     assert not {a: cs for a, cs in alias_concepts.items() if len(cs) > 1}
     assert not {k: vs for k, vs in claim_groups.items() if len(vs) > 1}
     for scope, aliases in aliases_by_scope.items():

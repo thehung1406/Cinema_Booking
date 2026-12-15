@@ -1,6 +1,6 @@
 # AI Service
 
-Cập nhật 12/11/2026. Owner của chatbot, lịch sử hội thoại, Knowledge Base và RAG; có PostgreSQL, Redis, Alembic và image riêng. Neo4j được bật qua cấu hình demo. User ID là tham chiếu ngoài miền. AI không nhận credential database của owner khác, JWT signing key, SMTP hay payment secret.
+Cập nhật 12/11/2026. Owner của chatbot, lịch sử hội thoại, Knowledge Base và RAG; có PostgreSQL, Redis, Alembic và image riêng. Compose mặc định chờ Neo4j sẵn sàng trước khi chạy AI Service. User ID là tham chiếu ngoài miền. AI không nhận credential database của owner khác, JWT signing key, SMTP hay payment secret.
 
 ## Kiến trúc hiện tại
 

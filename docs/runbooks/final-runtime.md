@@ -70,7 +70,7 @@ Triển khai đồng bộ `booking_010` và `cinema_009` theo [runbook cutover #
 
 Mỗi service chỉ có own DB owner credential. Gateway chỉ giữ `GATEWAY_SERVICE_KEY` để gọi `/internal/v1/auth/introspect` trên Identity và các endpoint thống kê nội bộ trên Booking, Cinema, Catalog, Review; không giữ credential DB hay signing key. JWT signing key ring chỉ Identity; VNPay merchant key chỉ Payment API; SMTP password chỉ Notification dispatcher. RabbitMQ publisher/consumer có permission theo vai trò và topic producer cụ thể. Root runtime không dùng broad `env_file` trên service.
 
-API AI không có model thì trả trạng thái phụ thuộc tương ứng; Review sentiment backend mặc định `disabled`. Hai mô hình cảm xúc phim đã có trong `pipelines/models/sentiment-demo`; kiểm tra bằng `python scripts/ai/check_sentiment_models.py`, rồi chạy Review với cả `compose.yml` và `compose.ai-sentiment-demo.yml` theo [hướng dẫn kích hoạt](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Profile gắn artifact read-only và có đủ thư viện suy luận. Chỉ chạy Compose cơ bản sẽ giữ phân tích ở trạng thái tắt. Train/evaluate ở `pipelines/ml`, không ở request hoặc API image.
+Compose mặc định chạy Neo4j và hai mô hình cảm xúc thử nghiệm. Trên máy mới, chạy `git lfs pull` và `python scripts/ai/check_sentiment_models.py` trước khi khởi động. Xem [cách nạp đồ thị](../AI_GRAPH_DEMO.md) và [cấu hình phân tích cảm xúc](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Các lần chạy sau dùng lại dữ liệu trong volume và các tệp mô hình chỉ đọc.
 
 ## Giám sát và diễn tập
 

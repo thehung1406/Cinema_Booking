@@ -1,6 +1,27 @@
 # Chạy và kiểm chứng đồ thị tri thức Cinema Booking
 
-## Khởi động Neo4j và tạo bản đồ thị
+## Khởi động mặc định
+
+`docker compose --env-file .env.microservices up -d` khởi động Neo4j, AI Service và worker cảm xúc. AI Service chờ Neo4j sẵn sàng. Giữ nguyên project, volume `ai-graph-data`, mật khẩu và ID của đồ thị đã nạp khi chạy lại.
+
+### Nạp snapshot lần đầu trên volume mới
+
+Chỉ thực hiện bước này với database Neo4j mới và `AI_GRAPH_RELEASE_ID` trùng với `graph.release_id` trong `pipelines/knowledge/snapshot/manifest.json`. Lệnh chuẩn bị môi trường tạo mật khẩu riêng và lấy ID mặc định từ tệp này. Với `local_stack.py`, đổi tên project trong ví dụ thành `cinema-ai-demo`.
+
+```powershell
+python scripts/ai/restore_knowledge.py --check
+if ($LASTEXITCODE -ne 0) { throw 'Invalid knowledge snapshot' }
+$stack = @('--env-file', '.env.microservices', '-p', 'backend')
+docker compose @stack up -d --wait neo4j
+if ($LASTEXITCODE -ne 0) { throw 'Neo4j is not ready' }
+docker compose @stack cp pipelines/knowledge/snapshot/graph/demo.cypher neo4j:/tmp/demo.cypher
+if ($LASTEXITCODE -ne 0) { throw 'Cannot copy graph snapshot' }
+docker compose @stack exec -T neo4j sh -c 'NEO4J_PASSWORD="${NEO4J_AUTH#*/}" cypher-shell -a bolt://localhost:7687 -u neo4j -f /tmp/demo.cypher'
+```
+
+Sau đó [nhập và duyệt ba tài liệu trong AI Service](../pipelines/knowledge/README.md#nạp-vào-chatbot-trên-máy-mới). Nạp đồ thị không tự công bố tài liệu.
+
+## Tạo bản đồ thị từ nguồn cho nghiên cứu
 
 Dùng môi trường Python nghiên cứu đã cài AI Service và các thư viện chuẩn bị nguồn. Máy mới chạy `python scripts/ai/restore_knowledge.py` để lấy PDF, ba bản trích xuất và Cypher từ gói đã lưu trong Git; xem [hướng dẫn KB](../pipelines/knowledge/README.md). Khi muốn trích lại từ đầu, tải và kiểm checksum PDF bằng `scripts/ai/fetch_knowledge_sources.py`, rồi chạy ba lệnh trích xuất trong [runbook](AI_RUNBOOK.md#5-kb-đa-nguồn-và-sách-pdf).
 
@@ -10,7 +31,7 @@ Từ thư mục gốc, chọn tên project Compose của môi trường demo. C�
 $py = '.local/ai-venv/Scripts/python.exe'
 $demoProject = 'cinema-graph-demo'
 $env:AI_GRAPH_URI = 'bolt://127.0.0.1:17687'
-$graphCompose = @('--env-file', '.env.microservices', '-p', $demoProject, '-f', 'compose.yml', '-f', 'compose.ai-graph.yml')
+$graphCompose = @('--env-file', '.env.microservices', '-p', $demoProject, '-f', 'compose.yml')
 docker compose @graphCompose up -d --wait neo4j
 $documents = @('--document', '.local/knowledge/film-book.json', '--document', '.local/knowledge/cinematography-summary.json', '--document', '.local/knowledge/booking-guide.json')
 $curation = 'pipelines/knowledge/graph-curation.v1.json'
@@ -21,7 +42,7 @@ $env:AI_GRAPH_RELEASE_ID = ($build | ConvertFrom-Json).release_id
 
 Tệp xuất `demo.cypher` chạy được với `cypher-shell`. Bộ dữ liệu đầu gồm năm phát biểu có đoạn bằng chứng khớp dữ liệu trích xuất, từ sách Open SUNY, bản tóm tắt Wikibooks và hướng dẫn đặt vé. Mỗi bản đồ thị có ID theo nội dung. Chạy lại cùng đầu vào giữ nguyên số phát biểu. [Danh mục nguồn và quyền sử dụng](../pipelines/knowledge/sources.json) · [Cypher nhập dữ liệu](../services/ai-service/src/ai_service/cypher/import.cypher).
 
-Để ghép vào môi trường demo đã cấu hình, thêm `compose.ai-graph.yml` vào bộ tệp Compose đang dùng, cung cấp `AI_GRAPH_PASSWORD` và `AI_GRAPH_RELEASE_ID`, rồi build và khởi động lại AI Service để migration `ai_003` chạy trước API. Nhập ba tài liệu vào AI Service và duyệt trong quản trị. Tệp Cypher tự nó không cấp quyền cho chatbot trích dẫn.
+Để dùng đồ thị mới, lưu `AI_GRAPH_PASSWORD` và `AI_GRAPH_RELEASE_ID` tương ứng vào `.env.microservices` của đúng project rồi khởi động lại AI Service bằng Compose. Nhập ba tài liệu vào AI Service và duyệt trong quản trị.
 
 Cấu hình graph dùng BM25 cho phần truy xuất văn bản. Có thể đặt `AI_GRAPH_RETRIEVAL_STRATEGY` khi cần chạy với cấu hình khác. Hai cấu hình trong phép so sánh phát triển dùng cùng giới hạn ba đoạn và cùng bước chuẩn hóa truy vấn Anh–Việt.
 
@@ -76,14 +97,13 @@ Hai artifact pilot phim đã được chia sẻ qua Git LFS trong `pipelines/mod
 - Thư mục LR cần `metadata.json` và `model.joblib`.
 - Thư mục ViSoBERT cần `metadata.json`, `config.json`, `model.safetensors` và các file tokenizer đã lưu cùng model. Có thể bỏ các thư mục checkpoint huấn luyện.
 
-Khi Gateway và cơ sở dữ liệu Review đã chạy, đặt `$runtimeCompose` theo tên project, tệp môi trường và danh sách tệp Compose của hệ thống đang chạy. Thêm `compose.ai-sentiment-demo.yml` sau các tệp đó cho phiên demo.
+Compose mặc định đã cấu hình cả hai mô hình. Khi Gateway và cơ sở dữ liệu Review đã chạy, có thể cập nhật riêng các dịch vụ Review bằng lệnh sau.
 
 ```powershell
 $env:REVIEW_DEMO_LR_ARTIFACT = (Resolve-Path 'pipelines/models/sentiment-demo/lr').Path
 $env:REVIEW_DEMO_VISOBERT_ARTIFACT = (Resolve-Path 'pipelines/models/sentiment-demo/visobert').Path
 $runtimeCompose = @('--env-file', '.env.microservices', '-p', 'backend', '-f', 'compose.yml')
-$sentimentCompose = $runtimeCompose + @('-f', 'compose.ai-sentiment-demo.yml')
-docker compose @sentimentCompose up -d --no-deps --build --wait gateway review-service review-worker
+docker compose @runtimeCompose up -d --no-deps --build --wait review-service review-worker
 ```
 
 Gọi API demo bằng access token của tài khoản có quyền `reviews.moderate`:

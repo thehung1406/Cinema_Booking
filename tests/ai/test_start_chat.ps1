@@ -20,7 +20,9 @@ function Start-Process { throw 'Tests must not start processes' }
 if ($global:chatTestStartup.Count -ne 3 -or
     $global:chatTestStartup[1] -notcontains 'build' -or
     $global:chatTestStartup[2] -notcontains 'up' -or
-    $global:chatTestStartup[2] -notcontains 'ai-service') {
-    throw 'Expected Docker version, owner build, and owner startup including AI Service'
+    $global:chatTestStartup[2] -notcontains 'ai-service' -or
+    $global:chatTestStartup[1] -notcontains 'review-worker' -or
+    $global:chatTestStartup[2] -notcontains 'review-worker') {
+    throw 'Expected Docker version, owner build, and startup including AI Service and sentiment worker'
 }
 Write-Output 'Chat startup check passed.'

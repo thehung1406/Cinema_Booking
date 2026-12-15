@@ -43,7 +43,7 @@ Giữ đúng project name và bộ tệp Compose của máy đang dùng; ví d�
 
 Mở **Quản trị → Tài liệu** (`/admin/documents`), kiểm tra nội dung/nguồn rồi duyệt từng tài liệu bằng tài khoản có quyền `knowledge.manage`. Chatbot chỉ truy vấn tài liệu được duyệt và đã đến ngày hiệu lực. Lệnh nhập không tự duyệt hay sao chép quyết định duyệt từ máy tác giả.
 
-Nếu KB đã có nguồn, dùng quy trình tạo phiên bản tại [runbook KB](../../docs/AI_RUNBOOK.md#5-kb-đa-nguồn-và-sách-pdf), không dùng lệnh nhập mới để thay bản đã công bố. Muốn bật Neo4j, làm theo [hướng dẫn graph](../../docs/AI_GRAPH_DEMO.md); sau restore không cần tải/trích xuất lại tài liệu. Bản Cypher trong snapshot được tạo từ đúng ba tài liệu trên, ID release nằm trong `snapshot/manifest.json`. Graph là tùy chọn; truy xuất văn bản vẫn dùng PostgreSQL.
+Nếu KB đã có nguồn, dùng quy trình tạo phiên bản tại [runbook KB](../../docs/AI_RUNBOOK.md#5-kb-đa-nguồn-và-sách-pdf), không dùng lệnh nhập mới để thay bản đã công bố. Để nạp đồ thị vào Neo4j, làm theo [hướng dẫn graph](../../docs/AI_GRAPH_DEMO.md); sau restore không cần tải/trích xuất lại tài liệu. Bản Cypher trong snapshot được tạo từ đúng ba tài liệu trên, ID release nằm trong `snapshot/manifest.json`. Compose tự động chạy Neo4j. Truy xuất văn bản vẫn dùng PostgreSQL.
 
 Không phải bản sao database đang chạy trên máy tác giả. Các thay đổi chỉ tồn tại trong quản trị/database, trạng thái duyệt và lịch sử phiên bản chưa được xuất vào snapshot này. Giá, ghế, suất chiếu và đơn hàng phải lấy từ các dịch vụ nghiệp vụ của máy mới.
 

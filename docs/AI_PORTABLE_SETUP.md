@@ -11,6 +11,8 @@ Cần Git, Python 3.11/3.12 và Docker Compose. Windows/macOS dùng Docker Deskt
 Từ thư mục repository vừa pull:
 
 ```text
+git lfs pull
+python scripts/ai/check_sentiment_models.py
 python scripts/ai/local_stack.py prepare
 ```
 
@@ -35,11 +37,11 @@ python scripts/ai/local_stack.py demo
 
 Ví dụ thử “Tối mai tôi muốn xem phim hài, hai người, tổng dưới 200k”. Trường `mode` trong phản hồi cho biết yêu cầu có dùng planner hay đi theo luồng tra cứu khi API lỗi hoặc hết thời gian.
 
-Tắt nhưng giữ dữ liệu: `python scripts/ai/local_stack.py stop`. Không dùng `down -v` để xử lý lỗi. Các cổng mặc định 5173/8080/8082–8087 cần chưa bị ứng dụng khác chiếm.
+Tắt nhưng giữ dữ liệu: `python scripts/ai/local_stack.py stop`. Không dùng `down -v` để xử lý lỗi. Các cổng mặc định 5173/8080/8082–8087/17474/17687 cần chưa bị ứng dụng khác chiếm.
 
 ## Phạm vi profile và hệ thống đầy đủ
 
-`compose.ai-local.yml` là profile phát triển chatbot/chọn ghế. Nó chạy Identity, Catalog, Cinema, Booking, Review, AI, gateway và web. Nó chưa bật Payment/Reporting/Notification; cấu hình mới giữ writer tài chính và sentiment production tắt. Không nhận profile này là toàn bộ luồng thanh toán/báo cáo đã sẵn sàng.
+`compose.ai-local.yml` phục vụ phát triển chatbot và chọn ghế. `local_stack.py up` chạy Identity, Catalog, Cinema, Booking, Review, worker cảm xúc, AI, Neo4j, gateway và web. Nếu cấu hình cũ có `REVIEW_SENTIMENT_BACKEND=disabled`, bỏ dòng này để dùng LR và ViSoBERT. Trên máy mới, [nạp đồ thị một lần](AI_GRAPH_DEMO.md) với tên project `cinema-ai-demo`.
 
 Để chạy toàn bộ dự án, dùng quy trình khởi tạo chín owner, snapshot Reporting và cấu hình Payment/Notification ở [runtime đầy đủ](runbooks/final-runtime.md). Chỉ dùng quy trình khởi tạo DB mới khi volume trống.
 

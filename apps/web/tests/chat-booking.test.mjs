@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { attemptScope } from '../src/services/checkoutAttempt.js';
-import { bookingCommand, checkoutPayload, seatIdsForCommand, shouldInterceptBookingCommand, showtimeAtClock } from '../src/services/chatBooking.js';
+import { bookingCommand, checkoutPayload, seatIdsForCommand, shouldInterceptBookingCommand, showtimeAtClock,
+  seatMapTarget, showtimeAtOrdinal } from '../src/services/chatBooking.js';
 
 test('recognizes ordinal and seat commands without intercepting general questions', () => {
   assert.deepEqual(bookingCommand('Suất thứ hai, ghế a5 A6'), { ordinal: 2, seatNames: ['A5', 'A6'] });
@@ -28,6 +29,46 @@ const schedule = {
     { id: 'showtime:83', title: 'Suất 14:00', url: '/seat-selection/83' },
   ],
 };
+
+test('seat map requests open a picker without selecting or holding any seats', () => {
+  for (const message of ['đưa tôi danh sách ghế để tôi chonk', 'Cho tôi xem danh sách ghế để tôi chọn',
+    'Xem sơ đồ ghế', 'Cho mình chọn ghế nhé!', 'hien thi ghe trong', 'Tôi muốn chọn ghế', 'Sơ đồ ghế suất này',
+    'Hiển thị danh sách ghế cho tôi chọn', 'Mở sơ đồ ghế cho tôi với']) {
+    assert.deepEqual(bookingCommand(message), { seatMap: true, ordinal: null, seatNames: [] }, message);
+  }
+  assert.equal(bookingCommand('Cho xem sơ đồ ghế suất 19h30').clock, '19:30');
+  assert.equal(bookingCommand('Xem danh sách ghế suất thứ hai').ordinal, 2);
+  for (const message of ['Còn bao nhiêu ghế?', 'Giá ghế VIP?', 'Cách chọn ghế', 'Không muốn chọn ghế',
+    'Sơ đồ ghế của rạp khác ngày mai', 'Chọn ghế A5 giúp tôi', 'Cho xem sơ đồ ghế suất thứ hai, ghế A5']) {
+    assert.equal(bookingCommand(message), null, message);
+  }
+});
+
+test('the current seat map uses one unambiguous showtime and respects changed filters', () => {
+  const context = { showtime_id: 310, party_size: 2, film_id: 1 };
+  const availability = { role: 'assistant', status: 'ok', context, tool: 'get_seat_availability',
+    sources: [{ id: 'seats:310', kind: 'live', url: '/seat-selection/310' }] };
+  assert.deepEqual(seatMapTarget(availability, context), { showtime_id: 310, party_size: 2 });
+  assert.equal(seatMapTarget({ ...availability, sources: [] }, context).showtime_id, 310);
+  assert.equal(seatMapTarget(availability, { ...context, film_id: 2, showtime_id: null }), undefined);
+  assert.equal(seatMapTarget({ ...availability, status: 'needs_clarification' }, context), undefined);
+  assert.equal(seatMapTarget({ ...availability, sources: [{ id: 'seats:310', url: '/seat-selection/999' }] }, context), undefined);
+  assert.equal(seatMapTarget({ ...availability, sources: [...availability.sources,
+    { id: 'seats:311', kind: 'live', url: '/seat-selection/311' }] }, context), undefined);
+  assert.equal(seatMapTarget({ ...availability, sources: [
+    { id: 'price:1', url: '/seat-selection/311' }, { id: 'price:2', url: '/seat-selection/310' }] }, context), undefined);
+  assert.equal(seatMapTarget(schedule, {}), undefined);
+  assert.equal(seatMapTarget({ ...schedule, sources: schedule.sources.slice(0, 1) }, schedule.context).showtime_id, 80);
+  const card = { showtime_id: 11, url: '/seat-selection/11', party_size: 3 };
+  assert.equal(seatMapTarget({ cards: [card] }, {}), card);
+  assert.equal(seatMapTarget({ cards: [card], has_more: true }, {}), undefined);
+});
+
+test('multi-step lookups keep schedule choices for clock and ordinal selection', () => {
+  const mixed = { ...schedule, tool: 'get_seat_availability', showtime_options: true };
+  assert.equal(showtimeAtOrdinal([mixed], 2).showtime_id, 83);
+  assert.equal(showtimeAtClock([mixed], '10:00').showtime_id, 80);
+});
 
 test('selects the clock from owner showtime sources rather than generated prose', () => {
   const messages = [schedule, { role: 'user', answer: 'tôi muốn xem suất 10 giờ' }];
