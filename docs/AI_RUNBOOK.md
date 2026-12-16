@@ -176,13 +176,17 @@ Lặp cho hai nguồn còn lại. CLI này chỉ tạo draft. Với nguồn đã
 
 Trang quản trị cho xem chunk, metadata, trang PDF; thử lexical/BM25/dense/hybrid/rerank và xem nguồn/điểm/độ trễ. PDF sửa bằng pipeline nhập để giữ provenance. Thu hồi duyệt làm tài liệu mất khỏi truy xuất tiếp theo. Giá/ghế/suất sống trong owner API, không chép vào KB tĩnh.
 
-### Embedding và tùy chọn reranker
+### Embedding, pgvector và tùy chọn reranker
+
+Trong Compose mặc định, `ai-embedding` (`services/ai-service/Dockerfile.embedding`, image `cinema-ai-embedding:local`) chạy `intfloat/multilingual-e5-small` (revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`) trên CPU tại cổng nội bộ `8011`. `ai-db` dùng `pgvector/pgvector:0.8.0-pg15`, lưu vector 384 chiều trong `ai_chunk_embeddings` có chỉ mục HNSW cosine (migration `ai_004`). Job `ai-vector-index` tự động bổ sung vector còn thiếu mỗi lần chạy `docker compose up -d`.
+
+Khi cần chạy tiến trình inference ngoài Docker (ví dụ replay hoặc bật GPU reranker):
 
 ```powershell
 & $py -m ml.serve_retrieval --revision 614241f622f53c4eeff9890bdc4f31cfecc418b3 --port 8011
 ```
 
-Runtime bind localhost, nạp model pinned, batch passage và cache trong RAM; endpoint `/similarity`, `/rerank`, `/health/ready`. Server CPU port 8011 không cấu hình reranker; nếu gọi `/rerank` ở server đó thì unavailable. Ngày 04/11 đã tải và chạy BGE reranker thật trên GPU ở private port 8012:
+Runtime bind localhost, nạp model pinned, batch passage và cache trong RAM; endpoint `/embed`, `/similarity`, `/rerank`, `/health/ready`. Server CPU port 8011 không cấu hình reranker; nếu gọi `/rerank` ở server đó thì unavailable. Ngày 04/11 đã tải và chạy BGE reranker thật trên GPU ở private port 8012:
 
 ```powershell
 $gpuPy = '.local/research-cuda/Scripts/python.exe'
@@ -203,13 +207,13 @@ Trace có runtime health và digest Qwen bên cạnh request/response thật. Ca
 
 `--pilot` chỉ duyệt tạm trong SQLite RAM riêng để kiểm tra pipeline, không sửa trạng thái file hoặc DB dự án. Bộ câu hỏi kèm repo do AI soạn, chưa phải gold benchmark. Đánh giá chính thức bỏ `--pilot`, dùng corpus đã duyệt và câu hỏi do người duyệt có reviewer/source/license/group_id, expected source_id/version/pages. Báo Recall@k/MRR/nDCG@k, query không trả lời được, latency và trace; không tự nhận đã đo độ đúng của câu trả lời sinh.
 
-Dense similarity dương chưa phải ngưỡng đủ căn cứ. Cần gold/hard negative để hiệu chỉnh answerability/rerank và người đánh giá groundedness. Mặc định runtime vẫn lexical; không bật dense cho khách chỉ dựa vào vài câu pilot.
+Dense similarity dương chưa phải ngưỡng đủ căn cứ. Cần gold/hard negative để hiệu chỉnh ngưỡng lọc vector/rerank và người đánh giá groundedness. Trong Compose hiện hành, mặc định truy xuất là `hybrid` (BM25 + pgvector HNSW RRF + Neo4j) và tự lùi về BM25 kèm `retrieval_fallback` nếu `ai-embedding` lỗi; `config.py` vẫn giữ `lexical` làm mặc định nội bộ khi chạy độc lập ngoài Compose.
 
 ## 6. Chat và runtime ứng dụng
 
-Theo [runbook runtime chung](runbooks/final-runtime.md) khi chạy toàn bộ dự án. Migration owner hiện dùng AI `ai_003` và Review `review_003`. Migrate trước API/worker mới.
+Theo [runbook runtime chung](runbooks/final-runtime.md) khi chạy toàn bộ dự án. Migration owner hiện dùng AI `ai_004` (tạo extension `vector`, bảng `ai_chunk_embeddings` và chỉ mục HNSW) và Review `review_003`. Migrate trước API/worker mới. Nếu nâng cấp volume `aidata` cũ từ `postgres:15-alpine`, chạy `docker compose --env-file .env.microservices exec ai-db reindexdb -U ai_owner -d cinema_ai` sau lần đổi image đầu tiên.
 
-Compose mặc định đặt `AI_LLM_PROVIDER=disabled`. Để bật LLM, đặt các biến sau trong cấu hình riêng và điền khóa API.
+Compose mặc định đặt `AI_LLM_PROVIDER=openai`, `AI_GRAPH_RETRIEVAL_STRATEGY=hybrid` và `AI_EMBEDDING_URL=http://ai-embedding:8011`. Cần điền `AI_OPENAI_API_KEY` trong `.env.microservices` (hoặc đặt `AI_LLM_PROVIDER=disabled` nếu máy demo chưa có khóa API).
 
 ```dotenv
 AI_LLM_PROVIDER=openai
@@ -217,12 +221,13 @@ AI_OPENAI_MODEL=gpt-4.1-mini
 AI_OPENAI_API_KEY=
 AI_LLM_BASE_URL=
 AI_LLM_TIMEOUT_SECONDS=8
-AI_RETRIEVAL_STRATEGY=lexical
-AI_EMBEDDING_URL=
+AI_RETRIEVAL_STRATEGY=hybrid
+AI_GRAPH_RETRIEVAL_STRATEGY=hybrid
+AI_EMBEDDING_URL=http://ai-embedding:8011
 AI_RERANKER_URL=
 ```
 
-Để trống `AI_LLM_BASE_URL` sẽ dùng `https://api.openai.com/v1`. Nếu thử dense trong Docker Desktop, cấu hình origin embedding mà AI container truy cập được.
+Để trống `AI_LLM_BASE_URL` sẽ dùng `https://api.openai.com/v1`. Trong Compose mặc định, `ai-service` kết nối nội bộ tới `http://ai-embedding:8011`; chỉ cần đổi `AI_EMBEDDING_URL` nếu trỏ sang server inference ngoài Docker.
 
 `AI_WRITES_ENABLED` và credential owner theo runtime chung.
 

@@ -18,7 +18,7 @@ docker compose --env-file .env.microservices -f compose.yml build
 
 **Môi trường đã chuyển đổi hoặc bootstrap xong:** Khởi động và kiểm tra runtime.
 
-`compose.yml` tự bật Neo4j, kết nối AI Service và chạy `review-worker` với LR và ViSoBERT. Các lần chạy sau dùng lại volume và mô hình đã tải. Nếu nâng cấp từ bản cũ thiếu `AI_GRAPH_PASSWORD` hoặc `AI_GRAPH_RELEASE_ID`, chạy lại `python scripts/dev/prepare_messaging.py` trước khi khởi động. Với volume Neo4j cũ, giữ đúng mật khẩu và ID đã dùng. Bỏ dòng `REVIEW_SENTIMENT_BACKEND=disabled` nếu từng tắt phân tích và bảo đảm `REVIEW_WRITES_ENABLED=true` trên môi trường đã cho phép ghi.
+`compose.yml` tự bật Neo4j, `ai-embedding` (E5 CPU), job `ai-vector-index` (backfill vector vào `ai-db` pgvector, mặc định `hybrid`), LLM (`AI_LLM_PROVIDER=openai`, cần điền `AI_OPENAI_API_KEY` trong `.env.microservices` hoặc đặt `disabled` nếu chạy không khóa) và `review-worker` với LR và ViSoBERT. Các lần chạy sau dùng lại volume và mô hình đã tải. Nếu nâng cấp từ bản cũ thiếu `AI_GRAPH_PASSWORD` hoặc `AI_GRAPH_RELEASE_ID`, chạy lại `python scripts/dev/prepare_messaging.py` trước khi khởi động; nếu nâng cấp volume `aidata` từ `postgres:15-alpine` sang `pgvector/pgvector:0.8.0-pg15`, chạy `docker compose --env-file .env.microservices exec ai-db reindexdb -U ai_owner -d cinema_ai` sau lần khởi động đầu tiên. Với volume Neo4j cũ, giữ đúng mật khẩu và ID đã dùng. Bỏ dòng `REVIEW_SENTIMENT_BACKEND=disabled` nếu từng tắt phân tích và bảo đảm `REVIEW_WRITES_ENABLED=true` trên môi trường đã cho phép ghi.
 
 ```powershell
 docker compose --env-file .env.microservices -f compose.yml up -d

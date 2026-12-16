@@ -2,7 +2,7 @@
 
 ## Khởi động mặc định
 
-`docker compose --env-file .env.microservices up -d` khởi động Neo4j, AI Service và worker cảm xúc. AI Service chờ Neo4j sẵn sàng. Giữ nguyên project, volume `ai-graph-data`, mật khẩu và ID của đồ thị đã nạp khi chạy lại.
+`docker compose --env-file .env.microservices up -d` khởi động Neo4j, `ai-embedding` (E5), job `ai-vector-index` (backfill vector vào pgvector), AI Service và worker cảm xúc. AI Service chờ `ai-migrate`, `ai-redis`, `ai-embedding` và Neo4j sẵn sàng. Giữ nguyên project, volume `ai-graph-data`, mật khẩu và ID của đồ thị đã nạp khi chạy lại.
 
 ### Nạp snapshot lần đầu trên volume mới
 
@@ -44,7 +44,7 @@ Tệp xuất `demo.cypher` chạy được với `cypher-shell`. Bộ dữ liệ
 
 Để dùng đồ thị mới, lưu `AI_GRAPH_PASSWORD` và `AI_GRAPH_RELEASE_ID` tương ứng vào `.env.microservices` của đúng project rồi khởi động lại AI Service bằng Compose. Nhập ba tài liệu vào AI Service và duyệt trong quản trị.
 
-Cấu hình graph dùng BM25 cho phần truy xuất văn bản. Có thể đặt `AI_GRAPH_RETRIEVAL_STRATEGY` khi cần chạy với cấu hình khác. Hai cấu hình trong phép so sánh phát triển dùng cùng giới hạn ba đoạn và cùng bước chuẩn hóa truy vấn Anh–Việt.
+Cấu hình graph mặc định trong `compose.ai-graph.yml` dùng `hybrid` (BM25 + pgvector HNSW RRF) cho phần truy xuất văn bản, và tự lùi về `bm25` nếu `ai-embedding` gián đoạn. Có thể đặt `AI_GRAPH_RETRIEVAL_STRATEGY=bm25` khi cần chạy lại cấu hình chỉ dùng từ khóa như đợt đo so sánh bên dưới. Hai cấu hình trong phép so sánh phát triển dùng cùng giới hạn ba đoạn và cùng bước chuẩn hóa truy vấn Anh–Việt.
 
 ## Kịch bản kiểm chứng
 
@@ -78,7 +78,7 @@ Cấu hình `AI_OPENAI_API_KEY` và tùy chọn `AI_OPENAI_MODEL` hoặc `AI_LLM
 & $py scripts/ai/evaluate_rag.py --pilot --gold pipelines/knowledge/rag-development-v2.jsonl --corpus .local/knowledge/film-book.json .local/knowledge/cinematography-summary.json .local/knowledge/booking-guide.json --strategies bm25 bm25+graph --output .local/knowledge/graph/retrieval-pilot-revised.json
 ```
 
-Trên 24 câu phát triển, Recall@3 trên các câu có bằng chứng chuẩn tăng từ 0,786 lên 0,857 sau khi giữ kết quả văn bản xếp đầu và dùng graph để mở rộng nguồn. MRR@3 tăng từ 0,702 lên 0,726. Trung vị độ trễ truy xuất trong lượt đo này tăng từ 12,1 lên 33,7 ms. Cả hai cấu hình vẫn trả ứng viên truy xuất ở cả 10 câu thiếu đáp án.
+Trên 24 câu phát triển (đợt đo trước khi bổ sung pgvector, so sánh `bm25` và `bm25+graph`), Recall@3 trên các câu có bằng chứng chuẩn tăng từ 0,786 lên 0,857 sau khi giữ kết quả văn bản xếp đầu và dùng graph để mở rộng nguồn. MRR@3 tăng từ 0,702 lên 0,726. Trung vị độ trễ truy xuất trong lượt đo này tăng từ 12,1 lên 33,7 ms. Cả hai cấu hình vẫn trả ứng viên truy xuất ở cả 10 câu thiếu đáp án. Cần chạy lại `evaluate_rag.py` với chiến lược `hybrid` nếu muốn so sánh định lượng trực tiếp với cấu hình mặc định hiện hành.
 
 Ở lượt sinh với Qwen3:4b, bản đầu của cả hai cấu hình đều có một ca trả mã đoạn nguồn không tồn tại. Sau khi giới hạn các mã hợp lệ trong schema đầu ra, cả hai chạy xong 24/24 ca, có câu trả lời ở 14 ca dự kiến trả lời được và từ chối cả 10 ca thiếu căn cứ. Phiếu điểm đúng, đủ căn cứ và trích dẫn còn chờ người chấm. Trace của ca demo Open SUNY + Wikibooks ghi hai đoạn thực sự được Qwen trích.
 

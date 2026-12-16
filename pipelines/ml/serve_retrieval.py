@@ -6,6 +6,7 @@ import threading
 
 
 def create_app(model_id, revision, reranker=None, reranker_revision=None, device=None, fp16=False):
+    from typing import Literal
     from fastapi import FastAPI, HTTPException
     from pydantic import BaseModel, Field
     import numpy as np
@@ -27,6 +28,10 @@ def create_app(model_id, revision, reranker=None, reranker_revision=None, device
     class Request(BaseModel):
         query: str = Field(min_length=1, max_length=2000)
         texts: list[str] = Field(min_length=1, max_length=1000)
+
+    class EmbedRequest(BaseModel):
+        texts: list[str] = Field(min_length=1, max_length=1000)
+        kind: Literal["query", "passage"] = "passage"
 
     cache = OrderedDict()
 
@@ -50,6 +55,17 @@ def create_app(model_id, revision, reranker=None, reranker_revision=None, device
             raise HTTPException(422, "Inference request too large")
         if not slot.acquire(blocking=False):
             raise HTTPException(503, "Inference busy")
+
+    @app.post("/embed")
+    def embed(body: EmbedRequest):
+        if any(not text.strip() for text in body.texts):
+            raise HTTPException(422, "Embedding texts must not be empty")
+        validate(body)
+        try:
+            vectors = [list(map(float, vector)) for vector in encode_many(body.texts, body.kind)]
+            return dict(vectors=vectors, model=model_id, revision=revision, dim=len(vectors[0]) if vectors else 0)
+        finally:
+            slot.release()
 
     @app.post("/similarity")
     def similarity(body: Request):

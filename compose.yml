@@ -106,7 +106,8 @@ services:
         - CMD-SHELL
         - pg_isready -U ai_owner -d cinema_ai
       timeout: 3s
-    image: postgres:15-alpine
+    # PostgreSQL 15 + pgvector for the persistent dense chunk index (migration ai_004).
+    image: pgvector/pgvector:0.8.0-pg15
     networks:
       backend: null
     volumes:
@@ -142,6 +143,48 @@ services:
     extends:
       file: compose.ai-graph.yml
       service: neo4j
+  ai-embedding:
+    build:
+      context: .
+      dockerfile: services/ai-service/Dockerfile.embedding
+    image: cinema-ai-embedding:local
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8011/health/ready', timeout=5)
+      interval: 10s
+      timeout: 8s
+      retries: 30
+      start_period: 60s
+    networks:
+      backend: null
+    restart: 'no'
+  ai-vector-index:
+    # One-shot backfill: embeds approved chunks that have no vector for the current model yet.
+    build:
+      context: .
+      dockerfile: services/ai-service/Dockerfile
+    command:
+      - python
+      - -m
+      - ai_service.reindex_vectors
+    depends_on:
+      ai-migrate:
+        condition: service_completed_successfully
+        required: true
+      ai-embedding:
+        condition: service_healthy
+        required: true
+    environment:
+      AI_DATABASE_URL: postgresql+psycopg2://ai_owner:${AI_DB_PASSWORD}@ai-db:5432/cinema_ai
+      AI_REDIS_URL: redis://ai-redis:6379/0
+      AI_EMBEDDING_URL: ${AI_EMBEDDING_URL:-http://ai-embedding:8011}
+    networks:
+      backend: null
+    image: cinema-ai:local
+    restart: 'no'
   ai-service:
     extends:
       file: compose.ai-graph.yml
@@ -156,18 +199,21 @@ services:
       ai-redis:
         condition: service_healthy
         required: true
+      ai-embedding:
+        condition: service_healthy
+        required: true
     environment:
       AI_CONTEXT_TTL_SECONDS: ${AI_CONTEXT_TTL_SECONDS:-1800}
       AI_DATABASE_URL: postgresql+psycopg2://ai_owner:${AI_DB_PASSWORD}@ai-db:5432/cinema_ai
       AI_IDENTITY_ORIGIN: http://identity-service:8084
-      AI_LLM_PROVIDER: ${AI_LLM_PROVIDER:-disabled}
+      AI_LLM_PROVIDER: ${AI_LLM_PROVIDER:-openai}
       AI_LLM_BASE_URL: ${AI_LLM_BASE_URL:-}
       AI_LLM_TIMEOUT_SECONDS: ${AI_LLM_TIMEOUT_SECONDS:-8}
       AI_OPENAI_API_KEY: ${AI_OPENAI_API_KEY:-}
       AI_OPENAI_MODEL: ${AI_OPENAI_MODEL:-gpt-4.1-mini}
       AI_REACT_LOOKUP_ENABLED: ${AI_REACT_LOOKUP_ENABLED:-true}
       AI_PAYMENT_ORIGIN: ${AI_PAYMENT_ORIGIN:-http://payment-service:8088}
-      AI_EMBEDDING_URL: ${AI_EMBEDDING_URL:-}
+      AI_EMBEDDING_URL: ${AI_EMBEDDING_URL:-http://ai-embedding:8011}
       AI_RERANKER_URL: ${AI_RERANKER_URL:-}
       AI_REDIS_URL: redis://ai-redis:6379/0
       AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-10}

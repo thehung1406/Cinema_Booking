@@ -87,7 +87,7 @@ services:
       timeout: 3s
       retries: 20
   ai-db-test:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:0.8.0-pg15
     environment:
       POSTGRES_USER: ai_test
       POSTGRES_PASSWORD: ai-test-only

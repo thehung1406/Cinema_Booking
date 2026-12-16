@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import select
 from .models import KnowledgeDocument, KnowledgeChunk, KnowledgeRevision, utcnow
 from .rag import safe_source_url, upsert_document, EMBEDDING_VERSION
+from .vector_index import EMBEDDING_DIMENSIONS, try_index_document
 
 def get(db, model, key, *, lock=False):
     stmt = select(model).where(model.id == key)
@@ -109,7 +110,7 @@ def replace_document(db, doc, data, default_graph_release=""):
     return upsert_document(db, data)
 
 
-def document_write(db, body, default_graph_release=""):
+def document_write(db, body, default_graph_release="", *, embedding_url="", embedding_dimensions=EMBEDDING_DIMENSIONS):
     doc = lock_document_source(db, body.source_id)
     if doc and (body.expected_updated_at is None or utc(doc.updated_at) != utc(body.expected_updated_at)):
         raise HTTPException(409, "Tài liệu đã thay đổi; tải lại trước khi cập nhật")
@@ -124,6 +125,10 @@ def document_write(db, body, default_graph_release=""):
     except Exception:
         db.rollback()
         raise
+    if embedding_url:
+        doc_id = doc.id
+        try_index_document(db, doc_id, embedding_url, dimensions=embedding_dimensions)
+        db.refresh(doc)
     return doc
 
 
@@ -134,7 +139,7 @@ def require_publishable_source_url(value: str) -> str:
         raise HTTPException(422, "Đường dẫn nguồn phải dùng HTTPS hoặc là đường dẫn nội bộ hợp lệ") from exc
 
 
-def document_approve(db, document_id, body, default_graph_release=""):
+def document_approve(db, document_id, body, default_graph_release="", *, embedding_url="", embedding_dimensions=EMBEDDING_DIMENSIONS):
     doc = get(db, KnowledgeDocument, document_id, lock=True)
     if doc.version != body.version or utc(doc.updated_at) != utc(body.expected_updated_at):
         raise HTTPException(409, "Phiên bản tài liệu đã thay đổi; cần xem và duyệt lại")
@@ -146,7 +151,11 @@ def document_approve(db, document_id, body, default_graph_release=""):
     if body.approved:
         doc.provenance = pin_graph_release(doc.provenance, default_graph_release)
     doc.approved, doc.updated_at = body.approved, utcnow()
-    return save(db, doc)
+    saved = save(db, doc)
+    if body.approved and embedding_url:
+        try_index_document(db, saved.id, embedding_url, dimensions=embedding_dimensions)
+        db.refresh(saved)
+    return saved
 
 
 def document_delete(db, document_id):

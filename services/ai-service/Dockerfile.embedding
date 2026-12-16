@@ -1,0 +1,15 @@
+# CPU embedding service for hybrid RAG (multilingual-e5-small, 384 dimensions).
+FROM python:3.11-slim
+ARG EMBEDDING_MODEL=intfloat/multilingual-e5-small
+ARG EMBEDDING_REVISION=614241f622f53c4eeff9890bdc4f31cfecc418b3
+ENV PYTHONPATH=/app PYTHONUTF8=1 HF_HOME=/models \
+    EMBEDDING_MODEL=${EMBEDDING_MODEL} EMBEDDING_REVISION=${EMBEDDING_REVISION}
+RUN pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir "sentence-transformers==3.4.1" "transformers==4.57.1" \
+    fastapi==0.128.0 uvicorn==0.24.0 "numpy<3"
+# Bake the pinned model into the image so the container starts without network access.
+RUN python -c "import os; from sentence_transformers import SentenceTransformer; SentenceTransformer(os.environ['EMBEDDING_MODEL'], revision=os.environ['EMBEDDING_REVISION'], device='cpu')"
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+COPY pipelines/ml/__init__.py pipelines/ml/serve_retrieval.py /app/ml/
+EXPOSE 8011
+CMD ["sh", "-c", "exec python -m ml.serve_retrieval --model \"$EMBEDDING_MODEL\" --revision \"$EMBEDDING_REVISION\" --device cpu --host 0.0.0.0 --port 8011"]

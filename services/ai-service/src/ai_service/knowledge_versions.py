@@ -9,6 +9,7 @@ from .documents import archive_current, get, pin_graph_release, require_new_vers
 from .graph import normalize_excerpt
 from .models import KnowledgeDocument, KnowledgeRevision, utcnow
 from .rag import chunk_segments, upsert_document
+from .vector_index import EMBEDDING_DIMENSIONS, try_index_document
 
 
 def revision_list(db, document_id):
@@ -84,7 +85,7 @@ def validate_graph_revision(graph, payload):
         raise HTTPException(409, "Bản phát hành đồ thị chưa có bằng chứng khớp phiên bản tài liệu")
 
 
-def publish(db, document_id, revision_id, body, user_id, graph):
+def publish(db, document_id, revision_id, body, user_id, graph, *, embedding_url="", embedding_dimensions=EMBEDDING_DIMENSIONS):
     current = get(db, KnowledgeDocument, document_id)
     revision = get(db, KnowledgeRevision, revision_id)
     if revision.document_id != document_id:
@@ -114,4 +115,7 @@ def publish(db, document_id, revision_id, body, user_id, graph):
     revision.published_at, revision.published_by = document.updated_at, user_id
     db.commit()
     db.refresh(document)
-    return document.model_dump()
+    dumped = document.model_dump()
+    if embedding_url:
+        try_index_document(db, document.id, embedding_url, dimensions=embedding_dimensions)
+    return dumped

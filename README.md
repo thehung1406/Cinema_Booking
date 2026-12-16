@@ -82,7 +82,7 @@ flowchart TD
 ## AI và báo cáo
 
 - **Phân tích cảm xúc.** Review lưu đánh giá và kiểm duyệt. Compose tự khởi động worker dùng Logistic Regression và gọi ViSoBERT khi độ tin cậy thấp. Cả hai là mô hình thử nghiệm. [Thiết kế Review và AI](docs/AI_ARCHITECTURE.md#huấn-luyện-và-suy-luận-cảm-xúc)
-- **Trợ lý AI.** Trợ lý tra lịch, giá và ghế qua API của service phụ trách. RAG truy xuất tài liệu đã duyệt để trả lời kèm nguồn. Compose tự khởi động Neo4j. Mô hình sinh câu trả lời cần cấu hình riêng. Người dùng có thể yêu cầu giữ ghế trong chat, xác nhận tạo đơn trên giao diện rồi sang trang thanh toán. [Thiết kế trợ lý và RAG](docs/AI_ARCHITECTURE.md#rag-kết-nối-knowledge-base)
+- **Trợ lý AI.** Trợ lý tra lịch, giá và ghế qua API của service phụ trách. RAG lưu vector E5 384 chiều trong PostgreSQL (`pgvector` HNSW), mặc định truy xuất `hybrid` (BM25 + pgvector RRF) kết hợp Neo4j và tự hạ cấp về BM25 khi `ai-embedding` gián đoạn. Compose tự khởi động Neo4j, `ai-embedding`, job `ai-vector-index` và bật mặc định LLM (`AI_LLM_PROVIDER=openai`, cần `AI_OPENAI_API_KEY`; đặt `disabled` nếu chỉ trích nguồn). Người dùng có thể yêu cầu giữ ghế trong chat, xác nhận tạo đơn trên giao diện rồi sang trang thanh toán. [Thiết kế trợ lý và RAG](docs/AI_ARCHITECTURE.md#rag-kết-nối-knowledge-base)
 - **Báo cáo.** Gateway kiểm tra quyền `reports.view` qua Identity rồi tổng hợp đồng bộ `/admin/reports` và `/admin/reports.csv` từ Booking, Cinema, Catalog và Review (`#120`). [Runbook báo cáo](docs/runbooks/reporting.md)
 
 ## Mã nguồn
