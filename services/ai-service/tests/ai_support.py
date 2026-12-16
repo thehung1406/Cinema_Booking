@@ -16,10 +16,12 @@ def ai_store():
     root = create_engine(url)
     schema = "ai_test_" + uuid4().hex
     with root.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector SCHEMA public"))
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema}"})
+    engine = create_engine(url, connect_args={"options": f"-csearch_path={schema},public"})
     try:
-        Base.metadata.create_all(engine)
+        # Create tables unconditionally in the fresh schema; checkfirst=True would see public.ai_* tables.
+        Base.metadata.create_all(engine, checkfirst=False)
         yield engine
     finally:
         engine.dispose()

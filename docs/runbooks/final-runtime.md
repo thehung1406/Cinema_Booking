@@ -9,7 +9,7 @@ Root `compose.yml` thay bộ overlay chuyển đổi. Project mặc định vẫ
 Quy trình này chỉ dành cho DB mới rỗng. DB nguồn đang có dữ liệu phải đi qua transfer/fence theo từng runbook M2–M9, không seed/ghi đè. Đặc biệt Booking initializer từ chối tự bàn giao ledger payment legacy không rỗng.
 
 1. Chạy `python scripts/dev/prepare_messaging.py` tại root. Script tạo hoặc bổ sung credential (bao gồm `GATEWAY_SERVICE_KEY`), giữ giá trị/password hash đang có; không dùng `--test` cho runtime chính.
-2. Trong ignored `.env.microservices`, bật `IDENTITY_WRITES_ENABLED`, `CATALOG_WRITES_ENABLED`, `CINEMA_WRITES_ENABLED`, `BOOKING_WRITES_ENABLED`, `PAYMENT_WRITES_ENABLED`, `REVIEW_WRITES_ENABLED`, `AI_WRITES_ENABLED` thành `true`. Cấu hình merchant/AI/SMTP theo nhu cầu môi trường; Mailpit là mặc định local. Không chuyển source DB/JWT/SMTP secret sang mọi service.
+2. Trong ignored `.env.microservices`, bật `IDENTITY_WRITES_ENABLED`, `CATALOG_WRITES_ENABLED`, `CINEMA_WRITES_ENABLED`, `BOOKING_WRITES_ENABLED`, `PAYMENT_WRITES_ENABLED`, `REVIEW_WRITES_ENABLED`, `AI_WRITES_ENABLED` thành `true`, và điền `AI_OPENAI_API_KEY` (vì `AI_LLM_PROVIDER=openai` bật mặc định; đặt `disabled` nếu chạy không có khóa). Cấu hình merchant/SMTP theo nhu cầu môi trường; Mailpit là mặc định local. Không chuyển source DB/JWT/SMTP secret sang mọi service.
 3. Build và khởi động APIs/DB/migrate:
 
 ```powershell
@@ -70,7 +70,7 @@ Triển khai đồng bộ `booking_010` và `cinema_009` theo [runbook cutover #
 
 Mỗi service chỉ có own DB owner credential. Gateway chỉ giữ `GATEWAY_SERVICE_KEY` để gọi `/internal/v1/auth/introspect` trên Identity và các endpoint thống kê nội bộ trên Booking, Cinema, Catalog, Review; không giữ credential DB hay signing key. JWT signing key ring chỉ Identity; VNPay merchant key chỉ Payment API; SMTP password chỉ Notification dispatcher. RabbitMQ publisher/consumer có permission theo vai trò và topic producer cụ thể. Root runtime không dùng broad `env_file` trên service.
 
-Compose mặc định chạy Neo4j và hai mô hình cảm xúc thử nghiệm. Trên máy mới, chạy `git lfs pull` và `python scripts/ai/check_sentiment_models.py` trước khi khởi động. Xem [cách nạp đồ thị](../AI_GRAPH_DEMO.md) và [cấu hình phân tích cảm xúc](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Các lần chạy sau dùng lại dữ liệu trong volume và các tệp mô hình chỉ đọc.
+Compose mặc định chạy Neo4j, `ai-embedding` (E5 CPU), job `ai-vector-index` (backfill vector vào `ai-db` dùng `pgvector/pgvector:0.8.0-pg15`, chiến lược `hybrid`), LLM `openai` và hai mô hình cảm xúc thử nghiệm. Trên máy mới, chạy `git lfs pull` và `python scripts/ai/check_sentiment_models.py` trước khi khởi động. Nếu nâng cấp volume `aidata` cũ từ `postgres:15-alpine` sang image `pgvector` (khác collation glibc/musl), chạy `docker compose --env-file .env.microservices exec ai-db reindexdb -U ai_owner -d cinema_ai` ngay sau lần chuyển image đầu tiên. Xem [cách nạp đồ thị](../AI_GRAPH_DEMO.md), [kiến trúc AI](../AI_ARCHITECTURE.md) và [cấu hình phân tích cảm xúc](../../pipelines/models/sentiment-demo/README.md#chạy-trong-ứng-dụng). Các lần chạy sau dùng lại dữ liệu trong volume và các tệp mô hình chỉ đọc.
 
 ## Giám sát và diễn tập
 

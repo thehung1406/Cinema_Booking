@@ -5,7 +5,7 @@ services:
       AI_GRAPH_URI: bolt://neo4j:7687
       AI_GRAPH_PASSWORD: ${AI_GRAPH_PASSWORD:?Run prepare_messaging.py}
       AI_GRAPH_RELEASE_ID: ${AI_GRAPH_RELEASE_ID:?Run prepare_messaging.py}
-      AI_RETRIEVAL_STRATEGY: ${AI_GRAPH_RETRIEVAL_STRATEGY:-${AI_RETRIEVAL_STRATEGY:-bm25}}
+      AI_RETRIEVAL_STRATEGY: ${AI_GRAPH_RETRIEVAL_STRATEGY:-${AI_RETRIEVAL_STRATEGY:-hybrid}}
     depends_on:
       neo4j:
         condition: service_healthy

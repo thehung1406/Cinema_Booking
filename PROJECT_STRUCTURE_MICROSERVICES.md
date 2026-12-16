@@ -14,7 +14,7 @@ services/
   booking-service/                Booking, Ticket (#114), BookingFoodItem, SeatStatus (#115 Redis hold + optimistic lock, #118)
   payment-service/                Payment — 1 bảng duy nhất cho giao dịch VNPay (#119)
   review-service/                 Review/moderation/sentiment, DB-backed inference worker
-  ai-service/                     AIConversation/AIMessage/KnowledgeDocument/KnowledgeChunk, RAG + Neo4j Graph, /ai/booking/*
+  ai-service/                     AIConversation/AIMessage/KnowledgeDocument/KnowledgeChunk + ai_chunk_embeddings (pgvector HNSW), RAG hybrid + Neo4j Graph, ai-embedding (E5), /ai/booking/*
   notification-service/           DeliveryJob/inbox và SMTP dispatcher
 packages/python-platform/         Envelope/auth client/outbox/inbox/broker transport
 pipelines/knowledge/              Nguồn KB, snapshot PDF/trích xuất và curation đồ thị
@@ -43,7 +43,7 @@ Compose project name `backend` là namespace Docker đã dùng để đặt tên
 | Owner | API local | Dữ liệu và việc được ghi |
 | --- | --- | --- |
 | Notification | 8081 | `DeliveryJob`, inbox; dispatcher giữ SMTP credential |
-| AI | 8082 | `AIConversation`/`AIMessage`, `KnowledgeDocument`/`KnowledgeChunk` (PostgreSQL), Neo4j Graph (overlay), Redis rate limit; gọi owner HTTP read-only và chuyển tiếp `/ai/booking/*` theo JWT người dùng |
+| AI | 8082 | `AIConversation`/`AIMessage`, `KnowledgeDocument`/`KnowledgeChunk`, `ai_knowledge_revisions`, `ai_chunk_embeddings` (PostgreSQL 15 + pgvector HNSW), `ai-embedding` (E5 CPU), Neo4j Graph, Redis rate limit; gọi owner HTTP read-only và chuyển tiếp `/ai/booking/*` theo JWT người dùng |
 | Review | 8083 | `Review`, `ReviewSentiment`, moderation; `review-worker` đọc DB-backed queue trong `review-db` |
 | Identity | 8084 | `User`, `Role`, `Permission`, `RolePermission`, revocable sessions và rotating refresh token (`HttpOnly` cookie); `identity-redis` rate limit |
 | Catalog | 8085 | `Film`/`Genre`/`Format`/`FilmGenre`/`FilmFormat`, `FoodItem`/`ComboItem` (#116 bỏ `schedule_bindings` và `food_quotes`) |
@@ -59,7 +59,7 @@ Web gọi gateway 8080. Identity cấp/kiểm tra JWT access token, xoay vòng r
 
 Gateway tổng hợp đồng bộ `/admin/reports` và `/admin/reports.csv` (`#120`): kiểm tra quyền `reports.view` qua Identity, rồi gọi song song API thống kê nội bộ của Booking, Cinema, Catalog và Review qua `GATEWAY_SERVICE_KEY`. Không còn DB projection hay capture worker riêng.
 
-AI đọc Catalog/Cinema/Booking/Identity/Review bằng private fixed-origin HTTP APIs (và Payment status bằng JWT người dùng cho `get_my_booking`), gọi Responses API qua HTTPS (`AI_LLM_PROVIDER=openai`, mặc định tắt) cho Function Calling có giới hạn (`react_lookup`, tối đa 3 bước chỉ đọc, fallback Structured JSON), Rule + LLM Planner, RAG + Neo4j Knowledge Graph và proxy đặt vé trong chat (`/ai/booking/hold|release|checkout`) chỉ chạy khi người dùng xác nhận trên UI. API không train model. `review-worker` đọc hàng đợi từ `review-db` (`FOR UPDATE SKIP LOCKED` + lease). Compose mặc định chạy Neo4j và gắn hai mô hình thử nghiệm ở chế độ chỉ đọc. Worker dùng LR trước rồi gọi ViSoBERT khi độ tin cậy thấp.
+AI đọc Catalog/Cinema/Booking/Identity/Review bằng private fixed-origin HTTP APIs (và Payment status bằng JWT người dùng cho `get_my_booking`), gọi Responses API qua HTTPS (`AI_LLM_PROVIDER=openai`, bật mặc định trong `compose.yml`, cần `AI_OPENAI_API_KEY`) cho vòng lặp Function Calling có giới hạn (`tool_agent`), RAG `hybrid` mặc định (BM25 + pgvector HNSW RRF qua `ai-embedding`, tự hạ cấp về BM25 nếu `ai-embedding` lỗi) + Neo4j Knowledge Graph và proxy đặt vé trong chat (`/ai/booking/hold|release|checkout`) chỉ chạy khi người dùng xác nhận trên UI. API không train model. `review-worker` đọc hàng đợi từ `review-db` (`FOR UPDATE SKIP LOCKED` + lease). Compose mặc định chạy Neo4j, `ai-embedding`, job backfill `ai-vector-index` và gắn hai mô hình cảm xúc thử nghiệm ở chế độ chỉ đọc. Worker dùng LR trước rồi gọi ViSoBERT khi độ tin cậy thấp.
 
 ## Vận hành và kiểm thử
 

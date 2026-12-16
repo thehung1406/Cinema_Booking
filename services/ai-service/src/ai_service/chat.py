@@ -656,16 +656,20 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     elif intent == "knowledge":
         split = config.llm_provider != "disabled"
         retrieval_failed = False
+        retrieval_trace = {}
         try:
             sources, graph_state, _ = retrieve_knowledge(db, request.message, context.knowledge_scope,
                 graph=graph, split=split, strategy=config.retrieval_strategy,
-                embedding_url=config.embedding_url, reranker_url=config.reranker_url, deadline=inference_deadline)
+                embedding_url=config.embedding_url, reranker_url=config.reranker_url,
+                dense_limit=config.dense_candidates, embedding_dimensions=config.embedding_dimensions,
+                fallback_to_bm25=True, trace=retrieval_trace, deadline=inference_deadline)
         except Exception:
             db.rollback()
             mode = "retrieval_unavailable"
             try:
                 sources, graph_state, _ = retrieve_knowledge(db, request.message, context.knowledge_scope,
-                    graph=graph, split=split, deadline=inference_deadline)
+                    graph=graph, split=split, strategy="bm25", deadline=inference_deadline)
+                retrieval_trace["retrieval_fallback"] = "bm25"
             except Exception:
                 db.rollback()
                 sources, graph_state, retrieval_failed = [], "unavailable", True
@@ -773,8 +777,12 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
     result = dict(conversation_id=conversation_id, answer=answer, sources=sources, links=links, cards=cards, has_more=has_more,
                 status=status, mode=mode, missing_fields=missing, context=context.model_dump(mode="json"),
                 as_of=utcnow(), tool=reported_tool)
-    if intent == "knowledge" and graph is not None:
-        result["graph_retrieval"] = graph_state
+    if intent == "knowledge":
+        result["retrieval_strategy"] = retrieval_trace.get("strategy", config.retrieval_strategy)
+        if retrieval_trace.get("retrieval_fallback"):
+            result["retrieval_fallback"] = retrieval_trace["retrieval_fallback"]
+        if graph is not None:
+            result["graph_retrieval"] = graph_state
     if (
         intent in {"recommend", "get_showtimes"}
         or cards

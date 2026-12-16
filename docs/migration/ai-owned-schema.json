@@ -1,5 +1,17 @@
 [
   {
+    "table": "ai_chunk_embeddings",
+    "columns": [
+      "chunk_id",
+      "model_version",
+      "embedding",
+      "created_at"
+    ],
+    "foreign_keys": [
+      "chunk_id -> ai_chunks.id"
+    ]
+  },
+  {
     "table": "ai_chunks",
     "columns": [
       "id",

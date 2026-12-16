@@ -10,6 +10,7 @@ from sqlmodel import Session
 from .config import Settings
 from .documents import lock_document_source, pin_graph_release, replace_document
 from .schemas import DocumentWrite
+from .vector_index import try_index_document
 
 
 def main():
@@ -34,7 +35,9 @@ def main():
             doc = lock_document_source(db, data["source_id"])
             if data["approved"]:
                 data["provenance"] = pin_graph_release(data["provenance"], default_graph_release)
-            replace_document(db, doc, data, default_graph_release)
+            imported = replace_document(db, doc, data, default_graph_release)
+            if settings.embedding_url:
+                try_index_document(db, imported.id, settings.embedding_url, dimensions=settings.embedding_dimensions)
     print(f"Imported {len(prepared)} knowledge documents into the AI-owned store.")
 
 

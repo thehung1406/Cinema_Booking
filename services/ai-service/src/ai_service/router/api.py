@@ -182,7 +182,8 @@ def create_router(app, engine, settings, logger, cache):
         started = perf_counter()
         try:
             sources = retrieve(db, body.question, body.limit, strategy=body.strategy, scope=body.scope,
-                              embedding_url=settings.embedding_url, reranker_url=settings.reranker_url)
+                              embedding_url=settings.embedding_url, reranker_url=settings.reranker_url,
+                              dense_limit=settings.dense_candidates, embedding_dimensions=settings.embedding_dimensions)
         except Exception:
             raise HTTPException(503, "Không chạy được cấu hình truy xuất; kiểm tra inference service")
         return dict(question=body.question, strategy=body.strategy, scope=body.scope, sources=sources,
@@ -198,7 +199,10 @@ def create_router(app, engine, settings, logger, cache):
     def document_write(
         body: DocumentWrite, user=Depends(knowledge_user), db=Depends(db_session)
     ):
-        return documents.document_write(db, body, settings.graph_release_id if settings.graph_uri else "")
+        return documents.document_write(
+            db, body, settings.graph_release_id if settings.graph_uri else "",
+            embedding_url=settings.embedding_url, embedding_dimensions=settings.embedding_dimensions,
+        )
 
     @router.put(
         "/admin/documents/{document_id}/approval", dependencies=[Depends(writes)]
@@ -209,7 +213,10 @@ def create_router(app, engine, settings, logger, cache):
         user=Depends(knowledge_user),
         db=Depends(db_session),
     ):
-        return documents.document_approve(db, document_id, body, settings.graph_release_id if settings.graph_uri else "")
+        return documents.document_approve(
+            db, document_id, body, settings.graph_release_id if settings.graph_uri else "",
+            embedding_url=settings.embedding_url, embedding_dimensions=settings.embedding_dimensions,
+        )
 
     @router.get("/admin/documents/{document_id}/revisions")
     def revisions(document_id: int, user=Depends(knowledge_user), db=Depends(db_session)):
@@ -227,7 +234,10 @@ def create_router(app, engine, settings, logger, cache):
     @router.put("/admin/documents/{document_id}/revisions/{revision_id}/publication", dependencies=[Depends(writes)])
     def publish_revision(document_id: int, revision_id: UUID, body: DocumentRevisionPublish,
                          user=Depends(knowledge_user), db=Depends(db_session)):
-        return knowledge_versions.publish(db, document_id, revision_id, body, user.user_id, app.state.knowledge_graph)
+        return knowledge_versions.publish(
+            db, document_id, revision_id, body, user.user_id, app.state.knowledge_graph,
+            embedding_url=settings.embedding_url, embedding_dimensions=settings.embedding_dimensions,
+        )
 
     @router.delete("/admin/documents/{document_id}", dependencies=[Depends(writes)])
     def document_delete(

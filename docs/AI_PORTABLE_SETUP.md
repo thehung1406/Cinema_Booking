@@ -18,7 +18,7 @@ python scripts/ai/local_stack.py prepare
 
 `prepare` tạo credential ngẫu nhiên riêng trên máy mới trong file bị Git bỏ qua. Khi nâng cấp, chạy lại `prepare` để bổ sung khóa còn thiếu và cập nhật SHA-256. Script giữ lại mật khẩu và cờ cấu hình hiện có. `up` build từ source và chạy các owner phục vụ chatbot.
 
-Để bật LLM, đặt `AI_LLM_PROVIDER=openai` và điền `AI_OPENAI_API_KEY` trong `.env.microservices`. Để trống `AI_LLM_BASE_URL` sẽ dùng `https://api.openai.com/v1`. Nếu nâng cấp từ cấu hình cũ, cập nhật cả provider và base URL trước khi khởi động. Có thể đặt `AI_LLM_PROVIDER=disabled` để chạy các luồng tra cứu có sẵn khi chưa có khóa. Dùng cùng tên project `cinema-ai-demo` để sử dụng lại các volume của lần trước.
+Compose mặc định đặt `AI_LLM_PROVIDER=openai` và `AI_GRAPH_RETRIEVAL_STRATEGY=hybrid` (BM25 + pgvector + Neo4j), nên cần điền `AI_OPENAI_API_KEY` trong `.env.microservices` — nếu thiếu khóa, `ai-service` sẽ từ chối khởi động. Để trống `AI_LLM_BASE_URL` sẽ dùng `https://api.openai.com/v1`. Nếu chạy thử trên máy chưa có khóa API, chủ động đặt `AI_LLM_PROVIDER=disabled` để dùng luồng tra cứu và trích nguồn nguyên văn. Nếu nâng cấp từ cấu hình cũ, cập nhật cả provider, base URL và `AI_GRAPH_RETRIEVAL_STRATEGY=hybrid` trước khi khởi động. Dùng cùng tên project `cinema-ai-demo` để sử dụng lại các volume của lần trước.
 
 ```text
 python scripts/ai/local_stack.py up
@@ -41,7 +41,7 @@ Tắt nhưng giữ dữ liệu: `python scripts/ai/local_stack.py stop`. Không 
 
 ## Phạm vi profile và hệ thống đầy đủ
 
-`compose.ai-local.yml` phục vụ phát triển chatbot và chọn ghế. `local_stack.py up` chạy Identity, Catalog, Cinema, Booking, Review, worker cảm xúc, AI, Neo4j, gateway và web. Nếu cấu hình cũ có `REVIEW_SENTIMENT_BACKEND=disabled`, bỏ dòng này để dùng LR và ViSoBERT. Trên máy mới, [nạp đồ thị một lần](AI_GRAPH_DEMO.md) với tên project `cinema-ai-demo`.
+`compose.ai-local.yml` phục vụ phát triển chatbot và chọn ghế. `local_stack.py up` chạy Identity, Catalog, Cinema, Booking, Review, worker cảm xúc, AI (cùng `ai-db` pgvector, `ai-embedding` E5 và Neo4j), gateway và web; lưu ý image `ai-embedding` đóng sẵn model E5 CPU (~2,7 GB) ở lần build đầu. Tài liệu duyệt mới được `ai-service` tự tạo vector, còn nếu khôi phục DB đã có sẵn tài liệu chưa có vector thì chạy thêm `docker compose -p cinema-ai-demo --env-file .env.microservices -f compose.yml run --rm ai-vector-index`. Nếu cấu hình cũ có `REVIEW_SENTIMENT_BACKEND=disabled`, bỏ dòng này để dùng LR và ViSoBERT. Trên máy mới, [nạp đồ thị một lần](AI_GRAPH_DEMO.md) với tên project `cinema-ai-demo`.
 
 Để chạy toàn bộ dự án, dùng quy trình khởi tạo chín owner, snapshot Reporting và cấu hình Payment/Notification ở [runtime đầy đủ](runbooks/final-runtime.md). Chỉ dùng quy trình khởi tạo DB mới khi volume trống.
 

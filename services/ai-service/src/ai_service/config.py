@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     react_lookup_enabled: bool = True
     retrieval_strategy: Literal["lexical", "bm25", "dense", "hybrid", "rerank"] = "lexical"
     embedding_url: str = ""
+    embedding_dimensions: int = Field(default=384, ge=1, le=4096)
+    dense_candidates: int = Field(default=50, ge=1, le=500)
     reranker_url: str = ""
     graph_uri: str = ""
     graph_username: str = "neo4j"

@@ -1,5 +1,6 @@
 """Versioned lexical vector baseline. Do not ingest prices, seats or user reviews."""
 import hashlib
+import logging
 import math
 from time import monotonic
 import re
@@ -11,6 +12,9 @@ from sqlmodel import select
 from cinema_platform.web_urls import validate_web_url
 from .models import KnowledgeDocument, KnowledgeChunk
 from .models import utcnow
+from . import vector_index
+
+logger = logging.getLogger("cinema.ai")
 
 EMBEDDING_VERSION = "lexical-hash-256-v2"
 # Chunks are at most 4,000 characters; 500 fit both inference request limits.
@@ -89,7 +93,49 @@ def upsert_document(db, data, *, chunk_size=1200, chunk_overlap=0, commit=True):
     return doc
 
 
-def retrieve(db, question, limit=3, *, strategy="lexical", scope=None, embedding_url="", reranker_url="", deadline=None):
+def retrieve(
+    db,
+    question,
+    limit=3,
+    *,
+    strategy="lexical",
+    scope=None,
+    embedding_url="",
+    reranker_url="",
+    deadline=None,
+    dense_limit=50,
+    embedding_dimensions=384,
+    fallback_to_bm25=False,
+    trace=None,
+):
+    if strategy not in {"lexical", "bm25", "dense", "hybrid", "rerank"}:
+        raise ValueError("Unsupported retrieval strategy")
+    active_strategy = strategy
+    used_pgvector = False
+    dense_map = None
+    if active_strategy in {"dense", "hybrid", "rerank"} and vector_index.supports_vectors(db):
+        # Release any DB transaction before embedding over HTTP; dense_candidates queries pgvector after.
+        db.rollback()
+        try:
+            dense_map = vector_index.dense_candidates(
+                db,
+                question,
+                scope,
+                embedding_url,
+                limit=dense_limit,
+                dimensions=embedding_dimensions,
+                deadline=deadline,
+            )
+            used_pgvector = True
+        except Exception:
+            db.rollback()
+            if not fallback_to_bm25:
+                raise
+            logger.warning("Dense pgvector retrieval failed; falling back to bm25", exc_info=True)
+            active_strategy = "bm25"
+            if trace is not None:
+                trace["retrieval_fallback"] = "bm25"
+
     query_tokens, query_vector = tokens(question), embed(question)
     rows = db.exec(select(KnowledgeChunk, KnowledgeDocument).join(KnowledgeDocument).where(
         KnowledgeDocument.approved == True, KnowledgeDocument.effective_at <= utcnow(),
@@ -111,39 +157,66 @@ def retrieve(db, question, limit=3, *, strategy="lexical", scope=None, embedding
         ))
     rows = candidates
     db.rollback()  # Primitive snapshots only; release the pool connection before remote inference.
-    if strategy not in {"lexical", "bm25", "dense", "hybrid", "rerank"}:
-        raise ValueError("Unsupported retrieval strategy")
     ranked = []
-    bm25 = bm25_scores(question, [doc.title + " " + chunk.content for chunk, doc in rows]) if strategy != "lexical" else []
+    bm25 = bm25_scores(question, [doc.title + " " + chunk.content for chunk, doc in rows]) if active_strategy != "lexical" else []
     semantic = []
-    if strategy in {"dense", "hybrid", "rerank"} and rows:
-        semantic = dense_scores(question, [chunk.content for chunk, _ in rows], embedding_url, deadline=deadline)
-    lexical_order = sorted(range(len(rows)), key=lambda i: (-bm25[i], rows[i][0].id)) if bm25 else []
-    dense_order = sorted(range(len(rows)), key=lambda i: (-semantic[i], rows[i][0].id)) if semantic else []
+    if active_strategy in {"dense", "hybrid", "rerank"} and rows:
+        if used_pgvector:
+            semantic = [dense_map.get(chunk.id, 0.0) for chunk, _ in rows]
+        else:
+            try:
+                semantic = dense_scores(question, [chunk.content for chunk, _ in rows], embedding_url, deadline=deadline)
+            except Exception:
+                if not fallback_to_bm25:
+                    raise
+                logger.warning("Dense retrieval failed; falling back to bm25", exc_info=True)
+                active_strategy = "bm25"
+                if trace is not None:
+                    trace["retrieval_fallback"] = "bm25"
+    if used_pgvector:
+        lexical_order = sorted((i for i in range(len(rows)) if bm25[i] > 0), key=lambda i: (-bm25[i], rows[i][0].id)) if bm25 else []
+        dense_order = sorted(
+            (i for i in range(len(rows)) if rows[i][0].id in dense_map and semantic[i] > 0),
+            key=lambda i: (-semantic[i], rows[i][0].id),
+        ) if semantic else []
+    else:
+        lexical_order = sorted(range(len(rows)), key=lambda i: (-bm25[i], rows[i][0].id)) if bm25 else []
+        dense_order = sorted(range(len(rows)), key=lambda i: (-semantic[i], rows[i][0].id)) if semantic else []
     fusion = {}
     for order in (lexical_order, dense_order):
         for rank, index in enumerate(order):
             fusion[index] = fusion.get(index, 0) + 1 / (60 + rank + 1)
     for index, (chunk, doc) in enumerate(rows):
-        if strategy == "lexical":
+        if active_strategy == "lexical":
             if len(query_tokens & tokens(doc.title + " " + chunk.content)) < max(1, min(2, len(query_tokens))):
                 continue
             score = sum(a*b for a, b in zip(query_vector, chunk.embedding))
             eligible = score >= .15
-        elif strategy == "bm25":
+        elif active_strategy == "bm25":
             score, eligible = bm25[index], bm25[index] > 0
-        elif strategy == "dense":
+        elif active_strategy == "dense":
             score, eligible = semantic[index], semantic[index] > 0
         else:
-            score, eligible = fusion[index], bm25[index] > 0 or semantic[index] > 0
+            score, eligible = fusion.get(index, 0.0), bm25[index] > 0 or semantic[index] > 0
         if eligible:
             ranked.append((score, chunk, doc))
     ranked.sort(key=lambda item: (-item[0], item[1].id))
-    if strategy == "rerank" and ranked:
+    if active_strategy == "rerank" and ranked:
         candidates = ranked[:20]
-        scores = remote_scores(reranker_url, "/rerank",
-            {"query": question, "texts": [c.content for _, c, _ in candidates]}, len(candidates), deadline=deadline)
-        ranked = sorted([(scores[i], c, d) for i, (_, c, d) in enumerate(candidates)], key=lambda row: (-row[0], row[1].id))
+        try:
+            scores = remote_scores(reranker_url, "/rerank",
+                {"query": question, "texts": [c.content for _, c, _ in candidates]}, len(candidates), deadline=deadline)
+            ranked = sorted([(scores[i], c, d) for i, (_, c, d) in enumerate(candidates)], key=lambda row: (-row[0], row[1].id))
+        except Exception:
+            if not fallback_to_bm25:
+                raise
+            logger.warning("Reranker unavailable; keeping hybrid ranking", exc_info=True)
+            if trace is not None:
+                trace.setdefault("retrieval_fallback", "hybrid")
+    if trace is not None:
+        trace["strategy"] = strategy
+        trace["effective_strategy"] = active_strategy
+        trace["used_pgvector"] = used_pgvector
     result = []
     for score, chunk, doc in ranked[:limit]:
         page = chunk.provenance.get("page_start")

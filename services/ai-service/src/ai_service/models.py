@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -65,6 +66,14 @@ class KnowledgeChunk(Base):
     embedding: Mapped[list] = mapped_column(JSON)
     embedding_version: Mapped[str] = mapped_column(String(100))
     provenance: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class KnowledgeChunkEmbedding(Base):
+    __tablename__ = "ai_chunk_embeddings"
+    chunk_id: Mapped[int] = mapped_column(ForeignKey("ai_chunks.id", ondelete="CASCADE"), primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(120))
+    embedding: Mapped[list[float]] = mapped_column(JSON().with_variant(Vector(384), "postgresql"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class KnowledgeRevision(Base):
