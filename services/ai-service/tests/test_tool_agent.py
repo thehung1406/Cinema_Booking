@@ -310,7 +310,7 @@ def test_tool_agent_validation_retry_and_read_retry_and_no_retry_on_404(monkeypa
         return llm.LoopTurn(calls=[], text="Dune có suất 19:00 và 21:00.", reply=[])
 
     monkeypatch.setattr(llm, "tool_loop_step", fake_step)
-    result = tool_agent.run(reader, settings, "Lịch Dune?", ToolContext(film_id=1), [], 10**12)
+    result = tool_agent.run(reader, settings, "Lịch Dune?", ToolContext(film_id=1, theater_id=1), [], 10**12)
     assert result is not None
     assert result.status == "ok"
     assert result.reason_code == "final_answer"
@@ -340,7 +340,7 @@ def test_tool_agent_stops_at_max_rounds_6(monkeypatch):
         )
 
     monkeypatch.setattr(llm, "tool_loop_step", endless_step)
-    result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch Dune?", ToolContext(film_id=1), [], 10**12)
+    result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch Dune?", ToolContext(film_id=1, theater_id=1), [], 10**12)
     assert calls_count == tool_agent.MAX_TOOL_ROUNDS == 6
     assert result is not None
     assert result.status == "partial"
@@ -363,7 +363,7 @@ def test_tool_agent_stops_on_no_progress(monkeypatch):
         )
 
     monkeypatch.setattr(llm, "tool_loop_step", duplicate_step)
-    result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch Dune?", ToolContext(film_id=1), [], 10**12)
+    result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch Dune?", ToolContext(film_id=1, theater_id=1), [], 10**12)
     assert duplicate_calls == 4  # 1 step with new data + 3 repeated steps
     assert result is not None
     assert result.status == "partial"
@@ -381,7 +381,7 @@ def test_tool_agent_stops_on_no_progress(monkeypatch):
         )
 
     monkeypatch.setattr(llm, "tool_loop_step", empty_step)
-    empty_result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch phim lạ?", ToolContext(film_id=99), [], 10**12)
+    empty_result = tool_agent.run(MultiFilmReader(), _settings(), "Lịch phim lạ?", ToolContext(film_id=99, theater_id=1), [], 10**12)
     assert empty_calls == tool_agent.NO_PROGRESS_LIMIT == 3
     assert empty_result is None
 
@@ -420,7 +420,7 @@ def test_tool_agent_stops_on_tool_error_limit(monkeypatch, caplog):
     monkeypatch.setattr(llm, "tool_loop_step", error_step)
     monkeypatch.setattr(tool_agent.logger, "propagate", True)
     with caplog.at_level(logging.INFO, logger="cinema.ai"):
-        result = tool_agent.run(FailingReader(), _settings(), "Lịch Dune?", ToolContext(film_id=1), [], 10**12)
+        result = tool_agent.run(FailingReader(), _settings(), "Lịch Dune?", ToolContext(film_id=1, theater_id=1), [], 10**12)
     assert step_num == 2
     assert result is not None
     assert result.status == "partial"
@@ -449,7 +449,7 @@ def test_tool_agent_stops_on_max_cost_and_logs_pii_safe_trace(monkeypatch, caplo
     monkeypatch.setattr(tool_agent.logger, "propagate", True)
     secret_question = "SĐT của tôi là 0912345678, xem lịch Dune?"
     with caplog.at_level(logging.INFO, logger="cinema.ai"):
-        result = tool_agent.run(MultiFilmReader(), _settings(), secret_question, ToolContext(film_id=1), [], 10**12)
+        result = tool_agent.run(MultiFilmReader(), _settings(), secret_question, ToolContext(film_id=1, theater_id=1), [], 10**12)
 
     assert calls_count == 1
     assert result is not None
@@ -536,7 +536,7 @@ def test_tool_agent_conditional_first_or_next_showtime(monkeypatch):
         llm.LoopTurn(calls=[], text="Suất 19:00 còn 1 ghế, giá 90,000 VND.", reply=[]),
     ])
     monkeypatch.setattr(llm, "tool_loop_step", lambda *_args, **_kw: next(branch_a))
-    res_a = tool_agent.run(reader, settings, "Nếu suất đầu đủ 1 ghế thì báo giá", ToolContext(film_id=1), [], 10**12)
+    res_a = tool_agent.run(reader, settings, "Nếu suất đầu đủ 1 ghế thì báo giá", ToolContext(film_id=1, theater_id=1), [], 10**12)
     assert res_a is not None
     assert res_a.status == "ok"
     assert res_a.reason_code == "final_answer"
@@ -550,7 +550,7 @@ def test_tool_agent_conditional_first_or_next_showtime(monkeypatch):
         llm.LoopTurn(calls=[], text="Suất 19:00 chỉ còn 1 ghế; suất tiếp theo 21:00 còn 8 ghế.", reply=[]),
     ])
     monkeypatch.setattr(llm, "tool_loop_step", lambda *_args, **_kw: next(branch_b))
-    res_b = tool_agent.run(reader, settings, "Nếu suất đầu không đủ 3 ghế thì kiểm tra suất tiếp theo", ToolContext(film_id=1, party_size=3), [], 10**12)
+    res_b = tool_agent.run(reader, settings, "Nếu suất đầu không đủ 3 ghế thì kiểm tra suất tiếp theo", ToolContext(film_id=1, theater_id=1, party_size=3), [], 10**12)
     assert res_b is not None
     assert res_b.status == "ok"
     assert res_b.reason_code == "final_answer"
@@ -591,10 +591,81 @@ def test_tool_agent_rejects_guessed_film_id_and_exposes_listed_ids(monkeypatch):
         return next(turns)
 
     monkeypatch.setattr(llm, "tool_loop_step", fake_step)
-    result = tool_agent.run(reader, _settings(), "Lịch phim ở CGV Vincom?", ToolContext(), [], 10**12)
+    result = tool_agent.run(reader, _settings(), "Lịch phim ở CGV Vincom?", ToolContext(theater_id=1), [], 10**12)
 
     assert result is not None and result.reason_code == "final_answer"
     assert "film_id chưa được xác minh" in captured["guess"]["error"]
     assert captured["list"]["films"][0]["film_id"] == 2
     assert len(captured["ok"]["showtimes"]) == 1
     assert reader.showtime_films == [2]  # the guessed film_id=1 never reached the reader
+
+
+def test_tool_agent_requires_resolved_theater_id(monkeypatch):
+    """Regression: with only theater_name in context the model guessed theater_id=1 or dropped the
+    theater filter and attributed films from every theater to the one the user asked about."""
+    monkeypatch.setattr(tool_agent, "sleep", lambda _: None)
+    day = date.today() + timedelta(days=2)
+
+    class TheaterReader(MultiFilmReader):
+        def __init__(self):
+            self.listing_theaters = []
+
+        def matches(self, message, *, film_name="", theater_name=""):
+            return super().matches(f"{message} {film_name} {theater_name}")
+
+        def showing_films(self, context):
+            self.listing_theaters.append(context.theater_id)
+            return [{"id": "film:1", "title": "Dune", "text": "Dune.", "url": "/movie/1", "kind": "film"}], False
+
+    reader = TheaterReader()
+    captured = {}
+    turns = iter([
+        llm.LoopTurn(calls=[
+            llm.FunctionCall("get_showing_films", {"show_date": day.isoformat()}, [], "unfiltered"),
+            llm.FunctionCall("get_showing_films", {"show_date": day.isoformat(), "theater_id": 2}, [], "guess"),
+        ], text="", reply=[]),
+        llm.LoopTurn(calls=[llm.FunctionCall("resolve_entities", {"theater_name": "Lotte"}, [], "resolve")], text="", reply=[]),
+        llm.LoopTurn(calls=[llm.FunctionCall("get_showing_films", {"show_date": day.isoformat(), "theater_id": 2}, [], "ok")], text="", reply=[]),
+        llm.LoopTurn(calls=[], text="Lotte chiếu Dune.", reply=[]),
+    ])
+
+    def fake_step(_settings, _inst, _tools, transcript, _deadline, **_kw):
+        for item in transcript:
+            if item.get("type") == "function_call_output":
+                captured[item["call_id"]] = json.loads(item["output"])
+        return next(turns)
+
+    monkeypatch.setattr(llm, "tool_loop_step", fake_step)
+    result = tool_agent.run(reader, _settings(), "Lotte chiếu phim gì?", ToolContext(theater_name="Lotte"), [], 10**12)
+
+    assert result is not None and result.reason_code == "final_answer"
+    assert "resolve_entities" in captured["unfiltered"]["error"]
+    assert "theater_id chưa được xác minh" in captured["guess"]["error"]
+    assert captured["resolve"]["theaters"] == [{"id": 2, "name": "Lotte", "fuzzy": False}]
+    assert "theater_scope" not in captured["ok"]
+    assert reader.listing_theaters == [2]  # neither the unfiltered nor the guessed call reached the reader
+
+
+def test_tool_agent_marks_unfiltered_film_listing_as_all_theaters(monkeypatch):
+    monkeypatch.setattr(tool_agent, "sleep", lambda _: None)
+
+    class ListingReader(MultiFilmReader):
+        def showing_films(self, _context):
+            return [{"id": "film:1", "title": "Dune", "text": "Dune.", "url": "/movie/1", "kind": "film"}], False
+
+    captured = {}
+    turns = iter([
+        llm.LoopTurn(calls=[llm.FunctionCall("get_showing_films", {}, [], "all")], text="", reply=[]),
+        llm.LoopTurn(calls=[], text="Dune đang chiếu.", reply=[]),
+    ])
+
+    def fake_step(_settings, _inst, _tools, transcript, _deadline, **_kw):
+        for item in transcript:
+            if item.get("type") == "function_call_output":
+                captured[item["call_id"]] = json.loads(item["output"])
+        return next(turns)
+
+    monkeypatch.setattr(llm, "tool_loop_step", fake_step)
+    result = tool_agent.run(ListingReader(), _settings(), "Phim gì đang chiếu?", ToolContext(), [], 10**12)
+    assert result is not None and result.reason_code == "final_answer"
+    assert captured["all"]["theater_scope"].startswith("Tất cả rạp")

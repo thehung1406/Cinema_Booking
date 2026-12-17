@@ -135,7 +135,8 @@ TOOL_SPECS = (
     (
         "get_showtimes",
         "Tra cứu danh sách suất chiếu mở bán theo film_id, theater_id, show_date (YYYY-MM-DD). "
-        "film_id phải lấy từ ngữ cảnh hoặc kết quả get_showing_films, search_films, resolve_entities. "
+        "film_id phải lấy từ ngữ cảnh hoặc kết quả get_showing_films, search_films, resolve_entities; "
+        "theater_id phải lấy từ ngữ cảnh hoặc resolve_entities. "
         "KHÔNG dùng để lấy giá từng loại ghế hay số ghế trống chi tiết.",
         ShowtimesArgs,
     ),
@@ -324,10 +325,16 @@ def run(
     showtime_scopes: dict[int, dict] = {}
     # film_id the model may pass to get_showtimes: only ids it has actually seen in context or tool output.
     known_film_ids: set[int] = {context.film_id} if context.film_id else set()
+    # Same rule for theater_id: the planner may leave only theater_name in context.
+    known_theater_ids: set[int] = {context.theater_id} if context.theater_id else set()
     for opt in previous_options or ():
-        fid = opt.get("film_id") if isinstance(opt, dict) else None
+        if not isinstance(opt, dict):
+            continue
+        fid, tid = opt.get("film_id"), opt.get("theater_id")
         if isinstance(fid, int) and fid > 0:
             known_film_ids.add(fid)
+        if isinstance(tid, int) and tid > 0:
+            known_theater_ids.add(tid)
     if context.showtime_id:
         allowed_showtime_ids.add(context.showtime_id)
         showtime_scopes[context.showtime_id] = {
@@ -483,6 +490,7 @@ def run(
                             allowed_showtime_ids=allowed_showtime_ids,
                             showtime_scopes=showtime_scopes,
                             known_film_ids=known_film_ids,
+                            known_theater_ids=known_theater_ids,
                             sources=sources,
                             cards=cards,
                             used_tools=used_tools,
@@ -584,6 +592,7 @@ def _execute_validated_tool(
     allowed_showtime_ids: set[int],
     showtime_scopes: dict[int, dict],
     known_film_ids: set[int],
+    known_theater_ids: set[int],
     sources: list[dict],
     cards: list[dict],
     used_tools: list[str],
@@ -591,6 +600,21 @@ def _execute_validated_tool(
     queried_theaters: set[int],
     queried_dates: set[date],
 ) -> dict:
+    def theater_error(theater_id: int | None) -> dict | None:
+        if theater_id is None:
+            if base_context.theater_name and not base_context.theater_id and not known_theater_ids:
+                return {
+                    "validation_error": f"Khách hỏi về rạp \"{base_context.theater_name}\" nhưng chưa có theater_id. "
+                    "Gọi resolve_entities với theater_name trước, không bỏ bộ lọc rạp."
+                }
+            return None
+        if theater_id not in known_theater_ids:
+            return {
+                "validation_error": "theater_id chưa được xác minh. Lấy theater_id từ ngữ cảnh hoặc "
+                "resolve_entities trước, không tự đoán."
+            }
+        return None
+
     try:
         if name == "resolve_entities":
             if not args.film_name.strip() and not args.theater_name.strip():
@@ -614,15 +638,21 @@ def _execute_validated_tool(
                 {"id": r.id, "name": getattr(r, "name", ""), "fuzzy": bool(getattr(r, "fuzzy", False))}
                 for r in getattr(matched, "theater_id", [])[:5]
             ]
+            known_theater_ids.update(t["id"] for t in theaters if isinstance(t["id"], int))
             return {"films": films, "theaters": theaters}
 
         if name == "get_showing_films":
+            if error := theater_error(args.theater_id):
+                return error
             ctx = ToolContext(genre=args.genre, show_date=args.show_date, theater_id=args.theater_id)
             rows = _call_read_with_retry(lambda: run_tool(reader, ToolCall(name=name, context=ctx)), deadline)
             used_tools.append(name)
             _merge_sources(sources, rows)
             known_film_ids.update(fid for fid in map(_film_id, rows) if fid is not None)
-            return {"films": _sanitize_sources(rows)}
+            output = {"films": _sanitize_sources(rows)}
+            if args.theater_id is None:
+                output["theater_scope"] = "Tất cả rạp (chưa lọc theo rạp)"
+            return output
 
         if name == "get_upcoming_films":
             ctx = ToolContext(genre=args.genre)
@@ -653,6 +683,8 @@ def _execute_validated_tool(
                     "validation_error": "film_id chưa được xác minh. Lấy film_id từ kết quả get_showing_films, "
                     "search_films hoặc resolve_entities trước, không tự đoán."
                 }
+            if error := theater_error(args.theater_id):
+                return error
             queried_films.add(args.film_id)
             queried_theaters.add(args.theater_id)
             queried_dates.add(args.show_date)
@@ -701,6 +733,8 @@ def _execute_validated_tool(
             return {"items": _sanitize_sources(rows)}
 
         if name == "get_positive_films":
+            if error := theater_error(args.theater_id):
+                return error
             queried_theaters.add(args.theater_id)
             queried_dates.add(args.show_date)
             ctx = ToolContext(theater_id=args.theater_id, show_date=args.show_date)
@@ -714,6 +748,8 @@ def _execute_validated_tool(
             return {"films": _sanitize_sources(rows)}
 
         if name == "recommend_showtimes":
+            if error := theater_error(args.theater_id):
+                return error
             queried_dates.add(args.show_date)
             if args.theater_id:
                 queried_theaters.add(args.theater_id)
@@ -736,6 +772,8 @@ def _execute_validated_tool(
             for card in new_cards:
                 if isinstance(card.get("film_id"), int) and card["film_id"] > 0:
                     known_film_ids.add(card["film_id"])
+                if isinstance(card.get("theater_id"), int) and card["theater_id"] > 0:
+                    known_theater_ids.add(card["theater_id"])
                 sid = card.get("showtime_id")
                 if isinstance(sid, int) and sid > 0:
                     allowed_showtime_ids.add(sid)
