@@ -537,3 +537,51 @@ def test_partial_and_fuzzy_entity_matching_in_chat(monkeypatch):
         assert search['status'] == 'ok'
         assert 'Dune: Phần Hai' in search['answer']
     engine.dispose()
+
+
+class BrandReader(Reader):
+    theaters = {1: 'CGV Vincom Landmark 81', 2: 'CGV Crescent Mall', 3: 'BHD Star Bitexco'}
+
+    def __init__(self):
+        self.listing_context = None
+
+    def matches(self, message, *, film_name='', theater_name=''):
+        from types import SimpleNamespace
+        from ai_service.rag import folded
+
+        wanted = folded(theater_name or message)
+        rows = [SimpleNamespace(id=i, name=n, fuzzy=False) for i, n in self.theaters.items()
+                if wanted and wanted in folded(n)]
+        return SimpleNamespace(film_id=[], theater_id=rows)
+
+    def showing_films(self, context):
+        self.listing_context = context
+        return ([{'id': 'film:1', 'title': 'Phim thử nghiệm', 'text': 'Phim thử nghiệm', 'url': '/movie/1', 'kind': 'film'}], False)
+
+
+def _listing_chat(message):
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    reader = BrandReader()
+    settings = Settings(database_url='sqlite://', redis_url='redis://localhost/0', llm_provider='disabled')
+    with Session(engine) as db:
+        result = chat.chat(db, 1, ChatRequest(message=message), FakeCache(), reader, settings)
+    engine.dispose()
+    return result, reader
+
+
+def test_listing_by_theater_brand_asks_which_theater():
+    # Regression: "rạp CGV" matched nothing and the answer listed films from every theater.
+    result, reader = _listing_chat('Ngày mai rạp CGV chiếu phim gì?')
+    assert result['status'] == 'needs_clarification'
+    assert result['missing_fields'] == ['theater_id']
+    assert 'CGV Vincom Landmark 81' in result['answer'] and 'CGV Crescent Mall' in result['answer']
+    assert 'BHD' not in result['answer']
+    assert reader.listing_context is None
+
+
+def test_listing_by_specific_theater_filters_that_theater():
+    result, reader = _listing_chat('Ngày mai rạp CGV Crescent Mall chiếu phim gì?')
+    assert result['status'] == 'ok'
+    assert reader.listing_context.theater_id == 2
+    assert 'tại CGV Crescent Mall' in result['answer']
