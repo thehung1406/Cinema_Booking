@@ -1,4 +1,0 @@
-# Optional NVIDIA runtime for the offline annotation profile in compose.ai-tools.yml.
-services:
-  ollama:
-    gpus: all
