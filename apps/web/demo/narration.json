@@ -1,0 +1,212 @@
+{
+  "language": "vi-VN",
+  "note": "Lời thoại theo cảnh. 'at' là tên mốc trong timeline.json của cảnh đó; đoạn thoại bắt đầu tại mốc. Cảnh 07 do bạn tự quay (hộp thư Gmail).",
+  "scenes": {
+    "01": {
+      "title": "Mở đầu: trang chủ",
+      "lines": [
+        {
+          "at": "ready",
+          "text": "Đây là Cinema Booking, hệ thống đặt vé xem phim xây dựng theo kiến trúc microservice: giao diện React, một API Gateway và tám service FastAPI, mỗi service có cơ sở dữ liệu PostgreSQL riêng."
+        },
+        {
+          "at": "now_showing",
+          "text": "Trang chủ hiển thị phim đang chiếu, dữ liệu lấy từ Catalog service qua Gateway."
+        },
+        {
+          "at": "positive_films",
+          "text": "Mục 'Phim được đánh giá tích cực' xếp hạng phim dựa trên kết quả phân tích cảm xúc các đánh giá của khán giả trong ba mươi ngày, theo cận dưới Wilson, và chỉ lấy phim còn suất chiếu."
+        }
+      ]
+    },
+    "02": {
+      "title": "Đăng nhập khách hàng",
+      "lines": [
+        {
+          "at": "login_form",
+          "text": "Khách hàng đăng nhập. Identity service cấp access token ngắn hạn, còn refresh token nằm trong cookie HttpOnly và được xoay vòng mỗi lần làm mới."
+        },
+        {
+          "at": "logged_in",
+          "text": "Đăng nhập xong, ta bắt đầu đặt vé."
+        }
+      ]
+    },
+    "03": {
+      "title": "Chọn suất chiếu và giữ ghế",
+      "lines": [
+        {
+          "at": "schedule_page",
+          "text": "Khách chọn phim, rạp, ngày và suất chiếu. Lịch chiếu và giá do Cinema service quản lý."
+        },
+        {
+          "at": "seat_map",
+          "text": "Sơ đồ ghế cho thấy ghế thường, ghế VIP và ghế đôi cùng giá vé của từng loại."
+        },
+        {
+          "at": "seat_held",
+          "text": "Khi khách chọn một ghế, Booking service khóa dòng ghế đó trong PostgreSQL bằng SELECT FOR UPDATE, rồi ghi trạng thái đang giữ. Lượt giữ có thời hạn mười phút; hết hạn thì ghế được thu hồi."
+        }
+      ]
+    },
+    "04": {
+      "title": "Chống trùng ghế",
+      "lines": [
+        {
+          "at": "ready",
+          "text": "Cùng lúc đó, một khách hàng thứ hai mở đúng suất chiếu này."
+        },
+        {
+          "at": "held_by_other",
+          "text": "Ghế mà khách thứ nhất vừa giữ hiện ở trạng thái 'Đang giữ', và người khác không chọn được."
+        },
+        {
+          "at": "rival_hold",
+          "text": "Bây giờ ta tạo một tình huống tranh chấp: một người khác vừa giữ ghế bên cạnh, nhưng màn hình của khách thứ hai chưa kịp cập nhật."
+        },
+        {
+          "at": "rejected",
+          "text": "Khách thứ hai bấm vào ghế đó và server từ chối với mã 409, vì giữ ghế chạy trong một giao dịch có khóa dòng, nên chỉ một người thắng."
+        },
+        {
+          "at": "map_refreshed",
+          "text": "Sơ đồ được tải lại và ghế đó chuyển sang trạng thái đang giữ. Nhờ vậy không thể có hai người cùng giữ một ghế."
+        }
+      ]
+    },
+    "05": {
+      "title": "Chọn đồ ăn và tạo đơn",
+      "lines": [
+        {
+          "at": "ready",
+          "text": "Quay lại khách thứ nhất: ghế vẫn đang được giữ."
+        },
+        {
+          "at": "food_page",
+          "text": "Bước tiếp theo là chọn bắp nước. Trang có đồng hồ đếm ngược thời gian giữ ghế còn lại."
+        },
+        {
+          "at": "combo_added",
+          "text": "Thêm một combo hai người, tổng tiền được cập nhật ngay."
+        },
+        {
+          "at": "booking_created",
+          "text": "Khi tạo đơn, Booking chốt giá vé và đồ ăn tại thời điểm đó. Đơn ở trạng thái chờ thanh toán."
+        }
+      ]
+    },
+    "06": {
+      "title": "Thanh toán VNPay sandbox",
+      "lines": [
+        {
+          "at": "ready",
+          "text": "Khách thanh toán qua VNPay."
+        },
+        {
+          "at": "vnpay_gateway",
+          "text": "Payment service tạo URL thanh toán có chữ ký HMAC-SHA512 và chuyển khách sang cổng VNPay. Đây là môi trường sandbox."
+        },
+        {
+          "at": "card_form",
+          "text": "Ta dùng thẻ test ngân hàng NCB do VNPay cung cấp cho môi trường thử nghiệm."
+        },
+        {
+          "at": "otp",
+          "text": "Nhập mã OTP để xác nhận giao dịch."
+        },
+        {
+          "at": "returned",
+          "text": "VNPay chuyển khách về hệ thống. Payment service kiểm tra chữ ký của kết quả trả về trước khi ghi nhận giao dịch."
+        },
+        {
+          "at": "ticket_issued",
+          "text": "Payment phát sự kiện PaymentCaptured qua RabbitMQ. Booking nhận sự kiện, xác nhận đơn và cấp vé, chỉ khi lượt giữ ghế vẫn còn hợp lệ."
+        },
+        {
+          "at": "qr_shown",
+          "text": "Khách nhận vé điện tử kèm mã QR, và Notification service gửi email xác nhận."
+        }
+      ]
+    },
+    "07": {
+      "title": "Email xác nhận (bạn tự quay)",
+      "lines": [
+        {
+          "at": "start",
+          "text": "Email xác nhận vé đến hộp thư của khách, gồm thông tin suất chiếu, ghế và mã vé."
+        }
+      ]
+    },
+    "08": {
+      "title": "Trợ lý AI: RAG và vòng lặp Function Calling",
+      "lines": [
+        {
+          "at": "assistant_open",
+          "text": "Tiếp theo là trợ lý AI. Trợ lý có hai cách lấy thông tin: truy xuất tài liệu trong kho tri thức, và gọi các tool tra cứu dữ liệu thật của hệ thống."
+        },
+        {
+          "at": "rag_answer",
+          "text": "Với câu hỏi về chính sách hủy vé, trợ lý dùng RAG: tìm các đoạn liên quan trong tài liệu đã được quản trị viên duyệt bằng BM25 kết hợp pgvector, đồng thời tra đồ thị tri thức Neo4j để nối khái niệm trong câu hỏi với nguồn, rồi trả lời và đánh số trích dẫn. Góc dưới màn hình là kết quả truy xuất mà API trả về."
+        },
+        {
+          "at": "source_opened",
+          "text": "Mỗi trích dẫn dẫn về đúng tài liệu, phiên bản và đoạn trích đã dùng, để người dùng tự kiểm chứng."
+        },
+        {
+          "at": "loop_answer",
+          "text": "Câu hỏi thứ hai cần dữ liệu động: lịch chiếu, giá vé và ghế trống. Mô hình chạy một vòng lặp Function Calling: chọn tool, nhận kết quả, rồi quyết định gọi tiếp hay trả lời. Bảng bên dưới lấy từ log thật, cho thấy các tool đã gọi, số vòng và chi phí."
+        },
+        {
+          "at": "loop_grounded",
+          "text": "Vòng lặp có giới hạn sáu vòng, chỉ dùng tool chỉ đọc, và câu trả lời chỉ dựa trên dữ liệu tool trả về. Trợ lý không tự đặt vé hay giữ ghế."
+        }
+      ]
+    },
+    "09": {
+      "title": "Khách viết đánh giá",
+      "lines": [
+        {
+          "at": "ready",
+          "text": "Sau khi xem phim, khách viết cảm nhận. Chỉ khách đã mua vé phim đó mới được đánh giá."
+        },
+        {
+          "at": "review_posted",
+          "text": "Review service lưu đánh giá và phát sự kiện để worker phân tích cảm xúc xử lý bất đồng bộ."
+        }
+      ]
+    },
+    "10": {
+      "title": "Quản trị",
+      "lines": [
+        {
+          "at": "ready",
+          "text": "Phía quản trị, trang kiểm duyệt liệt kê các nhận xét kèm kết quả phân tích cảm xúc."
+        },
+        {
+          "at": "sentiment_label",
+          "text": "Đánh giá vừa viết được gắn nhãn tích cực, kèm điểm của mô hình. Worker dùng Logistic Regression và chuyển sang ViSoBERT khi độ tin cậy thấp. Cả hai đều là mô hình thử nghiệm."
+        },
+        {
+          "at": "negative_filter",
+          "text": "Có thể lọc theo cảm xúc, ví dụ xem các nhận xét tiêu cực để kiểm duyệt."
+        },
+        {
+          "at": "report",
+          "text": "Trang báo cáo: Gateway kiểm tra quyền xem báo cáo, rồi tổng hợp đồng bộ doanh thu, số vé, tỷ lệ lấp đầy ghế và độ phủ phân tích cảm xúc từ các service."
+        },
+        {
+          "at": "csv_export",
+          "text": "Báo cáo có thể xuất ra file CSV."
+        },
+        {
+          "at": "showtimes",
+          "text": "Quản trị viên quản lý lịch chiếu,"
+        },
+        {
+          "at": "documents",
+          "text": "và kho tri thức của trợ lý: tài liệu chỉ được dùng để trả lời sau khi được phê duyệt."
+        }
+      ]
+    }
+  }
+}

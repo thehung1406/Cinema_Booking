@@ -135,6 +135,7 @@ TOOL_SPECS = (
     (
         "get_showtimes",
         "Tra cứu danh sách suất chiếu mở bán theo film_id, theater_id, show_date (YYYY-MM-DD). "
+        "film_id phải lấy từ ngữ cảnh hoặc kết quả get_showing_films, search_films, resolve_entities. "
         "KHÔNG dùng để lấy giá từng loại ghế hay số ghế trống chi tiết.",
         ShowtimesArgs,
     ),
@@ -267,10 +268,18 @@ def _call_read_with_retry(fn, deadline: float):
             sleep(delay)
 
 
+def _film_id(row: dict) -> int | None:
+    match = re.fullmatch(r"film:([1-9]\d*)", str(row.get("id", "")))
+    return int(match[1]) if match else None
+
+
 def _sanitize_sources(rows: list[dict], *, include_showtime_id: bool = False) -> list[dict]:
     cleaned = []
     for row in rows[:12]:
         item = {"title": row.get("title", ""), "text": str(row.get("text", ""))[:300]}
+        film_id = _film_id(row)
+        if film_id is not None:
+            item["film_id"] = film_id
         if include_showtime_id:
             match = re.fullmatch(r"showtime:([1-9]\d*)", str(row.get("id", "")))
             if match:
@@ -313,6 +322,12 @@ def run(
 
     allowed_showtime_ids: set[int] = set()
     showtime_scopes: dict[int, dict] = {}
+    # film_id the model may pass to get_showtimes: only ids it has actually seen in context or tool output.
+    known_film_ids: set[int] = {context.film_id} if context.film_id else set()
+    for opt in previous_options or ():
+        fid = opt.get("film_id") if isinstance(opt, dict) else None
+        if isinstance(fid, int) and fid > 0:
+            known_film_ids.add(fid)
     if context.showtime_id:
         allowed_showtime_ids.add(context.showtime_id)
         showtime_scopes[context.showtime_id] = {
@@ -467,6 +482,7 @@ def run(
                             deadline,
                             allowed_showtime_ids=allowed_showtime_ids,
                             showtime_scopes=showtime_scopes,
+                            known_film_ids=known_film_ids,
                             sources=sources,
                             cards=cards,
                             used_tools=used_tools,
@@ -567,6 +583,7 @@ def _execute_validated_tool(
     *,
     allowed_showtime_ids: set[int],
     showtime_scopes: dict[int, dict],
+    known_film_ids: set[int],
     sources: list[dict],
     cards: list[dict],
     used_tools: list[str],
@@ -592,6 +609,7 @@ def _execute_validated_tool(
                 {"id": r.id, "name": getattr(r, "name", ""), "fuzzy": bool(getattr(r, "fuzzy", False))}
                 for r in getattr(matched, "film_id", [])[:5]
             ]
+            known_film_ids.update(f["id"] for f in films if isinstance(f["id"], int))
             theaters = [
                 {"id": r.id, "name": getattr(r, "name", ""), "fuzzy": bool(getattr(r, "fuzzy", False))}
                 for r in getattr(matched, "theater_id", [])[:5]
@@ -603,6 +621,7 @@ def _execute_validated_tool(
             rows = _call_read_with_retry(lambda: run_tool(reader, ToolCall(name=name, context=ctx)), deadline)
             used_tools.append(name)
             _merge_sources(sources, rows)
+            known_film_ids.update(fid for fid in map(_film_id, rows) if fid is not None)
             return {"films": _sanitize_sources(rows)}
 
         if name == "get_upcoming_films":
@@ -610,6 +629,7 @@ def _execute_validated_tool(
             rows = _call_read_with_retry(lambda: run_tool(reader, ToolCall(name=name, context=ctx)), deadline)
             used_tools.append(name)
             _merge_sources(sources, rows)
+            known_film_ids.update(fid for fid in map(_film_id, rows) if fid is not None)
             return {"films": _sanitize_sources(rows)}
 
         if name == "search_films":
@@ -624,9 +644,15 @@ def _execute_validated_tool(
             if args.film_id:
                 queried_films.add(args.film_id)
             _merge_sources(sources, rows)
+            known_film_ids.update(fid for fid in map(_film_id, rows) if fid is not None)
             return {"films": _sanitize_sources(rows)}
 
         if name == "get_showtimes":
+            if args.film_id not in known_film_ids:
+                return {
+                    "validation_error": "film_id chưa được xác minh. Lấy film_id từ kết quả get_showing_films, "
+                    "search_films hoặc resolve_entities trước, không tự đoán."
+                }
             queried_films.add(args.film_id)
             queried_theaters.add(args.theater_id)
             queried_dates.add(args.show_date)
@@ -684,6 +710,7 @@ def _execute_validated_tool(
             )
             used_tools.append(name)
             _merge_sources(sources, rows)
+            known_film_ids.update(fid for fid in map(_film_id, rows) if fid is not None)
             return {"films": _sanitize_sources(rows)}
 
         if name == "recommend_showtimes":
@@ -707,6 +734,8 @@ def _execute_validated_tool(
             cards.extend(new_cards)
             _merge_sources(sources, rec.get("sources") or [])
             for card in new_cards:
+                if isinstance(card.get("film_id"), int) and card["film_id"] > 0:
+                    known_film_ids.add(card["film_id"])
                 sid = card.get("showtime_id")
                 if isinstance(sid, int) and sid > 0:
                     allowed_showtime_ids.add(sid)

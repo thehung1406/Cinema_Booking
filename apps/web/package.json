@@ -18,7 +18,10 @@
     "test:admin": "node tests/admin-flow.mjs",
     "test:reviews": "node tests/reviews-flow.mjs",
     "test:payment": "node tests/payment-flow.mjs",
-    "test:auth": "node tests/auth-flow.mjs"
+    "test:auth": "node tests/auth-flow.mjs",
+    "demo:record": "node demo/record-demo.mjs",
+    "demo:frames": "node demo/frames.mjs",
+    "demo:script": "node demo/narration.mjs"
   },
   "dependencies": {
     "@tailwindcss/aspect-ratio": "^0.4.2",
