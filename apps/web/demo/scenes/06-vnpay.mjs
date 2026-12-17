@@ -1,0 +1,54 @@
+import { WEB, hold, clickOn, pointAt, typeInto, scrollToEl, spot } from "../lib.mjs";
+export const meta = { title: "Thanh toán VNPay sandbox và nhận vé", slug: "vnpay", account: "CUSTOMER" };
+// Public VNPay sandbox test card (NCB), from VNPay's developer docs.
+const CARD = { number: "9704198526191432198", holder: "NGUYEN VAN A", date: "07/15", otp: "123456" };
+
+export async function run({ page, mark, shared }) {
+  if (!shared.bookingId) throw new Error("Run scene 05 first");
+  await page.goto(`${WEB}/payment/${shared.bookingId}`);
+  const pay = page.getByRole("button", { name: /^Thanh toán/ });
+  await pay.waitFor();
+  await mark("ready", `đơn #${shared.bookingId} chờ thanh toán`);
+  await hold(2000);
+  await clickOn(page, pay);
+  await page.waitForURL(/vnpayment\.vn/, { timeout: 60000 });
+  const domestic = page.getByText("Thẻ nội địa và tài khoản ngân hàng");
+  await domestic.waitFor();
+  await page.locator(".loading, #loading").first().waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+  await mark("vnpay_gateway", "chuyển sang cổng VNPay sandbox (chữ ký HMAC-SHA512)");
+  await hold(3000);
+  await clickOn(page, domestic);
+  await hold(1000);
+  await typeInto(page, page.locator("#searchPayMethod2"), "NCB", { delay: 120 });
+  await hold(600);
+  await clickOn(page, page.locator("button#NCB"));
+  await page.locator("#card_number_mask").waitFor();
+  await mark("card_form", "nhập thẻ test NCB của sandbox");
+  await hold(1200);
+  await typeInto(page, page.locator("#card_number_mask"), CARD.number, { delay: 45 });
+  await typeInto(page, page.locator("#cardHolder"), CARD.holder, { delay: 45 });
+  await typeInto(page, page.locator("#cardDate"), CARD.date, { delay: 90 });
+  await hold(1000);
+  await clickOn(page, page.locator("#btnContinue"));
+  await clickOn(page, page.locator("#btnAgree"));
+  await page.locator("#otpvalue").waitFor({ timeout: 30000 });
+  await mark("otp");
+  await hold(1200);
+  await typeInto(page, page.locator("#otpvalue"), CARD.otp, { delay: 140 });
+  await hold(800);
+  await clickOn(page, page.locator("#btnConfirm"));
+  await page.waitForURL(/\/payment-result/, { timeout: 60000 });
+  await mark("returned", "VNPay chuyển về, Payment xác minh chữ ký trả về");
+  await page.getByRole("heading", { name: "Thanh toán thành công" }).waitFor({ timeout: 90000 });
+  await mark("ticket_issued", "PaymentCaptured → Booking xác nhận đơn và cấp vé");
+  await hold(2500);
+  const ticket = page.getByRole("heading", { name: "Vé điện tử của bạn" });
+  await ticket.waitFor({ timeout: 30000 });
+  await scrollToEl(page, ticket, "start");
+  await spot(page, ticket.locator("xpath=.."));
+  await mark("qr_shown", "mã QR vé điện tử");
+  await hold(5000);
+  await spot(page, null);
+  await pointAt(page, page.getByRole("link", { name: /Xem đơn vé trong tài khoản/ }));
+  await hold(1500);
+}
