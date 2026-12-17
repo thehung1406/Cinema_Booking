@@ -51,6 +51,9 @@ DATE_CUE = re.compile(
     r"(?:tuan|thang) (?:nay|sau|toi|ke tiep)|ngay\s+\d{1,2}|\d{1,2}[/-]\d{1,2}|"
     r"hom nay|ngay mai|ngay kia|toi nay|toi mai)\b"
 )
+# "rap cgv chieu phim gi" -> "cgv": the theater words after "rạp" in a film-listing question (folded text).
+LISTING_THEATER = re.compile(
+    r"\brap\s+(.+?)(?=\s+(?:chieu|co|dang|ngay|hom|toi|sang|chieu|trua|mai|nay|thi|nao|khong|gi|o|vao)\b|[?.,!]|$)")
 START_AFTER_PATTERN = re.compile(r"\b(?:sau|tu)\s*(\d{1,2})(?:\s*(?:h|gio)|:)\s*(\d{2})?")
 BOOKING_REQUEST = re.compile(r"\b(?:dat|mua)(?: [\w]+){0,4} ve\b")
 BOOKING_ACTION = re.compile(r"\b(?:dat ho|giu ho|thanh toan ho|xac nhan thanh toan)\b")
@@ -314,6 +317,24 @@ def lookup_ordinal_in_scope(reader, context, ordinal, evening):
                          "no_results", [])
     context.showtime_id = choices[ordinal - 1]["showtime_id"]
     return choices, None
+
+
+class _NeedsTheater(Exception):
+    """Film listing named a theater brand that matches several theaters."""
+
+
+def listing_theaters(reader, message, message_text, context):
+    """Theaters named after "rạp" in a film-listing question; [] when none is named."""
+    named = LISTING_THEATER.search(message_text)
+    name = named[1].strip() if named else ""
+    if name in {"", "nao", "gi"}:
+        return []
+    try:
+        rows = reader.matches(message, theater_name=context.theater_name or name).theater_id
+    except TypeError:
+        rows = reader.matches(message).theater_id
+    exact = [row for row in rows if not getattr(row, "fuzzy", False)]
+    return exact or rows
 
 
 def _clarify_missing(missing, suggestions, context=None, *, legacy=False):
@@ -631,10 +652,13 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 lead = f"Các phim{genre_note} sắp chiếu"
                 empty = f"Mình chưa tìm thấy phim{genre_note} sắp chiếu trong danh mục."
             else:
-                if re.search(r"\brap\s+\w+", message_text):
-                    theaters = reader.matches(request.message).theater_id
-                    if len(theaters) == 1:
-                        context.theater_id = theaters[0].id
+                theaters = [] if context.theater_id else listing_theaters(reader, request.message, message_text, context)
+                if len(theaters) == 1:
+                    context.theater_id = theaters[0].id
+                elif len(theaters) > 1:
+                    # "rạp CGV" names several theaters: ask which one instead of listing every theater.
+                    missing = ["theater_id"]
+                    raise _NeedsTheater(_clarify_missing(missing, {"theater_id": ([t.name for t in theaters[:5]], False)}))
                 theater = reader.names(context).theater_name if context.theater_id else None
                 if theater and context.show_date is None:
                     context.show_date = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
@@ -651,6 +675,8 @@ def chat(db, user_id, request, redis, reader, config, *, graph=None, booking=Non
                 answer = lookup_fallback(intent, sources, display_context, lead=lead + ':')
             else:
                 answer, status = empty, "no_results"
+        except _NeedsTheater as question:
+            answer, status, sources = str(question), "needs_clarification", []
         except Exception:
             answer, status = "Mình chưa tra cứu được danh sách phim lúc này. Bạn có thể xem trang Phim hoặc thử lại sau.", "tool_unavailable"
     elif intent == "knowledge":
