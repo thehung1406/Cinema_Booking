@@ -14,7 +14,7 @@ Bản tải về của các tài liệu ở mục "TÀI LIỆU THAM KHẢO" tron
 | 8 | RAG (NeurIPS 2020) | `08_RAG_Lewis_2020.pdf` | arXiv:2005.11401 |
 | 9 | BM25 and Beyond (FnTIR 2009) | `09_BM25_Robertson_Zaragoza_2009.pdf` | Bản tác giả đăng tại staff.city.ac.uk |
 | 10 | Toolformer (NeurIPS 2023) | `10_Toolformer_Schick_2023.pdf` | arXiv:2302.04761 |
-| 11 | OpenAI Function calling (tài liệu web) | `11_OpenAI_Function_Calling.pdf` | https://platform.openai.com/docs/guides/function-calling (trang web, in ra PDF ngày 2026-12-20; có mục "Tool choice" và "Parallel function calling") |
+| 11 | OpenAI Function calling (tài liệu web) | `11_OpenAI_Function_Calling.md` (bản Markdown chính thức do OpenAI công bố), `11_OpenAI_Function_Calling.pdf` (bản PDF chuyển từ file .md đó) | https://developers.openai.com/api/docs/guides/function-calling — bản .md: thêm `.md` vào URL. Truy cập 2026-12-20; mục "Tool choice" và "Parallel function calling" |
 | 12 | ReAct (ICLR 2023) | `12_ReAct_Yao_2023.pdf` | arXiv:2210.03629 |
 | 13 | Richardson, *Microservices Patterns* (Manning 2018) | **không có** | Sách thương mại, không có bản miễn phí hợp pháp |
 | 14 | Reich, *Exploring Movie Construction and Production* (Open SUNY 2017) | **chưa tải** | Sách mở CC BY-NC-SA, nhưng trang tải chặn tải tự động. Tải tay tại https://milneopentextbooks.org/exploring-movie-construction-production |
